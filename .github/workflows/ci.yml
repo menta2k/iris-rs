@@ -46,9 +46,11 @@ jobs:
       - name: Test
         run: cargo test --workspace
       - name: Coverage (target 80%)
-        # Non-blocking: current coverage is ~73% (gap = live-infra wiring +
-        # imap/pop3/tls); reaching the 80% target is tracked as remaining test
-        # work. Reported here but not gating until then.
+        # Heavy (instrumented rebuild) — runs only on main pushes, not per-PR, to
+        # keep PR CI fast and avoid exhausting the runner. Non-blocking: current
+        # coverage is ~73% (gap = live-infra wiring + imap/pop3/tls); reaching the
+        # 80% target is tracked as remaining test work.
+        if: github.event_name == 'push'
         continue-on-error: true
         run: |
           cargo install cargo-llvm-cov --locked || true
