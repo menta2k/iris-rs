@@ -119,7 +119,9 @@ impl NetworkClient {
         let body = serde_json::to_vec(req).map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
         let ts = now_secs();
         let nonce = next_nonce();
-        let tag = self.signer.sign_request(path, ts, &nonce, &body);
+        let tag = self
+            .signer
+            .sign_request(path, self.target, ts, &nonce, &body);
         let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
 
         let resp = self
@@ -221,6 +223,10 @@ impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
 pub struct RaftRpcServer {
     raft: openraft::Raft<TypeConfig>,
     signer: Signer,
+    /// This node's own id — bound into every verified request so a captured
+    /// request cannot be replayed against a different node (security review
+    /// HIGH-1 target binding).
+    node_id: NodeId,
     replay: Mutex<ReplayGuard>,
 }
 
@@ -233,10 +239,11 @@ impl std::fmt::Debug for RaftRpcServer {
 impl RaftRpcServer {
     /// Wrap a running Raft instance and the shared signer.
     #[must_use]
-    pub fn new(raft: openraft::Raft<TypeConfig>, signer: Signer) -> Self {
+    pub fn new(raft: openraft::Raft<TypeConfig>, signer: Signer, node_id: NodeId) -> Self {
         Self {
             raft,
             signer,
+            node_id,
             replay: Mutex::new(ReplayGuard::default()),
         }
     }
@@ -284,7 +291,10 @@ fn verify<'a>(
     }
     // Authenticate BEFORE touching the replay cache, so an unauthenticated peer
     // cannot pollute it.
-    if !server.signer.verify_request(path, ts, nonce, body, tag) {
+    if !server
+        .signer
+        .verify_request(path, server.node_id, ts, nonce, body, tag)
+    {
         return Err(unauth());
     }
     // Reject a replayed (already-seen) nonce within the window.

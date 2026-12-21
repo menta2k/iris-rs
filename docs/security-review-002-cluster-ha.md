@@ -30,19 +30,19 @@ RBAC, and cluster config handling). **No CRITICAL findings.** 2 HIGH, 3 MEDIUM,
 | MEDIUM-2 | — | `ClusterConfig` derived `Debug` with a plaintext `secret` — a future `debug!(?cfg)` would leak it | Manual redacted `Debug` for `ClusterConfig` |
 | MEDIUM-3 | — | Injection-auth cache had no TTL; a revoked/disabled credential whose invalidation was missed could authenticate forever; mutation errors were swallowed | 7-day TTL (survives realistic outages, caps staleness), refreshed on each cold read; `set_password`/`set_enabled`/`delete` now **invalidate** (fail-safe to Postgres) instead of mutating in place; failed cache writes are `warn`-logged |
 | HIGH-2 | HIGH | Raft RPC router had an implicit body limit and buffered the body before auth | Explicit, bounded `DefaultBodyLimit` (16 MiB) on the RPC router; `cluster.bind` now required when clustering is enabled |
-| HIGH-1 | HIGH | HMAC covered only the body, so a captured request could be replayed indefinitely or redirected to another endpoint | The tag now binds `path \| ts \| nonce \| body`; the server rejects a timestamp skewed >30s and remembers nonces within the window (a `ReplayGuard`), authenticating **before** touching the replay cache. Closes the temporal-replay and cross-endpoint windows. Remaining sub-items below. |
+| HIGH-1 | HIGH | HMAC covered only the body, so a captured request could be replayed indefinitely, redirected to another endpoint, or replayed against another node | The tag now binds `path \| target_node_id \| ts \| nonce \| body`; the server rejects a timestamp skewed >30s and remembers nonces within the window (a `ReplayGuard`), authenticating **before** touching the replay cache. Closes the temporal-, cross-endpoint- and cross-node-replay windows. |
 | LOW-1 | LOW | Epoch `i64::try_from(..).unwrap_or(i64::MAX)` would fence forever on overflow; `current()` hid a negative | Both now return an error on conversion failure |
 
 ## Tracked residuals (documented, not fixed here)
 
-- **HIGH-1 sub-items — cross-node target binding + transport confidentiality.**
-  The tag now binds path+ts+nonce+body, but not the *target node id*, so a
-  captured request could in principle be replayed to a different node within the
-  30s window (narrow; same shared secret, term/index checks apply). And peer
-  URLs are not required to be `https`. **Follow-up:** add `target_node_id` to the
-  MAC preimage (needs the node id threaded into `RaftRpcServer`); reject non-
-  `https` peer URLs or gate behind an explicit `cluster.allow_insecure`. Both sit
-  behind the off-by-default `raft` feature on a private interface.
+- **HIGH-1 sub-item — transport confidentiality.** The MAC gives authentication
+  + integrity + replay protection, but peer URLs are not required to be `https`,
+  so the RPC payloads are not encrypted in transit. **Deliberately deferred:**
+  `base_url` defaults to `http` and the e2e cluster harness uses http between
+  nodes, so enforcing https would change default behavior and break that harness;
+  the interface is private and already authenticated. **Follow-up:** a
+  `cluster.allow_insecure` knob (default off) that otherwise requires `https`
+  peer URLs. Behind the off-by-default `raft` feature on a private interface.
 - **LOW-2 — fencing residual window (architectural).** The gate is a CAS
   followed by a separate `policy.apply`; a leader deposed in that window can
   apply once at its term. Inherent to this design; the window closes when the
