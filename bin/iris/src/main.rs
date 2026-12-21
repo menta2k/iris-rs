@@ -209,6 +209,8 @@ async fn main() -> anyhow::Result<()> {
         cert_manager,
         notifier,
         injection,
+        leadership: leadership.clone(),
+        cluster_enabled: cfg.cluster.enabled,
     };
     let state = AppState::with_services(
         cfg.auth.session_token_secret.clone(),

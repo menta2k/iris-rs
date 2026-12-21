@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod auth;
+pub mod cluster;
 pub mod deliverability;
 pub mod domain_check;
 pub mod inbound;

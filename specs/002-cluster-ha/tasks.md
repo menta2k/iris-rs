@@ -158,9 +158,9 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 
 ### Implementation
 
-- [ ] T045 [US6] Implement `GET /cluster/status` and `GET /cluster/buffer` returning `ClusterStatus`/`BufferBacklog` (from Raft metadata + live PEL metrics), RBAC-gated, in `crates/iris-api/src/handlers/cluster.rs`; register routes + update the OpenAPI doc (FR-021, SC-008).
-- [ ] T046 [P] [US6] Build the Cluster Health page in `frontend/src/pages/operations/ClusterHealth.vue` (leader, per-node quorum/health badges, buffer backlog size/age + draining/backpressure indicator) consuming the two endpoints.
-- [ ] T047 [P] [US6] Add the Cluster Health nav entry (Operations group) in `frontend/src/components/NavSidebar.vue` + route in `frontend/src/router/index.ts`, gated on `cluster:read`.
+- [X] T045 [US6] Implement `GET /cluster/status` and `GET /cluster/buffer` returning `ClusterStatus`/`BufferBacklog` (from Raft metadata + live PEL metrics), RBAC-gated, in `crates/iris-api/src/handlers/cluster.rs`; register routes + update the OpenAPI doc (FR-021, SC-008).
+- [X] T046 [P] [US6] Build the Cluster Health page in `frontend/src/pages/operations/ClusterHealth.vue` (leader, per-node quorum/health badges, buffer backlog size/age + draining/backpressure indicator) consuming the two endpoints.
+- [X] T047 [P] [US6] Add the Cluster Health nav entry (Operations group) in `frontend/src/components/NavSidebar.vue` + route in `frontend/src/router/index.ts`, gated on `cluster:read`.
 
 ---
 

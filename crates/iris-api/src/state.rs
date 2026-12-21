@@ -49,6 +49,10 @@ pub struct Services {
     pub notifier: Arc<dyn Notifier>,
     // US8 injection
     pub injection: Arc<dyn InjectionRepository>,
+    // 002-cluster-ha: leadership view (config-apply gate + cluster health).
+    pub leadership: Arc<dyn iris_cluster::Leadership>,
+    /// Whether clustering is enabled (false ⇒ single-node permanent-leader shim).
+    pub cluster_enabled: bool,
 }
 
 impl std::fmt::Debug for Services {

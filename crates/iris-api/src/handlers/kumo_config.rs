@@ -28,6 +28,15 @@ pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Valu
 
 pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
+    // 002-cluster-ha US3 (FR-008): at most one node applies configuration. Only
+    // the quorum-backed leader may apply; others refuse. In single-node mode the
+    // permanent-leader shim is always leader, so behavior is unchanged.
+    if !s.services()?.leadership.is_leader() {
+        return Err(iris_core::DomainError::conflict(
+            "this node is not the cluster leader; apply configuration on the leader node",
+        )
+        .into());
+    }
     let outcome = s.services()?.policy.apply(&u.0.email).await?;
     Ok(Json(json!({
         "request_id": Uuid::new_v4().to_string(),

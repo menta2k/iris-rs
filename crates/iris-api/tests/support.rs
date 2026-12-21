@@ -134,6 +134,8 @@ impl Harness {
             cert_manager,
             notifier,
             injection,
+            leadership: std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test")),
+            cluster_enabled: false,
         };
         let app = build_router(AppState::with_services(
             SESSION_SECRET.to_string(),
