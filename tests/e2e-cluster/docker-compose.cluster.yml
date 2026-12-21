@@ -21,8 +21,6 @@ x-valkey: &valkey
     - "5000"
     - --appendonly
     - "no"
-    - --cluster-preferred-endpoint-type
-    - hostname
   healthcheck:
     test: ["CMD", "valkey-cli", "ping"]
     interval: 3s

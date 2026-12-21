@@ -13,19 +13,19 @@ ADMIN='{"email":"admin@example.com","password":"change-me-now"}'
 
 say() { printf '\n\033[36m== %s ==\033[0m\n' "$1"; }
 
-say "1. leadership formed"
-for i in $(seq 1 30); do
-  s=$(curl -fsS "$DIRECT/cluster/status" 2>/dev/null || true)
-  echo "$s" | grep -q '"leader_id":"iris-' && { echo "leader: $s"; break; }
-  [ "$i" = 30 ] && { echo "NO LEADER after 30 tries: $s"; exit 1; }
-  sleep 2
-done
-
-say "2. admin login (via haproxy)"
+say "1. admin login (via haproxy)"
 TOKEN=$(curl -fsS -X POST "$LB/auth/login" -H 'content-type: application/json' -d "$ADMIN" \
   | sed -E 's/.*"token":"([^"]+)".*/\1/')
 [ -n "$TOKEN" ] && echo "got JWT (${#TOKEN} chars)" || { echo "login failed"; exit 1; }
 AUTH=(-H "authorization: Bearer $TOKEN")
+
+say "2. leadership formed (cluster/status is RBAC-gated, needs the token)"
+for i in $(seq 1 30); do
+  s=$(curl -fsS "${AUTH[@]}" "$DIRECT/cluster/status" 2>/dev/null || true)
+  echo "$s" | grep -q '"leader_id":"iris-' && { echo "leader: $s"; break; }
+  [ "$i" = 30 ] && { echo "NO LEADER after 30 tries: $s"; exit 1; }
+  sleep 2
+done
 
 say "3. create an injection credential"
 curl -fsS -X POST "$LB/injection-credentials" "${AUTH[@]}" -H 'content-type: application/json' \
