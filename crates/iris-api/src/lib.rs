@@ -4,6 +4,7 @@
 
 pub mod audit;
 pub mod auth;
+pub mod buffer;
 pub mod caching;
 pub mod envelope;
 pub mod error;
@@ -16,6 +17,7 @@ use axum::Router;
 use tower_http::trace::TraceLayer;
 
 pub use auth::AuthUser;
+pub use buffer::{BufferProbe, BufferStatus};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;

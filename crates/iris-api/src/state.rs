@@ -53,6 +53,8 @@ pub struct Services {
     pub leadership: Arc<dyn iris_cluster::Leadership>,
     /// Fenced config-apply epoch (compare-and-set; research D4).
     pub config_epoch: Arc<dyn iris_cluster::EpochStore>,
+    /// Event-buffer + Postgres-liveness probe for /cluster/buffer (T028).
+    pub buffer_probe: Arc<dyn crate::buffer::BufferProbe>,
     /// Whether clustering is enabled (false ⇒ single-node permanent-leader shim).
     pub cluster_enabled: bool,
 }

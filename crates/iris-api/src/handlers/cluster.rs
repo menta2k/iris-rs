@@ -47,17 +47,20 @@ pub async fn cluster_status(State(s): State<AppState>, u: AuthUser) -> Result<Js
     Ok(Json(status_json(svc.cluster_enabled, &svc.leadership.state())))
 }
 
-pub async fn cluster_buffer(State(_s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+/// Pending backlog above this is surfaced as active backpressure (T028, FR-007).
+const BACKPRESSURE_THRESHOLD: u64 = 10_000;
+
+pub async fn cluster_buffer(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::ClusterRead)?;
-    // Baseline: the live PEL-depth/age metric is wired with the backlog work
-    // (T028); until then report a healthy, non-backpressured buffer.
+    let st = s.services()?.buffer_probe.status().await;
     Ok(Json(json!({
         "data": {
-            "pending_count": 0,
+            "pending_count": st.pending_count,
             "oldest_pending_age_seconds": null,
-            "draining": false,
-            "postgres_reachable": true,
-            "backpressure_active": false,
+            // Postgres reachable with a backlog ⇒ actively draining (replaying).
+            "draining": st.postgres_reachable && st.pending_count > 0,
+            "postgres_reachable": st.postgres_reachable,
+            "backpressure_active": st.pending_count > BACKPRESSURE_THRESHOLD,
         }
     })))
 }

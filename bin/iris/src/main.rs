@@ -211,6 +211,10 @@ async fn main() -> anyhow::Result<()> {
         injection,
         leadership: leadership.clone(),
         config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
+        buffer_probe: Arc::new(ClusterBufferProbe {
+            conn: redis_connect(&cfg).await.ok(),
+            pool: pool.clone(),
+        }),
         cluster_enabled: cfg.cluster.enabled,
     };
     let state = AppState::with_services(
@@ -287,6 +291,27 @@ async fn build_leadership(
 }
 
 /// Build a Redis connection URL from the configured address/password/db.
+/// Event-buffer probe (T028): Postgres liveness + the primary ingest stream's
+/// pending (unacked) depth. Best-effort — any failure reads as unreachable/zero.
+struct ClusterBufferProbe {
+    conn: Option<iris_redis::IrisConn>,
+    pool: sqlx::PgPool,
+}
+
+#[async_trait::async_trait]
+impl iris_api::BufferProbe for ClusterBufferProbe {
+    async fn status(&self) -> iris_api::BufferStatus {
+        let postgres_reachable = sqlx::query("SELECT 1").execute(&self.pool).await.is_ok();
+        let pending_count = match &self.conn {
+            Some(c) => iris_redis::streams::pending_count(c, "iris.mail.events", "iris")
+                .await
+                .unwrap_or(0),
+            None => 0,
+        };
+        iris_api::BufferStatus { pending_count, postgres_reachable }
+    }
+}
+
 fn redis_url(cfg: &Config) -> String {
     let r = &cfg.data.redis;
     if !cfg.kumomta.log_stream_redis_url.is_empty() {

@@ -136,6 +136,7 @@ impl Harness {
             injection,
             leadership: std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test")),
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
+            buffer_probe: std::sync::Arc::new(NoopBufferProbe),
             cluster_enabled: false,
         };
         let app = build_router(AppState::with_services(
@@ -202,5 +203,15 @@ impl Harness {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null)
         };
         (status, json)
+    }
+}
+
+/// No-op event-buffer probe for the single-node test harness.
+struct NoopBufferProbe;
+
+#[async_trait::async_trait]
+impl iris_api::BufferProbe for NoopBufferProbe {
+    async fn status(&self) -> iris_api::BufferStatus {
+        iris_api::BufferStatus { pending_count: 0, postgres_reachable: true }
     }
 }
