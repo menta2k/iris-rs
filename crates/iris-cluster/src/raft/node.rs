@@ -175,7 +175,11 @@ impl RaftNode {
 
     /// The axum router of node-to-node Raft RPC endpoints (HMAC-authenticated).
     pub fn rpc_router(&self) -> axum::Router {
-        let server = Arc::new(RaftRpcServer::new(self.raft.clone(), self.signer.clone()));
+        let server = Arc::new(RaftRpcServer::new(
+            self.raft.clone(),
+            self.signer.clone(),
+            node_key(&self.this_name),
+        ));
         router(server)
     }
 
