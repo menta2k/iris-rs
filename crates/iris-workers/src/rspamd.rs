@@ -92,7 +92,14 @@ impl Worker for RspamdWorker {
                             }
                         },
                         Err(e) => {
-                            tracing::warn!(id = %msg.id, "bad rspamd json, acking as poison: {e}");
+                            if let Err(dl) = self
+                                .consumer
+                                .dead_letter(&msg, &format!("bad rspamd json: {e}"))
+                                .await
+                            {
+                                tracing::warn!(id = %msg.id, "dead-letter write failed: {dl}");
+                            }
+                            tracing::warn!(id = %msg.id, "bad rspamd json, dead-lettered + acked: {e}");
                             done.push(msg.id);
                         }
                     },

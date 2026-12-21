@@ -226,6 +226,32 @@ impl Consumer {
         Ok(())
     }
 
+    /// Preserve a poison (permanently-unprocessable) entry on the dead-letter
+    /// stream `<stream>.deadletter`, carrying its original fields plus the
+    /// failure reason and source id (spec 002-cluster-ha T028, FR-007). The
+    /// caller still acks the original: dead-lettering is best-effort, so a DLQ
+    /// write failure can never wedge the live stream. The DLQ lives in the same
+    /// Valkey, so it survives a Postgres outage like the buffer itself.
+    ///
+    /// # Errors
+    /// Dependency error if the XADD to the dead-letter stream fails.
+    pub async fn dead_letter(
+        &self,
+        msg: &StreamMessage,
+        reason: &str,
+    ) -> Result<String, DomainError> {
+        let mut conn = self.conn.clone();
+        let dlq = format!("{}.deadletter", self.key);
+        let mut fields: Vec<(&str, &str)> = msg
+            .fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        fields.push(("_dead_reason", reason));
+        fields.push(("_orig_id", msg.id.as_str()));
+        conn.xadd(&dlq, "*", &fields).await.map_err(map_err)
+    }
+
     /// Reclaim entries pending (unacked) longer than `min_idle_ms` from any
     /// consumer in the group, assigning them to this consumer.
     ///

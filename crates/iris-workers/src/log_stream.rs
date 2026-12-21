@@ -177,10 +177,17 @@ impl Worker for LogStreamWorker {
                                 tracing::warn!(id = %msg.id, "log ingest failed, leaving pending for retry: {e}");
                             }
                         },
-                        // Malformed JSON can never succeed — ack as poison so it
-                        // does not wedge the stream.
+                        // Malformed JSON can never succeed — dead-letter it for
+                        // inspection, then ack so it does not wedge the stream.
                         Err(e) => {
-                            tracing::warn!(id = %msg.id, "bad log json, acking as poison: {e}");
+                            if let Err(dl) = self
+                                .consumer
+                                .dead_letter(&msg, &format!("bad log json: {e}"))
+                                .await
+                            {
+                                tracing::warn!(id = %msg.id, "dead-letter write failed: {dl}");
+                            }
+                            tracing::warn!(id = %msg.id, "bad log json, dead-lettered + acked: {e}");
                             done.push(msg.id);
                         }
                     },
