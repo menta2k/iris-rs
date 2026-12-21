@@ -62,3 +62,17 @@ async fn single_node_apply_is_allowed_by_the_shim() {
     assert_eq!(status, 200, "single-node apply must succeed: {body}");
     assert_eq!(body["status"], "applied");
 }
+
+#[tokio::test]
+async fn metrics_endpoint_is_rbac_gated_and_served() {
+    // T048: Prometheus /metrics is gated by cluster:read (a scraper uses a token).
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let (status, _b) = h.request("GET", "/api/v1/metrics", None, None).await;
+    assert_eq!(status, 401, "metrics requires auth");
+
+    let t = h.owner_token().await;
+    let (status, _b) = h.request("GET", "/api/v1/metrics", Some(&t), None).await;
+    assert_eq!(status, 200, "metrics served to an authorized caller");
+}

@@ -49,7 +49,7 @@ primitive, the secure channel, and the harness must exist before story work.
 - [X] T012 Implement the **permanent-leader shim** (cluster disabled ⇒ always leader, fixed term, no peers/store) behind the same `Leadership` trait in `crates/iris-cluster/src/shim.rs` (D8; default path).
 - [X] T013 Implement the apply-guard primitive `require_leadership_then_cas(epoch)` in `crates/iris-cluster/src/apply_guard.rs` (D4), returning a fencing token; used by the config-apply path.
 - [X] T014 Implement the ack-gating stream helper in `crates/iris-redis/src/streams.rs` — expose "process-then-XACK" so callers ACK only after a successful downstream write (D2).
-- [ ] T015 Add migration `0010_cluster.sql` body: `config_state.epoch BIGINT NOT NULL DEFAULT 0` + unique `event_id` indexes on the ingest hypertables (partition-column-inclusive), per `data-model.md` → `config_state.epoch` and "idempotency key".
+- [X] T015 Add migration `0010_cluster.sql` body: `config_state.epoch BIGINT NOT NULL DEFAULT 0` + unique `event_id` indexes on the ingest hypertables (partition-column-inclusive), per `data-model.md` → `config_state.epoch` and "idempotency key".
 - [X] T016 Wire `iris-cluster` into `bin/iris/src/main.rs`: select Raft node vs permanent-leader shim by `cluster.enabled`; expose a shared `Leadership` handle to the API + workers.
 - [X] T017 [P] Add `cluster:read` permission to `crates/iris-core` permissions and seed it in `crates/iris-db/migrations/0002_seed_roles.sql` (owner/operator get it).
 
@@ -166,7 +166,7 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 
 ## Phase 9: Polish & Cross-Cutting
 
-- [ ] T048 [P] Structured logging + metrics for leadership changes, failover timing, backlog depth/age, and sync progress across `iris-cluster`/`iris-workers` (Constitution VII).
+- [X] T048 [P] Structured logging + metrics for leadership changes, failover timing, backlog depth/age, and sync progress across `iris-cluster`/`iris-workers` (Constitution VII).
 - [X] T049 [P] Update `tests/e2e-cluster/PLAN.md` status + wire V1–V6 into a single harness runner and a CI job.
 - [X] T050 [P] Update `docs/` + `quickstart.md`: enabling cluster mode, `IRIS_CLUSTER_*` + `IRIS_REDIS_CLUSTER`, operational notes (buffer window, backpressure, optional Postgres HA add-on D5).
 - [ ] T051 Coverage ≥ 80% per changed crate; `cargo clippy` clean, `cargo fmt`; no secrets committed; security review of the inter-node channel (D7) and apply fencing (Constitution VIII + review gates).

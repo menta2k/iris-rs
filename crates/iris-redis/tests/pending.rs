@@ -2,7 +2,7 @@
 //! reflects the consumer-group PEL depth (unacked entries) and drops to zero
 //! once entries are acked. Requires dev Redis; skips if unreachable.
 
-use iris_redis::streams::pending_count;
+use iris_redis::streams::{backlog, pending_count};
 use iris_redis::{connect, Consumer, StreamProducer};
 use iris_testkit::{test_redis_url, unique};
 
@@ -40,6 +40,13 @@ async fn pending_count_tracks_unacked_then_drains() {
         pending_count(&conn, &key, group).await.unwrap(),
         5,
         "5 unacked ⇒ backlog 5"
+    );
+    // backlog() also reports the oldest-pending age (T028).
+    let b = backlog(&conn, &key, group).await.unwrap();
+    assert_eq!(b.pending, 5);
+    assert!(
+        b.oldest_age_secs.is_some(),
+        "a non-empty backlog has an oldest-entry age"
     );
 
     // Ack them → backlog drains to zero.

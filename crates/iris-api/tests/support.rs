@@ -215,6 +215,7 @@ impl iris_api::BufferProbe for NoopBufferProbe {
     async fn status(&self) -> iris_api::BufferStatus {
         iris_api::BufferStatus {
             pending_count: 0,
+            oldest_pending_age_seconds: None,
             postgres_reachable: true,
         }
     }
