@@ -22,19 +22,32 @@ async fn pending_count_tracks_unacked_then_drains() {
     // An unknown group reports zero (NOGROUP is treated as "nothing pending").
     assert_eq!(pending_count(&conn, &key, group).await.unwrap(), 0);
 
-    let consumer = Consumer::connect(conn.clone(), &key, group, "c").await.unwrap();
+    let consumer = Consumer::connect(conn.clone(), &key, group, "c")
+        .await
+        .unwrap();
     let producer = StreamProducer::new(conn.clone(), &key);
     for i in 0..5 {
-        producer.produce(&[("kumo_id", &format!("m-{i}")), ("type", "Delivery")]).await.unwrap();
+        producer
+            .produce(&[("kumo_id", &format!("m-{i}")), ("type", "Delivery")])
+            .await
+            .unwrap();
     }
 
     // Read (but do not ack) → entries sit in the pending-entries list.
     let msgs = consumer.read(10, 1000).await.unwrap();
     assert_eq!(msgs.len(), 5);
-    assert_eq!(pending_count(&conn, &key, group).await.unwrap(), 5, "5 unacked ⇒ backlog 5");
+    assert_eq!(
+        pending_count(&conn, &key, group).await.unwrap(),
+        5,
+        "5 unacked ⇒ backlog 5"
+    );
 
     // Ack them → backlog drains to zero.
     let ids: Vec<String> = msgs.iter().map(|m| m.id.clone()).collect();
     consumer.ack(&ids).await.unwrap();
-    assert_eq!(pending_count(&conn, &key, group).await.unwrap(), 0, "all acked ⇒ backlog 0");
+    assert_eq!(
+        pending_count(&conn, &key, group).await.unwrap(),
+        0,
+        "all acked ⇒ backlog 0"
+    );
 }

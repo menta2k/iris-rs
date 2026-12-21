@@ -48,8 +48,14 @@ async fn mail_insert_dedups_on_kumo_id() {
     let db = TestDb::new().await;
     let repo = PgMailRepository::new(db.pool().clone());
 
-    assert!(repo.insert(mail("idem-1")).await.unwrap(), "first insert writes a row");
-    assert!(!repo.insert(mail("idem-1")).await.unwrap(), "redelivery is a no-op");
+    assert!(
+        repo.insert(mail("idem-1")).await.unwrap(),
+        "first insert writes a row"
+    );
+    assert!(
+        !repo.insert(mail("idem-1")).await.unwrap(),
+        "redelivery is a no-op"
+    );
 
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM mail_records WHERE kumo_id = 'idem-1'")
         .fetch_one(db.pool())
@@ -67,8 +73,12 @@ async fn rspamd_record_dedups_on_message_id() {
     let db = TestDb::new().await;
     let repo = PgRspamdRepository::new(db.pool().clone());
 
-    repo.record("msg-1", 2.5, "no action", serde_json::json!({})).await.unwrap();
-    repo.record("msg-1", 2.5, "no action", serde_json::json!({})).await.unwrap(); // redelivery
+    repo.record("msg-1", 2.5, "no action", serde_json::json!({}))
+        .await
+        .unwrap();
+    repo.record("msg-1", 2.5, "no action", serde_json::json!({}))
+        .await
+        .unwrap(); // redelivery
 
     let n: i64 =
         sqlx::query_scalar("SELECT count(*) FROM rspamd_filter_results WHERE message_id = 'msg-1'")
@@ -104,10 +114,9 @@ async fn dmarc_upsert_dedups_on_report_id() {
     repo.upsert_report(&report).await.unwrap();
     repo.upsert_report(&report).await.unwrap(); // redelivery
 
-    let n: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM dmarc_reports WHERE report_id = 'rep-1'")
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM dmarc_reports WHERE report_id = 'rep-1'")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
     assert_eq!(n, 1, "exactly one report for a redelivered report_id");
 }
