@@ -1,0 +1,357 @@
+//! `iris-config` — process configuration (spec FR-048): a YAML file with
+//! environment-variable overrides for secrets/connections, read once at startup,
+//! with fail-fast validation. A missing file falls back to built-in defaults.
+//!
+//! Deployment-level *global settings* (stored in the DB, edited in the UI) are a
+//! separate layer resolved at render time — see [`global`].
+
+pub mod global;
+
+use std::time::Duration;
+
+use iris_core::DomainError;
+use serde::Deserialize;
+
+/// Top-level process configuration.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub server: ServerConfig,
+    pub data: DataConfig,
+    pub auth: AuthConfig,
+    pub kumomta: KumoConfig,
+    pub rspamd: RspamdConfig,
+    pub log: LogConfig,
+    pub cluster: ClusterConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub http: HttpConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct HttpConfig {
+    pub addr: String,
+    #[serde(with = "humantime_serde")]
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DataConfig {
+    pub database: DatabaseConfig,
+    pub redis: RedisConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    pub dsn: String,
+    pub max_conns: u32,
+    pub min_conns: u32,
+    #[serde(with = "humantime_serde")]
+    pub conn_max_lifetime: Duration,
+    pub migrate_on_start: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RedisConfig {
+    pub addr: String,
+    pub password: String,
+    pub db: i64,
+    pub consumer_name: String,
+    /// When true, treat `addr` as a comma-separated list of seed `host:port`
+    /// nodes and connect in Redis/Valkey Cluster mode. Defaults to false
+    /// (single-node), which is the standard deployment.
+    pub cluster: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AuthConfig {
+    #[serde(with = "humantime_serde")]
+    pub session_ttl: Duration,
+    pub session_token_secret: String,
+    /// Hex-encoded 32-byte AES-256-GCM key for secret-at-rest encryption.
+    pub secret_key: String,
+    pub mfa_required: bool,
+    pub dev_bypass: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct KumoConfig {
+    pub base_url: String,
+    pub stub: bool,
+    pub config_path: String,
+    pub reload_command: String,
+    pub reload_url: String,
+    pub restart_command: String,
+    pub restart_url: String,
+    pub log_stream_redis_url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RspamdConfig {
+    pub base_url: String,
+    pub stub: bool,
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct LogConfig {
+    pub level: String,
+}
+
+/// Cluster HA settings (spec `002-cluster-ha`). Disabled by default — a plain
+/// single-node deployment sets none of these and runs exactly as before (the
+/// permanent-leader shim in `iris-cluster`, research D8).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ClusterConfig {
+    /// Opt into clustering. Default false (single-node).
+    pub enabled: bool,
+    /// This node's stable identity within the cluster.
+    pub node_id: String,
+    /// Peer nodes as `node_id@host:port` entries.
+    pub peers: Vec<String>,
+    /// Internal bind address for node-to-node (Raft) RPC.
+    pub bind: String,
+    /// Shared cluster secret / inter-node auth material. From env or a secret
+    /// manager — never source. Required when `enabled` (research D7).
+    pub secret: String,
+    /// Directory for the per-node embedded Raft store (log + snapshots, research
+    /// D1). Empty ⇒ a sensible per-node default derived from `node_id` at
+    /// startup (`./data/cluster/<node_id>`). Never holds secrets or event data.
+    pub data_dir: String,
+}
+
+impl ClusterConfig {
+    /// The per-node embedded Raft store directory: the configured `data_dir` if
+    /// set, otherwise `./data/cluster/<node_id>`. Never stores secrets or events.
+    #[must_use]
+    pub fn resolved_data_dir(&self) -> std::path::PathBuf {
+        if self.data_dir.trim().is_empty() {
+            let node = if self.node_id.trim().is_empty() {
+                "iris-1"
+            } else {
+                self.node_id.trim()
+            };
+            std::path::PathBuf::from("data").join("cluster").join(node)
+        } else {
+            std::path::PathBuf::from(self.data_dir.trim())
+        }
+    }
+}
+
+// ---- Defaults (used when the file or a field is absent) --------------------
+
+impl Default for HttpConfig {
+    fn default() -> Self {
+        Self {
+            addr: ":8080".into(),
+            timeout: Duration::from_secs(30),
+        }
+    }
+}
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            dsn: "postgres://iris:iris@localhost:5432/iris?sslmode=disable".into(),
+            max_conns: 10,
+            min_conns: 2,
+            conn_max_lifetime: Duration::from_secs(3600),
+            migrate_on_start: true,
+        }
+    }
+}
+impl Default for RedisConfig {
+    fn default() -> Self {
+        Self {
+            addr: "localhost:6379".into(),
+            password: String::new(),
+            db: 0,
+            consumer_name: "iris-1".into(),
+            cluster: false,
+        }
+    }
+}
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            session_ttl: Duration::from_secs(12 * 3600),
+            session_token_secret: String::new(),
+            secret_key: String::new(),
+            mfa_required: true,
+            dev_bypass: false,
+        }
+    }
+}
+impl Default for KumoConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "http://localhost:8000".into(),
+            stub: true,
+            config_path: "/opt/kumomta/etc/policy/iris_generated.lua".into(),
+            reload_command: String::new(),
+            reload_url: String::new(),
+            restart_command: String::new(),
+            restart_url: String::new(),
+            log_stream_redis_url: String::new(),
+        }
+    }
+}
+impl Default for RspamdConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "http://localhost:11334".into(),
+            stub: true,
+            mode: String::new(),
+        }
+    }
+}
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            level: "info".into(),
+        }
+    }
+}
+impl Default for ClusterConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            node_id: "iris-1".into(),
+            peers: Vec::new(),
+            bind: String::new(),
+            secret: String::new(),
+            data_dir: String::new(),
+        }
+    }
+}
+
+impl Config {
+    /// Load from an optional YAML path (defaults if `None` or missing), then apply
+    /// environment overrides, then validate.
+    ///
+    /// # Errors
+    /// Returns a validation error for unreadable/invalid YAML or failed validation.
+    pub fn load(path: Option<&str>) -> Result<Self, DomainError> {
+        let mut cfg = match path {
+            Some(p) if std::path::Path::new(p).exists() => {
+                let raw = std::fs::read_to_string(p)
+                    .map_err(|e| DomainError::validation(format!("read config {p}: {e}")))?;
+                serde_yaml::from_str(&raw)
+                    .map_err(|e| DomainError::validation(format!("parse config {p}: {e}")))?
+            }
+            _ => Config::default(),
+        };
+        cfg.apply_env_overrides();
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    /// Apply `IRIS_*` environment overrides for secrets and connections.
+    pub fn apply_env_overrides(&mut self) {
+        use std::env::var;
+        if let Ok(v) = var("IRIS_DATABASE_DSN") {
+            self.data.database.dsn = v;
+        }
+        if let Ok(v) = var("IRIS_REDIS_ADDR") {
+            self.data.redis.addr = v;
+        }
+        if let Ok(v) = var("IRIS_REDIS_PASSWORD") {
+            self.data.redis.password = v;
+        }
+        if let Ok(v) = var("IRIS_REDIS_CLUSTER") {
+            self.data.redis.cluster =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_HTTP_ADDR") {
+            self.server.http.addr = v;
+        }
+        if let Ok(v) = var("IRIS_SESSION_SECRET") {
+            self.auth.session_token_secret = v;
+        }
+        if let Ok(v) = var("IRIS_SECRET_KEY") {
+            self.auth.secret_key = v;
+        }
+        if let Ok(v) = var("IRIS_AUTH_DEV_BYPASS") {
+            self.auth.dev_bypass =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_LOG_LEVEL") {
+            self.log.level = v;
+        }
+        if let Ok(v) = var("IRIS_CLUSTER_ENABLED") {
+            self.cluster.enabled =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_CLUSTER_NODE_ID") {
+            self.cluster.node_id = v;
+        }
+        if let Ok(v) = var("IRIS_CLUSTER_PEERS") {
+            self.cluster.peers = v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        if let Ok(v) = var("IRIS_CLUSTER_BIND") {
+            self.cluster.bind = v;
+        }
+        if let Ok(v) = var("IRIS_CLUSTER_SECRET") {
+            self.cluster.secret = v;
+        }
+        if let Ok(v) = var("IRIS_CLUSTER_DATA_DIR") {
+            self.cluster.data_dir = v;
+        }
+    }
+
+    /// Fail-fast validation of required secrets/invariants (spec FR-048, FR-005).
+    ///
+    /// # Errors
+    /// Returns a validation error when a required secret is missing.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.auth.session_token_secret.trim().is_empty() && !self.auth.dev_bypass {
+            return Err(DomainError::validation(
+                "auth.session_token_secret (or IRIS_SESSION_SECRET) is required unless auth.dev_bypass is true",
+            ));
+        }
+        if self.auth.secret_key.trim().is_empty() && !self.auth.dev_bypass {
+            return Err(DomainError::validation(
+                "auth.secret_key (or IRIS_SECRET_KEY, hex 32 bytes) is required unless auth.dev_bypass is true",
+            ));
+        }
+        if self.data.database.min_conns > self.data.database.max_conns {
+            return Err(DomainError::validation(
+                "data.database.min_conns exceeds max_conns",
+            ));
+        }
+        if self.cluster.enabled {
+            if self.cluster.node_id.trim().is_empty() {
+                return Err(DomainError::validation(
+                    "cluster.node_id (or IRIS_CLUSTER_NODE_ID) is required when cluster.enabled",
+                ));
+            }
+            if self.cluster.peers.is_empty() {
+                return Err(DomainError::validation(
+                    "cluster.peers (or IRIS_CLUSTER_PEERS) must list at least one peer when cluster.enabled",
+                ));
+            }
+            if self.cluster.secret.trim().is_empty() && !self.auth.dev_bypass {
+                return Err(DomainError::validation(
+                    "cluster.secret (or IRIS_CLUSTER_SECRET) is required when cluster.enabled",
+                ));
+            }
+        }
+        Ok(())
+    }
+}

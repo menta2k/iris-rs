@@ -1,0 +1,27 @@
+[package]
+name = "iris"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-config = { workspace = true }
+iris-cluster = { workspace = true, features = ["raft"] }
+iris-db = { workspace = true }
+iris-core = { workspace = true }
+iris-api = { workspace = true }
+iris-auth = { workspace = true }
+iris-policy = { workspace = true }
+iris-mta = { workspace = true }
+iris-redis = { workspace = true }
+iris-secrets = { workspace = true }
+iris-workers = { workspace = true }
+iris-monitoring = { workspace = true }
+iris-acme = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }

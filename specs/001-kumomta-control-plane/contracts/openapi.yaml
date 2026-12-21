@@ -1,0 +1,458 @@
+openapi: 3.1.0
+info:
+  title: iris-rs Admin API
+  version: 0.1.0
+  description: >
+    Clean HTTP/JSON REST API for iris-rs, the KumoMTA administration & control plane.
+    Routes are redesigned (not byte-compatible with the original gRPC/HTTP gateway).
+    This document is the source of truth for the Vue frontend's generated client.
+    It is a CONTRACT SKELETON: every domain group and its operations are enumerated;
+    request/response bodies are fully specified for representative operations and
+    referenced generically elsewhere, to be expanded during implementation tasks.
+servers:
+  - url: /api/v1
+tags:
+  - { name: auth, description: Login, MFA, session }
+  - { name: users, description: User & role administration }
+  - { name: audit, description: Audit log }
+  - { name: listeners }
+  - { name: vmtas }
+  - { name: vmta-groups }
+  - { name: routing-rules }
+  - { name: warmup }
+  - { name: blueprints }
+  - { name: automation, description: Shaping/TSA automation }
+  - { name: mail-logs }
+  - { name: bounces }
+  - { name: bounce-rules }
+  - { name: feedback }
+  - { name: dmarc }
+  - { name: queues }
+  - { name: worker-errors }
+  - { name: dkim }
+  - { name: suppressions }
+  - { name: tls-policy }
+  - { name: domain-check }
+  - { name: inbound-routes }
+  - { name: rspamd }
+  - { name: monitoring, description: Inbox/ESP monitoring }
+  - { name: kumo-config, description: Policy generation & apply }
+  - { name: service-control }
+  - { name: global-settings }
+  - { name: subject-classifications }
+  - { name: event-processors }
+  - { name: retention }
+  - { name: system-monitor }
+  - { name: acme, description: TLS certificates }
+  - { name: injection-credentials }
+  - { name: dashboard }
+  - { name: tools, description: Diagnose & RBL check }
+  - { name: events, description: Server-sent live streams }
+
+security:
+  - sessionBearer: []
+
+paths:
+  # ---- Auth (public except where noted) ----
+  /auth/login:
+    post:
+      tags: [auth]
+      security: []
+      summary: Password login (step 1); may require MFA
+      requestBody: { $ref: '#/components/requestBodies/Login' }
+      responses:
+        '200': { $ref: '#/components/responses/LoginReply' }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/mfa/verify:
+    post:
+      tags: [auth]
+      security: []
+      summary: Verify TOTP code (step 2) and complete session
+      responses: { '200': { $ref: '#/components/responses/LoginReply' }, '401': { $ref: '#/components/responses/Error' } }
+  /auth/me:
+    get: { tags: [auth], summary: Current user + effective permissions, responses: { '200': { $ref: '#/components/responses/CurrentUser' } } }
+  /auth/password:
+    post: { tags: [auth], summary: Change own password, responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/Error' } } }
+  /auth/logout:
+    post: { tags: [auth], summary: Logout, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /auth/mfa/enroll:
+    post: { tags: [auth], summary: Begin MFA enrollment (returns secret/QR), responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /auth/mfa/confirm:
+    post: { tags: [auth], summary: Confirm MFA enrollment, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /auth/mfa/disable:
+    post: { tags: [auth], summary: Disable MFA, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+
+  # ---- Users & roles (user:read/write) ----
+  /users:
+    get: { tags: [users], summary: List users, parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' } ], responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [users], summary: Create user, responses: { '201': { $ref: '#/components/responses/Generic' }, '403': { $ref: '#/components/responses/Error' } } }
+  /users/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [users], summary: Update user (enable/disable, roles), responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /users/{id}/password:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    post: { tags: [users], summary: Reset user password, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /roles:
+    get: { tags: [users], summary: List roles (built-in + custom), responses: { '200': { $ref: '#/components/responses/List' } } }
+
+  /audit:
+    get: { tags: [audit], summary: List audit entries (audit:read), parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' } ], responses: { '200': { $ref: '#/components/responses/List' } } }
+
+  # ---- Outbound config (vmta:*, routing:*) ----
+  /listeners:
+    get: { tags: [listeners], summary: List listeners, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [listeners], summary: Create listener, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /listeners/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [listeners], summary: Update listener, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /vmtas:
+    get: { tags: [vmtas], summary: List VMTAs, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [vmtas], summary: Create VMTA, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /vmtas/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [vmtas], summary: Update VMTA, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /vmta-groups:
+    get: { tags: [vmta-groups], summary: List VMTA groups, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [vmta-groups], summary: Create group, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /vmta-groups/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [vmta-groups], summary: Update group (members + weights), responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /routing-rules:
+    get: { tags: [routing-rules], summary: List routing rules, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [routing-rules], summary: Create routing rule, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /routing-rules/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [routing-rules], summary: Update routing rule, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /warmup-schedules:
+    get: { tags: [warmup], summary: List warmup schedules, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [warmup], summary: Create schedule, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /warmup-schedules/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [warmup], summary: Update schedule, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /warmup-schedules/{id}/pause:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    post: { tags: [warmup], summary: Pause schedule, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /warmup-schedules/{id}/resume:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    post: { tags: [warmup], summary: Resume schedule, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /warmup/stats:
+    get: { tags: [warmup], summary: Warmup delivery stats, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /blueprints:
+    get: { tags: [blueprints], summary: List delivery blueprints, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [blueprints], summary: Create blueprint, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /blueprints/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [blueprints], summary: Update blueprint / set status, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /blueprints/seed:
+    post: { tags: [blueprints], summary: Seed built-in blueprints, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /automation-rules:
+    get: { tags: [automation], summary: List shaping automation rules, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [automation], summary: Create rule, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /automation-rules/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [automation], summary: Update rule / set status, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+
+  # ---- Observation (mail:read, queue:*) ----
+  /mail-records:
+    get: { tags: [mail-logs], summary: List mail records (filter/paginate), parameters: [ { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/PageSize' } ], responses: { '200': { $ref: '#/components/responses/List' } } }
+  /mail-records/{id}/next-attempt:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    get: { tags: [mail-logs], summary: Next delivery attempt for a record, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dsn-messages:
+    get: { tags: [bounces], summary: List DSN messages, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /bounces:
+    get: { tags: [bounces], summary: List bounces, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /bounce-rules:
+    get: { tags: [bounce-rules], summary: List bounce rules, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [bounce-rules], summary: Create bounce rule, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /bounce-rules/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [bounce-rules], summary: Update bounce rule, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [bounce-rules], summary: Delete bounce rule, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /bounce-rules/reset:
+    post: { tags: [bounce-rules], summary: Reset bounce rules to defaults, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /bounce-rules/test:
+    post: { tags: [bounce-rules], summary: Test a bounce diagnostic, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /feedback-reports:
+    get: { tags: [feedback], summary: List ARF feedback reports, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /dmarc/stats:
+    get: { tags: [dmarc], summary: DMARC stats, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dmarc/reports:
+    get: { tags: [dmarc], summary: List DMARC reports, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /dmarc/domains:
+    get: { tags: [dmarc], summary: List DMARC domains, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /queues:
+    get: { tags: [queues], summary: List KumoMTA queues (queue:read), responses: { '200': { $ref: '#/components/responses/List' } } }
+  /queues/actions:
+    post: { tags: [queues], summary: Request a queue action suspend/resume/bounce (queue:control), responses: { '202': { $ref: '#/components/responses/Generic' } } }
+  /worker-errors:
+    get: { tags: [worker-errors], summary: List worker error logs (worker-logs:read), responses: { '200': { $ref: '#/components/responses/List' } } }
+
+  # ---- Deliverability (dkim:*, suppression:*) ----
+  /dkim-domains:
+    get: { tags: [dkim], summary: List DKIM domains, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [dkim], summary: Create DKIM domain, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /dkim-domains/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [dkim], summary: Update DKIM domain, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dkim-domains/generate-key:
+    post: { tags: [dkim], summary: Generate a DKIM key, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /suppressions:
+    get: { tags: [suppressions], summary: List suppressions, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [suppressions], summary: Create suppression (with TTL/mailclass), responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /suppressions/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [suppressions], summary: Update suppression, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /suppressions/dsn-messages:
+    get: { tags: [suppressions], summary: List suppression-related DSN messages, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /tls-policies:
+    get: { tags: [tls-policy], summary: List TLS policies, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [tls-policy], summary: Create TLS policy (require/relax/disable), responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /tls-policies/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    delete: { tags: [tls-policy], summary: Delete TLS policy, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /domain-check:
+    post: { tags: [domain-check], summary: Check domain bounce readiness (MX/SPF/DKIM), responses: { '200': { $ref: '#/components/responses/Generic' } } }
+
+  # ---- Inbound (webhook:*, rspamd:read) ----
+  /inbound-routes:
+    get: { tags: [inbound-routes], summary: List inbound routes, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [inbound-routes], summary: Create inbound route (maildir/forward/webhook + scan), responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /inbound-routes/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [inbound-routes], summary: Update inbound route, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [inbound-routes], summary: Delete inbound route, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /rspamd-results:
+    get: { tags: [rspamd], summary: List rspamd filter results, responses: { '200': { $ref: '#/components/responses/List' } } }
+
+  # ---- Feedback loops (config group) ----
+  /feedback-loops:
+    get: { tags: [feedback], summary: List feedback loops, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [feedback], summary: Create feedback loop, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /feedback-loops/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [feedback], summary: Update feedback loop, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [feedback], summary: Delete feedback loop, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+
+  # ---- Inbox / ESP monitoring (monitoring:*) ----
+  /monitoring/accounts:
+    get: { tags: [monitoring], summary: List mailbox accounts, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [monitoring], summary: Create mailbox account, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /monitoring/accounts/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [monitoring], summary: Update account, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [monitoring], summary: Delete account, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /monitoring/accounts/{id}/password:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    post: { tags: [monitoring], summary: Set account password (encrypted), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /monitoring/accounts/{id}/verify:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    post: { tags: [monitoring], summary: Verify account connectivity, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /monitoring/probes:
+    get: { tags: [monitoring], summary: List probes, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [monitoring], summary: Send a probe, responses: { '202': { $ref: '#/components/responses/Generic' } } }
+  /monitoring/probes/{id}/raw:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    get: { tags: [monitoring], summary: Get probe raw message, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /monitoring/probes/{id}/events:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    get: { tags: [monitoring], summary: List probe events, responses: { '200': { $ref: '#/components/responses/List' } } }
+
+  # ---- KumoMTA config & service control (service:control) ----
+  /kumo-config/preview:
+    get: { tags: [kumo-config], summary: Generate & preview policy (content + checksum + lint), responses: { '200': { $ref: '#/components/responses/KumoConfig' } } }
+  /kumo-config/apply:
+    post: { tags: [kumo-config], summary: Apply policy (reload/restart detected), responses: { '200': { $ref: '#/components/responses/ApplyReply' }, '409': { $ref: '#/components/responses/Error' } } }
+  /kumo-config/applied:
+    get: { tags: [kumo-config], summary: Get last applied policy, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /kumo-config/status:
+    get: { tags: [kumo-config], summary: Config status (drift + restart-required), responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /service-control:
+    post: { tags: [service-control], summary: Request service control (reload/restart), responses: { '202': { $ref: '#/components/responses/Generic' } } }
+
+  # ---- Config knobs ----
+  /global-settings:
+    get: { tags: [global-settings], summary: Get global settings, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    put: { tags: [global-settings], summary: Update global settings (settings:write), responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /subject-classifications:
+    get: { tags: [subject-classifications], summary: List subject classifications, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [subject-classifications], summary: Create, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /subject-classifications/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [subject-classifications], summary: Update, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [subject-classifications], summary: Delete, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /event-processors:
+    get: { tags: [event-processors], summary: List event processors, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [event-processors], summary: Create, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /event-processors/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [event-processors], summary: Update, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [event-processors], summary: Delete, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /event-processors/test:
+    post: { tags: [event-processors], summary: Test an event processor, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /retention-policies:
+    get: { tags: [retention], summary: List retention policies, responses: { '200': { $ref: '#/components/responses/List' } } }
+    put: { tags: [retention], summary: Update a retention policy, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /retention/run:
+    post: { tags: [retention], summary: Run retention now, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /system-monitor:
+    get: { tags: [system-monitor], summary: Get system monitor, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /system-monitor/settings:
+    put: { tags: [system-monitor], summary: Update monitor settings, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /system-monitor/test-notification:
+    post: { tags: [system-monitor], summary: Send a test notification, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+
+  # ---- ACME / TLS certificates (service:control) ----
+  /acme/account:
+    get: { tags: [acme], summary: Get ACME account, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    put: { tags: [acme], summary: Save ACME account, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /acme/certificates:
+    get: { tags: [acme], summary: List certificates, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [acme], summary: Request a certificate, responses: { '202': { $ref: '#/components/responses/Generic' } } }
+  /acme/certificates/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    delete: { tags: [acme], summary: Delete a certificate, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /acme/dns-providers:
+    get: { tags: [acme], summary: List DNS-01 providers, responses: { '200': { $ref: '#/components/responses/List' } } }
+    put: { tags: [acme], summary: Set a DNS-01 provider, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+
+  # ---- Injection credentials (injection:*) ----
+  /injection-credentials:
+    get: { tags: [injection-credentials], summary: List injection credentials, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post: { tags: [injection-credentials], summary: Create credential, responses: { '201': { $ref: '#/components/responses/Generic' } } }
+  /injection-credentials/{id}:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    patch: { tags: [injection-credentials], summary: Update credential, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+    delete: { tags: [injection-credentials], summary: Delete credential, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /injection-credentials/{id}/password:
+    parameters: [ { $ref: '#/components/parameters/Id' } ]
+    post: { tags: [injection-credentials], summary: Set credential password (encrypted), responses: { '200': { $ref: '#/components/responses/Ok' } } }
+
+  # ---- Dashboard & tools ----
+  /dashboard/summary:
+    get: { tags: [dashboard], summary: Dashboard summary tiles, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dashboard/metrics:
+    get: { tags: [dashboard], summary: Prometheus-backed time-series, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dashboard/system-metrics:
+    get: { tags: [dashboard], summary: System metrics time-series, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dashboard/queue-histogram:
+    get: { tags: [dashboard], summary: Queue-time histogram, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dashboard/mailclass-stats:
+    get: { tags: [dashboard], summary: Mailclass stats, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /dashboard/recipient-domain-stats:
+    get: { tags: [dashboard], summary: Recipient-domain stats, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /tools/diagnose:
+    post: { tags: [tools], summary: Sender diagnose, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /tools/rbl-check:
+    post: { tags: [tools], summary: RBL/DNSBL check, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+
+  # ---- Live event stream (SSE) ----
+  /events/stream:
+    get:
+      tags: [events]
+      summary: Server-sent events for live views (e.g. mail logs, config status)
+      responses:
+        '200':
+          description: text/event-stream
+          content: { text/event-stream: { schema: { type: string } } }
+
+components:
+  securitySchemes:
+    sessionBearer:
+      type: http
+      scheme: bearer
+      description: Signed stateless session token (PASETO/JWT). Obtained from /auth/login (+ /auth/mfa/verify).
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Page: { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+    PageSize: { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, description: 'e.g. PERMISSION_DENIED, VALIDATION, NOT_FOUND, CONFLICT' }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+    Envelope:
+      type: object
+      required: [data]
+      properties:
+        data: {}
+        meta:
+          type: object
+          properties:
+            total: { type: integer }
+            page: { type: integer }
+            page_size: { type: integer }
+    LoginReply:
+      type: object
+      properties:
+        token: { type: string, nullable: true, description: present when login complete }
+        mfa_required: { type: boolean }
+        mfa_token: { type: string, nullable: true, description: short-lived token to pass to /auth/mfa/verify }
+    CurrentUser:
+      type: object
+      properties:
+        id: { type: string }
+        email: { type: string }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+    KumoConfig:
+      type: object
+      properties:
+        content: { type: string }
+        checksum: { type: string }
+        init_checksum: { type: string }
+        lint_issues: { type: array, items: { type: string } }
+        valid: { type: boolean }
+    ApplyReply:
+      type: object
+      properties:
+        request_id: { type: string }
+        status: { type: string }
+        checksum: { type: string }
+        applied_path: { type: string }
+        restarted: { type: boolean, description: true when an init change forced a restart }
+        manual_restart_required: { type: boolean }
+        summary: { type: string }
+  requestBodies:
+    Login:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [email, password]
+            properties:
+              email: { type: string, format: email }
+              password: { type: string }
+  responses:
+    Ok:
+      description: Success (no body of interest)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    Generic:
+      description: Success with a domain object
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    List:
+      description: Paginated list
+      content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } }
+    Error:
+      description: Error (code in body; 401 unauth, 403 PERMISSION_DENIED, 400 validation, 404, 409 conflict)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    LoginReply:
+      description: Login result (may require MFA)
+      content: { application/json: { schema: { $ref: '#/components/schemas/LoginReply' } } }
+    CurrentUser:
+      description: Current user + permissions
+      content: { application/json: { schema: { $ref: '#/components/schemas/CurrentUser' } } }
+    KumoConfig:
+      description: Generated policy preview
+      content: { application/json: { schema: { $ref: '#/components/schemas/KumoConfig' } } }
+    ApplyReply:
+      description: Apply result
+      content: { application/json: { schema: { $ref: '#/components/schemas/ApplyReply' } } }

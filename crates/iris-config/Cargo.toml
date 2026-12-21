@@ -1,0 +1,15 @@
+[package]
+name = "iris-config"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+serde = { workspace = true }
+serde_yaml = { workspace = true }
+humantime-serde = "1"
+
+[dev-dependencies]

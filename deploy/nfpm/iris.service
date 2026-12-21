@@ -1,0 +1,22 @@
+[Unit]
+Description=iris-rs KumoMTA control plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=iris
+Group=iris
+ExecStart=/usr/bin/iris --config /etc/iris/iris.yaml
+Restart=on-failure
+RestartSec=5
+# Hardening.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/iris
+StateDirectory=iris
+
+[Install]
+WantedBy=multi-user.target

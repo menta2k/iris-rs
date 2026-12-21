@@ -1,0 +1,23 @@
+[package]
+name = "iris-db"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+iris-redis = { workspace = true }
+sqlx = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+async-trait = "0.1"
+
+[dev-dependencies]
+tokio = { workspace = true }
+iris-testkit = { workspace = true }
+iris-auth = { workspace = true }
+iris-secrets = { workspace = true }

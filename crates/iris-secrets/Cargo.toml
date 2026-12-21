@@ -1,0 +1,17 @@
+[package]
+name = "iris-secrets"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+aes-gcm = { workspace = true }
+base64 = "0.22"
+rsa = { workspace = true }
+rand = { workspace = true }
+
+[dev-dependencies]
+base64 = "0.22"

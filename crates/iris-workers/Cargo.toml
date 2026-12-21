@@ -1,0 +1,32 @@
+[package]
+name = "iris-workers"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+iris-redis = { workspace = true }
+iris-secrets = { workspace = true }
+iris-monitoring = { workspace = true }
+iris-mta = { workspace = true }
+iris-acme = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+async-trait = "0.1"
+serde_json = { workspace = true }
+base64 = "0.22"
+chrono = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.22"
+chrono = { workspace = true }
+uuid = { workspace = true }
+iris-testkit = { workspace = true }
+redis = { workspace = true }

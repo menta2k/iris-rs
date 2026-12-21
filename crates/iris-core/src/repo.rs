@@ -1,0 +1,630 @@
+//! Repository traits. Business logic depends on these abstractions; concrete
+//! sqlx/redis implementations live in `iris-db` / `iris-redis` (Principle VI).
+//!
+//! One trait per aggregate is added as its user story lands; this module starts
+//! with the identity/audit aggregates needed by US1 and a generic CRUD shape the
+//! later aggregates follow.
+
+use async_trait::async_trait;
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::entity::{
+    AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup, WarmupSchedule,
+};
+use crate::error::DomainResult;
+use crate::model::{Page, Pagination};
+
+/// A persisted user, safe to surface in API DTOs (no secrets).
+#[derive(Debug, Clone)]
+pub struct UserRecord {
+    pub id: Uuid,
+    pub email: String,
+    pub enabled: bool,
+    pub mfa_enrolled: bool,
+    pub mfa_confirmed: bool,
+    pub roles: Vec<String>,
+}
+
+/// Internal credential view used only by the auth use cases — carries the
+/// password hash and the *encrypted* MFA secret. Never serialized to the API.
+#[derive(Clone)]
+pub struct UserCredentials {
+    pub id: Uuid,
+    pub email: String,
+    pub enabled: bool,
+    pub password_hash: String,
+    /// Encrypted MFA secret token (as produced by `iris-secrets`), or `None`.
+    pub mfa_secret_enc: Option<String>,
+    pub mfa_confirmed: bool,
+    pub roles: Vec<String>,
+}
+
+impl std::fmt::Debug for UserCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the hash or the (encrypted) secret.
+        f.debug_struct("UserCredentials")
+            .field("id", &self.id)
+            .field("email", &self.email)
+            .field("enabled", &self.enabled)
+            .field("mfa_confirmed", &self.mfa_confirmed)
+            .field("roles", &self.roles)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Input to create a user.
+#[derive(Debug, Clone)]
+pub struct NewUser {
+    pub email: String,
+    pub password_hash: String,
+    pub enabled: bool,
+    pub roles: Vec<String>,
+}
+
+/// A partial update to a user. `None` fields are left unchanged (immutable
+/// update: the repository returns a fresh record).
+#[derive(Debug, Clone, Default)]
+pub struct UserUpdate {
+    pub enabled: Option<bool>,
+    pub roles: Option<Vec<String>>,
+}
+
+/// Identity persistence (US1).
+#[async_trait]
+pub trait UserRepository: Send + Sync {
+    async fn count(&self) -> DomainResult<u64>;
+    async fn find_by_email(&self, email: &str) -> DomainResult<Option<UserRecord>>;
+    async fn get(&self, id: Uuid) -> DomainResult<Option<UserRecord>>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<UserRecord>>;
+
+    /// Credential view for authentication (includes secrets).
+    async fn credentials_by_email(&self, email: &str) -> DomainResult<Option<UserCredentials>>;
+    async fn credentials_by_id(&self, id: Uuid) -> DomainResult<Option<UserCredentials>>;
+
+    /// Create a user; `Conflict` if the email already exists.
+    async fn create(&self, new: NewUser) -> DomainResult<UserRecord>;
+    /// Apply a partial update; `NotFound` if the id is unknown.
+    async fn update(&self, id: Uuid, change: UserUpdate) -> DomainResult<UserRecord>;
+    async fn set_password_hash(&self, id: Uuid, hash: &str) -> DomainResult<()>;
+
+    /// Store the encrypted MFA secret and mark enrolled (not yet confirmed).
+    async fn set_mfa_secret(&self, id: Uuid, encrypted: &str) -> DomainResult<()>;
+    /// Mark MFA confirmed (enrollment complete).
+    async fn confirm_mfa(&self, id: Uuid) -> DomainResult<()>;
+    /// Clear the MFA secret and the enrolled/confirmed flags.
+    async fn clear_mfa(&self, id: Uuid) -> DomainResult<()>;
+
+    /// Number of *enabled* users that hold `role` (for last-owner safety).
+    async fn count_enabled_with_role(&self, role: &str) -> DomainResult<u64>;
+}
+
+/// A role with its granted permission wire-strings.
+#[derive(Debug, Clone)]
+pub struct RoleRecord {
+    pub id: Uuid,
+    pub name: String,
+    pub description: Option<String>,
+    pub builtin: bool,
+    pub permissions: Vec<String>,
+}
+
+/// Role/permission persistence (US1).
+#[async_trait]
+pub trait RoleRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<RoleRecord>>;
+    /// Union of permission strings granted by the named roles (for session claims).
+    async fn permissions_for_roles(&self, roles: &[String]) -> DomainResult<Vec<String>>;
+}
+
+/// An audit entry to record (actor/action/target/status) — spec FR-010.
+#[derive(Debug, Clone)]
+pub struct NewAuditEntry {
+    pub actor_user_id: Option<Uuid>,
+    pub actor_email: Option<String>,
+    pub action: String,
+    pub target_type: Option<String>,
+    pub target_id: Option<String>,
+    pub success: bool,
+    pub detail: serde_json::Value,
+    pub request_id: Option<String>,
+}
+
+/// A persisted audit entry (read view).
+#[derive(Debug, Clone)]
+pub struct AuditRecord {
+    pub id: Uuid,
+    pub occurred_at: chrono::DateTime<chrono::Utc>,
+    pub actor_email: Option<String>,
+    pub action: String,
+    pub target_type: Option<String>,
+    pub target_id: Option<String>,
+    pub success: bool,
+    pub detail: serde_json::Value,
+}
+
+/// Audit-log persistence (US1).
+#[async_trait]
+pub trait AuditRepository: Send + Sync {
+    async fn record(&self, entry: NewAuditEntry) -> DomainResult<()>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<AuditRecord>>;
+}
+
+// ----------------------------------------------------------------------------
+// Outbound configuration (US2)
+// ----------------------------------------------------------------------------
+
+/// Create/replace input for a listener (mutable fields only).
+#[derive(Debug, Clone)]
+pub struct NewListener {
+    pub name: String,
+    pub kind: String,
+    pub bind: String,
+    pub port: i32,
+    pub relay_allowlist: Vec<String>,
+    pub role: String,
+    pub tls_mode: String,
+    pub enabled: bool,
+}
+
+/// Create/replace input for a VMTA.
+#[derive(Debug, Clone)]
+pub struct NewVmta {
+    pub name: String,
+    pub ip_address: String,
+    pub ehlo_domain: String,
+    pub tls_mode: String,
+    pub egress_identity: Option<String>,
+    pub enabled: bool,
+}
+
+/// Create/replace input for a VMTA group (members by vmta id + weight).
+#[derive(Debug, Clone)]
+pub struct NewVmtaGroup {
+    pub name: String,
+    pub enabled: bool,
+    pub members: Vec<(Uuid, i32)>,
+}
+
+/// Create/replace input for a routing rule.
+#[derive(Debug, Clone)]
+pub struct NewRoutingRule {
+    pub priority: i32,
+    pub match_header: Option<String>,
+    pub match_conditions: Value,
+    pub match_recipient: Option<String>,
+    pub match_sender_ip: Option<String>,
+    pub mailclass: String,
+    pub egress_pool: String,
+    pub enabled: bool,
+}
+
+/// Create/replace input for a warmup schedule.
+#[derive(Debug, Clone)]
+pub struct NewWarmupSchedule {
+    pub vmta_id: Option<Uuid>,
+    pub ip: Option<String>,
+    pub curve: Value,
+    pub status: String,
+    pub stage: i32,
+}
+
+/// Create/replace input for a delivery blueprint.
+#[derive(Debug, Clone)]
+pub struct NewBlueprint {
+    pub name: String,
+    pub content: Value,
+    pub status: String,
+}
+
+/// Create/replace input for an automation rule.
+#[derive(Debug, Clone)]
+pub struct NewAutomationRule {
+    pub name: String,
+    pub rule: Value,
+    pub status: String,
+}
+
+/// Persistence for the outbound configuration aggregates (US2). Reads feed both
+/// the CRUD API and the policy `ConfigSnapshot`.
+#[async_trait]
+pub trait OutboundRepository: Send + Sync {
+    // Listeners
+    async fn list_listeners(&self) -> DomainResult<Vec<Listener>>;
+    async fn create_listener(&self, new: NewListener) -> DomainResult<Listener>;
+    async fn update_listener(&self, id: Uuid, new: NewListener) -> DomainResult<Listener>;
+
+    // VMTAs
+    async fn list_vmtas(&self) -> DomainResult<Vec<Vmta>>;
+    async fn create_vmta(&self, new: NewVmta) -> DomainResult<Vmta>;
+    async fn update_vmta(&self, id: Uuid, new: NewVmta) -> DomainResult<Vmta>;
+
+    // VMTA groups
+    async fn list_vmta_groups(&self) -> DomainResult<Vec<VmtaGroup>>;
+    async fn create_vmta_group(&self, new: NewVmtaGroup) -> DomainResult<VmtaGroup>;
+    async fn update_vmta_group(&self, id: Uuid, new: NewVmtaGroup) -> DomainResult<VmtaGroup>;
+
+    // Routing rules
+    async fn list_routing_rules(&self) -> DomainResult<Vec<RoutingRule>>;
+    async fn create_routing_rule(&self, new: NewRoutingRule) -> DomainResult<RoutingRule>;
+    async fn update_routing_rule(&self, id: Uuid, new: NewRoutingRule) -> DomainResult<RoutingRule>;
+
+    // Warmup schedules
+    async fn list_warmup(&self) -> DomainResult<Vec<WarmupSchedule>>;
+    async fn create_warmup(&self, new: NewWarmupSchedule) -> DomainResult<WarmupSchedule>;
+    async fn update_warmup(&self, id: Uuid, new: NewWarmupSchedule) -> DomainResult<WarmupSchedule>;
+    async fn set_warmup_status(&self, id: Uuid, status: &str) -> DomainResult<WarmupSchedule>;
+
+    // Delivery blueprints
+    async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>>;
+    async fn create_blueprint(&self, new: NewBlueprint) -> DomainResult<DeliveryBlueprint>;
+    async fn update_blueprint(&self, id: Uuid, new: NewBlueprint) -> DomainResult<DeliveryBlueprint>;
+
+    // Automation rules
+    async fn list_automation(&self) -> DomainResult<Vec<AutomationRule>>;
+    async fn create_automation(&self, new: NewAutomationRule) -> DomainResult<AutomationRule>;
+    async fn update_automation(&self, id: Uuid, new: NewAutomationRule) -> DomainResult<AutomationRule>;
+}
+
+/// Persistence for the singleton applied-policy state (`config_state`).
+#[async_trait]
+pub trait ConfigStateRepository: Send + Sync {
+    /// Current applied content + checksums, or empty strings if never applied.
+    async fn get(&self) -> DomainResult<AppliedConfig>;
+    /// Record a successful apply.
+    async fn set(
+        &self,
+        content: &str,
+        checksum: &str,
+        init_checksum: &str,
+        applied_by: &str,
+    ) -> DomainResult<()>;
+}
+
+/// The last applied policy snapshot (from `config_state`).
+#[derive(Debug, Clone, Default)]
+pub struct AppliedConfig {
+    pub content: String,
+    pub checksum: String,
+    pub init_checksum: String,
+    pub applied_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub applied_by: Option<String>,
+}
+
+// ---- US3: observation repositories ----
+
+use crate::entity::{MailRecord, WorkerError};
+
+/// Input for persisting a parsed KumoMTA log record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMailRecord {
+    pub kumo_id: String,
+    pub kind: String,
+    pub recipient: Option<String>,
+    pub sender: Option<String>,
+    pub from_header: Option<String>,
+    pub domain: Option<String>,
+    pub mailclass: Option<String>,
+    pub classification: Option<String>,
+    pub egress_source: Option<String>,
+    pub diagnostic: Option<String>,
+    pub response: Option<String>,
+    pub next_attempt: Option<chrono::DateTime<chrono::Utc>>,
+    pub occurred_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Filters for the Mail Logs query.
+#[derive(Debug, Clone, Default)]
+pub struct MailRecordFilter {
+    pub kind: Option<String>,
+    pub domain: Option<String>,
+    pub recipient: Option<String>,
+    pub classification: Option<String>,
+}
+
+/// Persistence for mail records (the ingested KumoMTA logs).
+#[async_trait]
+pub trait MailRecordRepository: Send + Sync {
+    /// Insert idempotently on `kumo_id`; returns `true` if a new row was created,
+    /// `false` if the record already existed (dedupe on redelivery).
+    async fn insert(&self, rec: NewMailRecord) -> DomainResult<bool>;
+    async fn list(&self, filter: MailRecordFilter, page: Pagination) -> DomainResult<Page<MailRecord>>;
+    async fn get(&self, id: Uuid) -> DomainResult<MailRecord>;
+    /// The next scheduled delivery attempt for a record, if any.
+    async fn next_attempt(&self, id: Uuid) -> DomainResult<Option<chrono::DateTime<chrono::Utc>>>;
+}
+
+/// Persistence for worker error logs.
+#[async_trait]
+pub trait WorkerErrorRepository: Send + Sync {
+    async fn record(&self, worker: &str, error: &str, context: Value) -> DomainResult<()>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<WorkerError>>;
+}
+
+/// Auto-suppression sink (US3 hard-bounce handling; the durable list lands in
+/// US4). The log-stream worker calls this when a hard bounce arrives.
+#[async_trait]
+pub trait Suppressor: Send + Sync {
+    /// Suppress `address` for `reason`, with an optional TTL in seconds.
+    async fn suppress(&self, address: &str, reason: &str, ttl_secs: Option<u64>) -> DomainResult<()>;
+}
+
+// ---- US4: deliverability repositories ----
+
+use crate::entity::{
+    BounceRule, DkimDomain, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport,
+    SuppressionEntry, TlsPolicy,
+};
+
+/// A new DKIM domain with its (already encrypted) private key + public key.
+#[derive(Debug, Clone)]
+pub struct NewDkimDomain {
+    pub domain: String,
+    pub selector: String,
+    pub private_key_enc: String,
+    pub public_key: String,
+}
+
+/// A suppression request (manual or automatic).
+#[derive(Debug, Clone)]
+pub struct NewSuppression {
+    pub address: String,
+    pub mailclass: String,
+    pub reason: String,
+    pub source: String,
+    pub ttl_secs: Option<u64>,
+}
+
+/// DKIM domain persistence + signing-key retrieval.
+#[async_trait]
+pub trait DkimRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<DkimDomain>>;
+    async fn create(&self, new: NewDkimDomain) -> DomainResult<DkimDomain>;
+    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<DkimDomain>;
+    /// All enabled domains with their *encrypted* private keys (for the renderer).
+    async fn signing_material(&self) -> DomainResult<Vec<(String, String, String)>>;
+}
+
+/// Suppression persistence spanning the Redis cache and the DB mirror.
+#[async_trait]
+pub trait SuppressionRepository: Send + Sync {
+    async fn upsert(&self, new: NewSuppression) -> DomainResult<SuppressionEntry>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<SuppressionEntry>>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+    /// SMTP-time check: is `address` currently suppressed (cache-first)?
+    async fn is_suppressed(&self, address: &str) -> DomainResult<bool>;
+}
+
+/// TLS-policy persistence.
+#[async_trait]
+pub trait TlsPolicyRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<TlsPolicy>>;
+    async fn upsert(&self, domain: &str, mode: &str) -> DomainResult<TlsPolicy>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+}
+
+/// Bounce-rule persistence (reset-to-defaults supported).
+#[async_trait]
+pub trait BounceRuleRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<BounceRule>>;
+    async fn create(&self, pattern: &str, classification: &str, action: &str, min_attempts: i32, suppress_ttl: Option<i32>) -> DomainResult<BounceRule>;
+    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule>;
+    async fn reset_defaults(&self) -> DomainResult<usize>;
+    async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>>;
+    async fn record_dsn(&self, verp: Option<&str>, recipient: Option<&str>, classification: Option<&str>, diagnostic: Option<&str>, raw: &str) -> DomainResult<()>;
+}
+
+/// Feedback-loop + ARF report persistence.
+#[async_trait]
+pub trait FeedbackRepository: Send + Sync {
+    async fn list_loops(&self) -> DomainResult<Vec<FeedbackLoop>>;
+    async fn upsert_loop(&self, domain: &str, endpoint: &str, require_verification: bool) -> DomainResult<FeedbackLoop>;
+    async fn verify_loop(&self, id: Uuid) -> DomainResult<FeedbackLoop>;
+    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>>;
+    async fn record_report(&self, feedback_type: Option<&str>, original_rcpt: Option<&str>, user_agent: Option<&str>, verified: bool, raw: &str) -> DomainResult<()>;
+}
+
+/// DMARC aggregate-report persistence.
+#[async_trait]
+pub trait DmarcRepository: Send + Sync {
+    async fn upsert_report(&self, report: &DmarcReport) -> DomainResult<()>;
+    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<DmarcReport>>;
+    async fn domains(&self) -> DomainResult<Vec<(String, i64)>>;
+}
+
+// ---- US5: inbound repositories ----
+
+use crate::entity::{InboundRoute, RspamdResult};
+
+/// A new/updated inbound route.
+#[derive(Debug, Clone)]
+pub struct NewInboundRoute {
+    pub domain: String,
+    pub kind: String,
+    pub destination: String,
+    pub spam_scan: String,
+    pub enabled: bool,
+}
+
+/// Inbound-route persistence + dispatch lookup.
+#[async_trait]
+pub trait InboundRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<InboundRoute>>;
+    async fn create(&self, new: NewInboundRoute) -> DomainResult<InboundRoute>;
+    async fn update(&self, id: Uuid, new: NewInboundRoute) -> DomainResult<InboundRoute>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+    /// Select the route serving `domain`, if any (dispatch decision).
+    async fn route_for(&self, domain: &str) -> DomainResult<Option<InboundRoute>>;
+}
+
+/// rspamd filter-result persistence.
+#[async_trait]
+pub trait RspamdRepository: Send + Sync {
+    async fn record(&self, message_id: &str, score: f64, action: &str, symbols: Value) -> DomainResult<()>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<RspamdResult>>;
+}
+
+// ---- US6: monitoring repositories ----
+
+use crate::entity::{MonitoringAccount, MonitoringProbe, ProbeEvent};
+
+/// A new monitored mailbox account (password already encrypted).
+#[derive(Debug, Clone)]
+pub struct NewMonitoringAccount {
+    pub provider: String,
+    pub protocol: String,
+    pub host: String,
+    pub port: i32,
+    pub username: String,
+    pub password_enc: String,
+    pub enabled: bool,
+}
+
+/// Monitoring persistence: accounts, probes, and events.
+#[async_trait]
+pub trait MonitoringRepository: Send + Sync {
+    async fn list_accounts(&self) -> DomainResult<Vec<MonitoringAccount>>;
+    async fn create_account(&self, new: NewMonitoringAccount) -> DomainResult<MonitoringAccount>;
+    async fn set_password(&self, id: Uuid, password_enc: &str) -> DomainResult<()>;
+    async fn delete_account(&self, id: Uuid) -> DomainResult<()>;
+    /// The encrypted credentials for a connect/verify (never leaves the server).
+    async fn account_credentials(&self, id: Uuid) -> DomainResult<(MonitoringAccount, String)>;
+
+    async fn create_probe(&self, account_id: Uuid, subject: &str, token: &str) -> DomainResult<MonitoringProbe>;
+    async fn list_probes(&self, account_id: Option<Uuid>, page: Pagination) -> DomainResult<Page<MonitoringProbe>>;
+    async fn get_probe(&self, id: Uuid) -> DomainResult<MonitoringProbe>;
+    async fn probe_raw(&self, id: Uuid) -> DomainResult<Option<String>>;
+    async fn set_probe_placement(&self, id: Uuid, placement: &str, raw: Option<&str>) -> DomainResult<MonitoringProbe>;
+    async fn record_event(&self, probe_id: Uuid, event: &str, detail: Value) -> DomainResult<()>;
+    async fn list_events(&self, probe_id: Uuid) -> DomainResult<Vec<ProbeEvent>>;
+    /// Probes still awaiting a fetch (status = 'sent').
+    async fn pending_probes(&self) -> DomainResult<Vec<MonitoringProbe>>;
+}
+
+// ---- US7: operations repositories ----
+
+use crate::entity::{
+    AcmeCertificate, EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy,
+    SubjectClassification,
+};
+
+/// Global-settings read/write (singleton).
+#[async_trait]
+pub trait GlobalSettingsRepository: Send + Sync {
+    async fn get(&self) -> DomainResult<GlobalSettings>;
+    async fn update(&self, settings: GlobalSettings) -> DomainResult<GlobalSettings>;
+}
+
+/// Subject-classification CRUD.
+#[async_trait]
+pub trait ClassificationRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<SubjectClassification>>;
+    async fn create(&self, name: &str, pattern: &str, label: &str, use_llm: bool) -> DomainResult<SubjectClassification>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+}
+
+/// Event-processor CRUD.
+#[async_trait]
+pub trait EventProcessorRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<EventProcessor>>;
+    async fn create(&self, name: &str, driver: &str, endpoint: &str) -> DomainResult<EventProcessor>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+}
+
+/// Retention-policy CRUD + manual run.
+#[async_trait]
+pub trait RetentionRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<RetentionPolicy>>;
+    async fn upsert(&self, table_name: &str, compress_after_days: i32, drop_after_days: i32) -> DomainResult<RetentionPolicy>;
+}
+
+/// System-monitor settings (singleton).
+#[async_trait]
+pub trait MonitorRepository: Send + Sync {
+    async fn get(&self) -> DomainResult<MonitorSettings>;
+    async fn update(&self, settings: MonitorSettings) -> DomainResult<MonitorSettings>;
+}
+
+/// ACME certificate records.
+#[async_trait]
+pub trait AcmeRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>>;
+    async fn request(&self, domain: &str) -> DomainResult<AcmeCertificate>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+    /// Record an issued/renewed certificate (status active + expiry).
+    async fn record_issued(&self, domain: &str, expires_at: chrono::DateTime<chrono::Utc>) -> DomainResult<()>;
+    /// Domains whose active cert expires before `before` (renewal candidates).
+    async fn expiring_before(&self, before: chrono::DateTime<chrono::Utc>) -> DomainResult<Vec<AcmeCertificate>>;
+}
+
+/// Dashboard summary read model (counts over persisted logs).
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct DashboardSummary {
+    pub total_messages: i64,
+    pub bounces: i64,
+    pub suppressions: i64,
+    pub probes: i64,
+}
+
+/// Dashboard aggregate reads.
+#[async_trait]
+pub trait DashboardRepository: Send + Sync {
+    async fn summary(&self) -> DomainResult<DashboardSummary>;
+}
+
+// ---- US8: injection repository ----
+
+use crate::entity::InjectionCredential;
+
+/// A new injection credential (password already encrypted).
+#[derive(Debug, Clone)]
+pub struct NewInjectionCredential {
+    pub name: String,
+    pub username: String,
+    pub password_enc: String,
+    pub max_recipients: i32,
+}
+
+/// The encrypted credential material used to authenticate an injection request.
+#[derive(Debug, Clone)]
+pub struct InjectionAuthMaterial {
+    pub credential: InjectionCredential,
+    pub password_enc: String,
+}
+
+/// Injection-credential persistence + authentication lookup.
+#[async_trait]
+pub trait InjectionRepository: Send + Sync {
+    async fn list(&self) -> DomainResult<Vec<InjectionCredential>>;
+    async fn create(&self, new: NewInjectionCredential) -> DomainResult<InjectionCredential>;
+    async fn set_password(&self, id: Uuid, password_enc: &str) -> DomainResult<()>;
+    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<InjectionCredential>;
+    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+    /// Look up the encrypted material for a username (for authentication).
+    async fn auth_material(&self, username: &str) -> DomainResult<Option<InjectionAuthMaterial>>;
+}
+
+/// Cached injection auth material (Valkey-backed; spec 002-cluster-ha US1 / D6):
+/// everything the `/inject` hot path needs to authenticate a credential WITHOUT
+/// a Postgres read. The password stays AES-GCM-encrypted (`password_enc`),
+/// exactly as it is at rest — no plaintext secret is cached.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CachedInjectionAuth {
+    pub id: Uuid,
+    pub name: String,
+    pub username: String,
+    pub enabled: bool,
+    pub max_recipients: i32,
+    pub password_enc: String,
+}
+
+/// Write-through cache of injection auth material so authentication survives a
+/// Postgres outage (spec 002-cluster-ha US1). Keyed by username, with an
+/// id→username index so id-only mutations can refresh or invalidate it.
+#[async_trait]
+pub trait InjectionAuthCache: Send + Sync {
+    async fn get_by_username(&self, username: &str) -> DomainResult<Option<CachedInjectionAuth>>;
+    async fn username_for_id(&self, id: Uuid) -> DomainResult<Option<String>>;
+    async fn put(&self, entry: &CachedInjectionAuth) -> DomainResult<()>;
+    async fn invalidate_by_id(&self, id: Uuid) -> DomainResult<()>;
+}

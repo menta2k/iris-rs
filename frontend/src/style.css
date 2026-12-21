@@ -1,0 +1,377 @@
+@import 'tailwindcss';
+
+/* ---------------------------------------------------------------------------
+   iris-rs design system — matches the original iris admin UI (Vuexy dark
+   theme on Vuetify 3). Palette lifted verbatim from the reference template:
+   violet primary #7367F0 on a dark navy surface, flat hairline-bordered
+   cards, system sans typography, MDI-style status colors.
+
+   Token NAMES are stable across the app; every page inherits the base
+   element styling + the component classes below, so re-skinning happens here.
+--------------------------------------------------------------------------- */
+
+@theme {
+  /* Primary = Vuexy violet. Tints (50–200) are translucent so they read as
+     tonal overlays on the dark surface; 300–400 are light violets for text
+     on dark; 500/600 the solid primary, 700 the darken/hover. */
+  --color-brand-50: rgba(115, 103, 240, 0.16);
+  --color-brand-100: rgba(115, 103, 240, 0.24);
+  --color-brand-200: rgba(115, 103, 240, 0.32);
+  --color-brand-300: #b4acf8;
+  --color-brand-400: #8e82f4;
+  --color-brand-500: #7367f0;
+  --color-brand-600: #7367f0;
+  --color-brand-700: #675dd8;
+  --color-brand-800: #b4acf8;
+  --color-brand-900: #d8d3fb;
+
+  /* Dark theme neutrals (Vuexy dark). */
+  --color-ink: #e1def5;
+  --color-ink-soft: rgba(225, 222, 245, 0.68);
+  --color-ink-faint: rgba(225, 222, 245, 0.42);
+  --color-line: rgba(225, 222, 245, 0.12);
+  --color-surface: #2f3349;
+  --color-canvas: #25293c;
+  --color-inset: #353a52;
+
+  /* Chrome (app bar / nav drawer) share the surface color. */
+  --color-chrome: #2f3349;
+  --color-chrome-line: rgba(225, 222, 245, 0.12);
+  --color-chrome-soft: rgba(225, 222, 245, 0.68);
+  --color-chrome-bright: #e1def5;
+
+  /* MDI status vocabulary (Vuexy). */
+  --color-success: #28c76f;
+  --color-info: #00bad1;
+  --color-warn: #ff9f43;
+  --color-danger: #ff4c51;
+  --color-idle: rgba(225, 222, 245, 0.6);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings:
+      'rlig' 1,
+      'calt' 1;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+  }
+
+  h1,
+  h2,
+  h3 {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
+  h1 {
+    font-size: 1.3rem;
+    letter-spacing: -0.01em;
+  }
+  /* Page title. */
+  h2 {
+    font-size: 1.5rem;
+    letter-spacing: -0.01em;
+    margin: 0 0 1.25rem;
+  }
+  /* Section heading inside a page / card. */
+  h3 {
+    font-size: 1.0625rem;
+    margin: 0 0 0.75rem;
+  }
+
+  a {
+    color: var(--color-brand-400);
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+
+  /* Form controls — outlined fields on the dark surface. */
+  input,
+  select,
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+    background: var(--color-surface);
+    border: 1px solid rgba(225, 222, 245, 0.2);
+    border-radius: 0.4rem;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.875rem;
+    font-family: inherit;
+    color: var(--color-ink);
+    transition:
+      border-color 0.12s ease,
+      box-shadow 0.12s ease;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-ink-faint);
+  }
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: var(--color-brand-500);
+    box-shadow: 0 0 0 3px rgba(115, 103, 240, 0.25);
+  }
+  input[type='checkbox'] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-brand-600);
+    vertical-align: -2px;
+  }
+  select option {
+    background: var(--color-surface);
+    color: var(--color-ink);
+  }
+
+  label {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-ink-soft);
+  }
+  form label {
+    display: grid;
+    gap: 0.3rem;
+  }
+
+  button {
+    cursor: pointer;
+    font: inherit;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Primary (violet) button; override with .btn-ghost / .btn-danger. */
+  button:not(.nav-link):not(.tab) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    background: var(--color-brand-600);
+    color: #fff;
+    border: 1px solid transparent;
+    border-radius: 0.4rem;
+    padding: 0.5rem 0.9rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    transition:
+      background 0.12s ease,
+      box-shadow 0.12s ease;
+  }
+  button:not(.nav-link):not(.tab):hover:not(:disabled) {
+    background: var(--color-brand-700);
+  }
+  button:not(.nav-link):not(.tab):focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(115, 103, 240, 0.35);
+  }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    background: var(--color-brand-50);
+    color: var(--color-brand-300);
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.25rem;
+  }
+
+  pre {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    background: var(--color-inset);
+    color: var(--color-ink);
+    padding: 1rem 1.1rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-line);
+    overflow: auto;
+  }
+  pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+  }
+
+  /* Tables. */
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.875rem;
+  }
+  thead th {
+    text-align: left;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--color-ink-soft);
+    background: var(--color-inset);
+    padding: 0.6rem 0.85rem;
+    border-bottom: 1px solid var(--color-line);
+    white-space: nowrap;
+  }
+  tbody td {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--color-line);
+    color: var(--color-ink);
+    vertical-align: top;
+  }
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+  tbody tr:hover td {
+    background: rgba(225, 222, 245, 0.04);
+  }
+
+  fieldset {
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    background: var(--color-surface);
+    padding: 1.25rem;
+    display: grid;
+    gap: 0.75rem;
+  }
+  legend {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--color-ink);
+    padding: 0 0.4rem;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.4rem 1rem;
+    font-size: 0.875rem;
+  }
+  dt {
+    font-weight: 600;
+    color: var(--color-ink-soft);
+  }
+
+  ::selection {
+    background: rgba(115, 103, 240, 0.4);
+  }
+}
+
+@layer components {
+  /* Flat hairline-bordered card (Vuexy "bordered" skin). */
+  .card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: 0.5rem;
+    padding: 1.25rem;
+  }
+
+  /* Monospace: only for genuine technical tokens. */
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-ink-soft);
+  }
+
+  .btn-ghost {
+    background: transparent !important;
+    color: var(--color-ink-soft) !important;
+    border: 1px solid rgba(225, 222, 245, 0.22) !important;
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: rgba(225, 222, 245, 0.06) !important;
+    color: var(--color-ink) !important;
+  }
+
+  .btn-danger {
+    background: var(--color-danger) !important;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background: #e64449 !important;
+  }
+
+  /* Status text helpers. */
+  .error {
+    color: var(--color-danger);
+    font-size: 0.875rem;
+  }
+  .ok {
+    color: var(--color-success);
+    font-size: 0.875rem;
+  }
+  .bad {
+    color: var(--color-danger);
+  }
+
+  /* Inline status banner — tonal fill. */
+  .banner {
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    border: 1px solid transparent;
+  }
+  .banner-warn {
+    background: rgba(255, 159, 67, 0.16);
+    border-color: rgba(255, 159, 67, 0.3);
+    color: var(--color-warn);
+  }
+  .banner-ok {
+    background: rgba(40, 199, 111, 0.16);
+    border-color: rgba(40, 199, 111, 0.3);
+    color: var(--color-success);
+  }
+
+  /* Tonal status chip (Vuexy): color @ 0.16 fill + full-strength text, with a
+     small dot carrying the signal. */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 0.15rem 0.55rem;
+    border-radius: 0.3rem;
+    background: rgba(225, 222, 245, 0.08);
+    color: var(--color-idle);
+  }
+  .badge::before {
+    content: '';
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 9999px;
+    background: currentColor;
+    flex-shrink: 0;
+  }
+  .badge-ok {
+    background: rgba(40, 199, 111, 0.16);
+    color: var(--color-success);
+  }
+  .badge-off {
+    background: rgba(225, 222, 245, 0.08);
+    color: var(--color-idle);
+  }
+  .badge-warn {
+    background: rgba(255, 159, 67, 0.16);
+    color: var(--color-warn);
+  }
+  .badge-bad {
+    background: rgba(255, 76, 81, 0.16);
+    color: var(--color-danger);
+  }
+}

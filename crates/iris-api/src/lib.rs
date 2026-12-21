@@ -1,0 +1,138 @@
+//! `iris-api` — the axum REST surface: app/router skeleton, error → HTTP mapping,
+//! the response envelope, the session/RBAC extractor, OpenAPI, SSE, and the audit
+//! helper. Domain handlers are added per user story (US1+).
+
+pub mod audit;
+pub mod auth;
+pub mod caching;
+pub mod envelope;
+pub mod error;
+pub mod handlers;
+pub mod routes;
+pub mod state;
+
+use axum::routing::{get, patch, post, put};
+use axum::Router;
+use tower_http::trace::TraceLayer;
+
+pub use auth::AuthUser;
+pub use caching::CachingInjectionRepository;
+pub use envelope::Envelope;
+pub use error::ApiError;
+pub use state::{AppState, Services};
+
+/// Build the application router. Domain route groups are layered on per story.
+pub fn build_router(state: AppState) -> Router {
+    let api = Router::new()
+        // ---- Auth (public login/MFA; the rest require a session) ----
+        .route("/auth/login", post(handlers::auth::login))
+        .route("/auth/mfa/verify", post(handlers::auth::mfa_verify))
+        .route("/auth/me", get(handlers::auth::me))
+        .route("/auth/password", post(handlers::auth::change_password))
+        .route("/auth/logout", post(handlers::auth::logout))
+        .route("/auth/mfa/enroll", post(handlers::auth::mfa_enroll))
+        .route("/auth/mfa/confirm", post(handlers::auth::mfa_confirm))
+        .route("/auth/mfa/disable", post(handlers::auth::mfa_disable))
+        // ---- Users & roles (user:*) ----
+        .route(
+            "/users",
+            get(handlers::users::list_users).post(handlers::users::create_user),
+        )
+        .route("/users/:id", patch(handlers::users::update_user))
+        .route("/users/:id/password", post(handlers::users::reset_password))
+        .route("/roles", get(handlers::users::list_roles))
+        // ---- Audit (audit:read) ----
+        .route("/audit", get(handlers::audit::list_audit))
+        // ---- Outbound config (vmta:* / routing:*) ----
+        .route("/listeners", get(handlers::outbound::list_listeners).post(handlers::outbound::create_listener))
+        .route("/listeners/:id", patch(handlers::outbound::update_listener))
+        .route("/vmtas", get(handlers::outbound::list_vmtas).post(handlers::outbound::create_vmta))
+        .route("/vmtas/:id", patch(handlers::outbound::update_vmta))
+        .route("/vmta-groups", get(handlers::outbound::list_groups).post(handlers::outbound::create_group))
+        .route("/vmta-groups/:id", patch(handlers::outbound::update_group))
+        .route("/routing-rules", get(handlers::outbound::list_routing).post(handlers::outbound::create_routing))
+        .route("/routing-rules/:id", patch(handlers::outbound::update_routing))
+        .route("/warmup-schedules", get(handlers::outbound::list_warmup).post(handlers::outbound::create_warmup))
+        .route("/warmup-schedules/:id", patch(handlers::outbound::update_warmup))
+        .route("/warmup-schedules/:id/pause", post(handlers::outbound::pause_warmup))
+        .route("/warmup-schedules/:id/resume", post(handlers::outbound::resume_warmup))
+        .route("/warmup/stats", get(handlers::outbound::warmup_stats))
+        .route("/blueprints", get(handlers::outbound::list_blueprints).post(handlers::outbound::create_blueprint))
+        .route("/blueprints/:id", patch(handlers::outbound::update_blueprint))
+        .route("/blueprints/seed", post(handlers::outbound::seed_blueprints))
+        .route("/automation-rules", get(handlers::outbound::list_automation).post(handlers::outbound::create_automation))
+        .route("/automation-rules/:id", patch(handlers::outbound::update_automation))
+        // ---- KumoMTA config (vmta:* / service:control) ----
+        .route("/kumo-config/preview", get(handlers::kumo_config::preview))
+        .route("/kumo-config/apply", post(handlers::kumo_config::apply))
+        .route("/kumo-config/applied", get(handlers::kumo_config::applied))
+        .route("/kumo-config/status", get(handlers::kumo_config::status))
+        .route("/service-control", post(handlers::kumo_config::service_control))
+        // ---- Observation (mail:read / worker-logs:read) ----
+        .route("/mail-records", get(handlers::observe::list_mail))
+        .route("/mail-records/:id", get(handlers::observe::get_mail))
+        .route("/mail-records/:id/next-attempt", get(handlers::observe::next_attempt))
+        .route("/worker-errors", get(handlers::observe::list_worker_errors))
+        // ---- Deliverability (US4) ----
+        .route("/dkim-domains", get(handlers::deliverability::list_dkim).post(handlers::deliverability::create_dkim))
+        .route("/dkim-domains/:id/enabled", patch(handlers::deliverability::set_dkim_enabled))
+        .route("/suppressions", get(handlers::deliverability::list_suppressions).post(handlers::deliverability::create_suppression))
+        .route("/suppressions/:id", axum::routing::delete(handlers::deliverability::delete_suppression))
+        .route("/tls-policies", get(handlers::deliverability::list_tls).post(handlers::deliverability::upsert_tls))
+        .route("/bounce-rules", get(handlers::deliverability::list_bounce_rules))
+        .route("/bounce-rules/reset", post(handlers::deliverability::reset_bounce_rules))
+        .route("/bounces", get(handlers::deliverability::list_bounces))
+        .route("/dsn-messages", get(handlers::deliverability::list_dsn))
+        .route("/feedback-loops", get(handlers::deliverability::list_feedback_loops).post(handlers::deliverability::upsert_feedback_loop))
+        .route("/feedback-loops/:id/verify", post(handlers::deliverability::verify_feedback_loop))
+        .route("/feedback-reports", get(handlers::deliverability::list_feedback_reports))
+        .route("/dmarc/reports", get(handlers::deliverability::list_dmarc_reports))
+        .route("/dmarc/domains", get(handlers::deliverability::dmarc_domains))
+        .route("/domain-check", post(handlers::domain_check::domain_check))
+        // ---- Inbound (US5) ----
+        .route("/inbound-routes", get(handlers::inbound::list_routes).post(handlers::inbound::create_route))
+        .route("/inbound-routes/:id", patch(handlers::inbound::update_route).delete(handlers::inbound::delete_route))
+        .route("/rspamd-results", get(handlers::inbound::list_rspamd))
+        // ---- Monitoring (US6) ----
+        .route("/monitoring/accounts", get(handlers::monitoring::list_accounts).post(handlers::monitoring::create_account))
+        .route("/monitoring/accounts/:id", axum::routing::delete(handlers::monitoring::delete_account))
+        .route("/monitoring/accounts/:id/password", put(handlers::monitoring::set_password))
+        .route("/monitoring/accounts/:id/verify", post(handlers::monitoring::verify_account))
+        .route("/monitoring/probes", get(handlers::monitoring::list_probes).post(handlers::monitoring::send_probe))
+        .route("/monitoring/probes/:id/raw", get(handlers::monitoring::probe_raw))
+        .route("/monitoring/probes/:id/events", get(handlers::monitoring::probe_events))
+        // ---- Operations (US7) ----
+        .route("/dashboard/summary", get(handlers::operations::dashboard_summary))
+        .route("/queues", get(handlers::operations::list_queues))
+        .route("/queues/action", post(handlers::operations::queue_action))
+        .route("/service/restart", post(handlers::operations::restart_service))
+        .route("/global-settings", get(handlers::operations::get_global_settings).put(handlers::operations::update_global_settings))
+        .route("/subject-classifications", get(handlers::operations::list_classifications).post(handlers::operations::create_classification))
+        .route("/subject-classifications/:id", axum::routing::delete(handlers::operations::delete_classification))
+        .route("/event-processors", get(handlers::operations::list_event_processors).post(handlers::operations::create_event_processor))
+        .route("/event-processors/:id", axum::routing::delete(handlers::operations::delete_event_processor))
+        .route("/event-processors/:id/test", post(handlers::operations::test_event_processor))
+        .route("/retention", get(handlers::operations::list_retention).put(handlers::operations::upsert_retention))
+        .route("/retention/run", post(handlers::operations::run_retention))
+        .route("/system-monitor", get(handlers::operations::get_monitor).put(handlers::operations::update_monitor))
+        .route("/system-monitor/test", post(handlers::operations::test_monitor))
+        .route("/acme/certificates", get(handlers::operations::list_certificates).post(handlers::operations::request_certificate))
+        .route("/acme/certificates/:id", axum::routing::delete(handlers::operations::delete_certificate))
+        .route("/tools/diagnose", post(handlers::operations::diagnose))
+        .route("/tools/rbl-check", post(handlers::operations::rbl_check))
+        // ---- Injection API (US8) ----
+        .route("/injection-credentials", get(handlers::injection::list_credentials).post(handlers::injection::create_credential))
+        .route("/injection-credentials/:id", axum::routing::delete(handlers::injection::delete_credential))
+        .route("/injection-credentials/:id/password", put(handlers::injection::set_password))
+        .route("/injection-credentials/:id/enabled", put(handlers::injection::set_enabled))
+        .route("/inject", post(handlers::injection::inject))
+        // ---- Live events ----
+        .route("/events/stream", get(routes::sse_stream));
+
+    Router::new()
+        .route("/health", get(routes::health))
+        .route("/openapi.json", get(routes::openapi_json))
+        .nest("/api/v1", api)
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

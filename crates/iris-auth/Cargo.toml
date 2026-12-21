@@ -1,0 +1,22 @@
+[package]
+name = "iris-auth"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+iris-secrets = { workspace = true }
+argon2 = { workspace = true }
+rand = { workspace = true }
+totp-rs = { workspace = true, features = ["gen_secret"] }
+jsonwebtoken = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = "0.1"
+uuid = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]

@@ -1,0 +1,193 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { listMail, streamEvents, type MailFilter, type MailRecord } from '../../services/observe'
+import { ApiError } from '../../services/http'
+import PageHeader from '../../components/PageHeader.vue'
+
+const rows = ref<MailRecord[]>([])
+const selected = ref<MailRecord | null>(null)
+const error = ref('')
+const live = ref(true)
+const liveCount = ref(0)
+const filter = reactive<MailFilter>({ kind: '', domain: '', recipient: '' })
+let stopStream: (() => void) | null = null
+
+function messageOf(e: unknown): string {
+  if (e instanceof ApiError) return e.message
+  return e instanceof Error ? e.message : 'Unexpected error'
+}
+
+async function refresh(): Promise<void> {
+  error.value = ''
+  try {
+    const clean: MailFilter = {
+      kind: filter.kind || undefined,
+      domain: filter.domain || undefined,
+      recipient: filter.recipient || undefined,
+    }
+    rows.value = (await listMail(clean)).data
+  } catch (e: unknown) {
+    error.value = messageOf(e)
+  }
+}
+
+function startLive(): void {
+  stopStream = streamEvents((event) => {
+    if (event.topic !== 'mail') return
+    liveCount.value += 1
+    // A live event signals new data; refresh the list (debounce-free for now).
+    void refresh()
+  })
+}
+
+function toggleLive(): void {
+  live.value = !live.value
+  if (live.value) {
+    startLive()
+  } else if (stopStream) {
+    stopStream()
+    stopStream = null
+  }
+}
+
+onMounted(() => {
+  void refresh()
+  if (live.value) startLive()
+})
+onUnmounted(() => {
+  if (stopStream) stopStream()
+})
+</script>
+
+<template>
+  <section>
+    <PageHeader
+      title="Mail Logs"
+      description="Delivery, bounce and feedback events as they happen. Click a row for the full record."
+    >
+      <template #actions>
+        <button type="button" :class="live ? 'btn-live' : 'btn-ghost'" @click="toggleLive">
+          {{ live ? `● Live (${liveCount})` : 'Live off' }}
+        </button>
+      </template>
+    </PageHeader>
+
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <form class="card filters" @submit.prevent="refresh">
+      <input v-model="filter.kind" placeholder="type (Delivery/Bounce/…)" />
+      <input v-model="filter.domain" placeholder="domain" />
+      <input v-model="filter.recipient" placeholder="recipient" />
+      <button type="submit">Filter</button>
+    </form>
+
+    <div class="card table-card">
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Type</th>
+            <th>Recipient</th>
+            <th>Domain</th>
+            <th>Response</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in rows" :key="r.id" class="row" @click="selected = r">
+            <td class="mono">{{ r.occurred_at }}</td>
+            <td>{{ r.type }}</td>
+            <td>{{ r.recipient ?? '—' }}</td>
+            <td>{{ r.domain ?? '—' }}</td>
+            <td>{{ r.response ?? '—' }}</td>
+          </tr>
+          <tr v-if="rows.length === 0">
+            <td colspan="5" class="empty">No records.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <aside v-if="selected" class="drawer">
+      <button type="button" class="close btn-ghost" @click="selected = null">×</button>
+      <h3>{{ selected.type }} · {{ selected.kumo_id }}</h3>
+      <dl>
+        <dt>Recipient</dt><dd>{{ selected.recipient ?? '—' }}</dd>
+        <dt>Sender</dt><dd>{{ selected.sender ?? '—' }}</dd>
+        <dt>Classification</dt><dd>{{ selected.classification ?? '—' }}</dd>
+        <dt>Egress source</dt><dd>{{ selected.egress_source ?? '—' }}</dd>
+        <dt>Response</dt><dd>{{ selected.response ?? '—' }}</dd>
+        <dt>Diagnostic</dt><dd>{{ selected.diagnostic ?? '—' }}</dd>
+        <dt>Next attempt</dt><dd>{{ selected.next_attempt ?? '—' }}</dd>
+      </dl>
+    </aside>
+  </section>
+</template>
+
+<style scoped>
+.filters {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.filters input {
+  flex: 1;
+  min-width: 10rem;
+}
+.btn-live {
+  background: var(--color-success) !important;
+}
+.btn-live:hover {
+  background: #24b364 !important;
+}
+.table-card {
+  padding: 0;
+  overflow: hidden;
+}
+.table-card :deep(th),
+.table-card :deep(td) {
+  padding-left: 1.25rem;
+}
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-ink-soft);
+  white-space: nowrap;
+}
+.empty {
+  color: var(--color-ink-faint);
+  text-align: center;
+}
+.row {
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--color-canvas);
+}
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 26rem;
+  max-width: 90vw;
+  height: 100%;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-line);
+  padding: 1.5rem;
+  overflow: auto;
+  box-shadow: -8px 0 24px rgb(0 0 0 / 0.4);
+  z-index: 30;
+}
+.drawer .close {
+  float: right;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+.drawer h3 {
+  margin-top: 0.25rem;
+}
+</style>

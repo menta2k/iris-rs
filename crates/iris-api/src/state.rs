@@ -1,0 +1,134 @@
+//! Shared application state handed to handlers and extractors.
+
+use std::sync::Arc;
+
+use iris_auth::AuthService;
+use iris_core::{
+    AuditRepository, BounceRuleRepository, DkimRepository, DmarcRepository, DomainError,
+    AcmeRepository, ClassificationRepository, DashboardRepository, EventProcessorRepository,
+    FeedbackRepository, GlobalSettingsRepository, InboundRepository, InjectionRepository,
+    MailRecordRepository, MonitorRepository, MonitoringRepository, Notifier, OutboundRepository,
+    RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,
+    TlsPolicyRepository, UserRepository, WorkerErrorRepository,
+};
+use iris_policy::PolicyService;
+use tokio::sync::broadcast;
+
+/// The domain services + repositories a running server wires in. Absent in the
+/// lean foundational `AppState::new` (used by extractor-only tests).
+#[derive(Clone)]
+pub struct Services {
+    pub auth: Arc<AuthService>,
+    pub users: Arc<dyn UserRepository>,
+    pub roles: Arc<dyn RoleRepository>,
+    pub audit: Arc<dyn AuditRepository>,
+    pub outbound: Arc<dyn OutboundRepository>,
+    pub policy: Arc<PolicyService>,
+    pub mail: Arc<dyn MailRecordRepository>,
+    pub worker_errors: Arc<dyn WorkerErrorRepository>,
+    pub dkim: Arc<dyn DkimRepository>,
+    pub suppressions: Arc<dyn SuppressionRepository>,
+    pub tls: Arc<dyn TlsPolicyRepository>,
+    pub bounces: Arc<dyn BounceRuleRepository>,
+    pub feedback: Arc<dyn FeedbackRepository>,
+    pub dmarc: Arc<dyn DmarcRepository>,
+    pub inbound: Arc<dyn InboundRepository>,
+    pub rspamd: Arc<dyn RspamdRepository>,
+    pub monitoring: Arc<dyn MonitoringRepository>,
+    pub mailbox_fetcher: Arc<dyn iris_monitoring::MailboxFetcher>,
+    // US7 operations
+    pub global_settings: Arc<dyn GlobalSettingsRepository>,
+    pub classifications: Arc<dyn ClassificationRepository>,
+    pub event_processors: Arc<dyn EventProcessorRepository>,
+    pub retention: Arc<dyn RetentionRepository>,
+    pub monitor: Arc<dyn MonitorRepository>,
+    pub acme: Arc<dyn AcmeRepository>,
+    pub dashboard: Arc<dyn DashboardRepository>,
+    pub mta: Arc<dyn iris_mta::MtaAdapter>,
+    pub cert_manager: Arc<dyn iris_acme::CertificateManager>,
+    pub notifier: Arc<dyn Notifier>,
+    // US8 injection
+    pub injection: Arc<dyn InjectionRepository>,
+}
+
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Services").finish_non_exhaustive()
+    }
+}
+
+/// Application state. Cloneable (cheap: inner `Arc`s / handles).
+#[derive(Clone)]
+pub struct AppState {
+    inner: Arc<Inner>,
+    /// Broadcaster for the live SSE event stream (spec FR-050).
+    pub events: broadcast::Sender<String>,
+}
+
+struct Inner {
+    session_secret: String,
+    dev_bypass: bool,
+    services: Option<Services>,
+}
+
+impl std::fmt::Debug for AppState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppState")
+            .field("dev_bypass", &self.inner.dev_bypass)
+            .field("has_services", &self.inner.services.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AppState {
+    #[must_use]
+    pub fn new(session_secret: String, dev_bypass: bool) -> Self {
+        let (events, _) = broadcast::channel(1024);
+        Self {
+            inner: Arc::new(Inner {
+                session_secret,
+                dev_bypass,
+                services: None,
+            }),
+            events,
+        }
+    }
+
+    /// Attach the domain services/repositories (server wiring).
+    #[must_use]
+    pub fn with_services(session_secret: String, dev_bypass: bool, services: Services) -> Self {
+        let (events, _) = broadcast::channel(1024);
+        Self {
+            inner: Arc::new(Inner {
+                session_secret,
+                dev_bypass,
+                services: Some(services),
+            }),
+            events,
+        }
+    }
+
+    #[must_use]
+    pub fn session_secret(&self) -> &str {
+        &self.inner.session_secret
+    }
+
+    #[must_use]
+    pub fn dev_bypass(&self) -> bool {
+        self.inner.dev_bypass
+    }
+
+    /// The wired services, or an internal error if the server was built without
+    /// them (a programming error, not reachable in production).
+    pub fn services(&self) -> Result<&Services, DomainError> {
+        self.inner
+            .services
+            .as_ref()
+            .ok_or_else(|| DomainError::internal("services not configured"))
+    }
+
+    /// Publish an event to any connected SSE subscribers (best-effort).
+    pub fn publish_event(&self, msg: impl Into<String>) {
+        let _ = self.events.send(msg.into());
+    }
+}

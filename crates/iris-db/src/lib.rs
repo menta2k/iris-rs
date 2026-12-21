@@ -1,0 +1,55 @@
+//! `iris-db` — PostgreSQL/TimescaleDB access: the connection pool, the embedded
+//! migration runner, and sqlx implementations of the `iris-core` repository
+//! traits (added per user story).
+
+use std::time::Duration;
+
+use iris_core::DomainError;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::PgPool;
+
+pub mod repo;
+
+pub use repo::{
+    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
+    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
+    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository, PgMonitoringRepository,
+    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
+    PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+};
+
+/// The embedded SQL migrations (applied on startup when configured).
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Build a Postgres connection pool.
+///
+/// # Errors
+/// Returns a dependency error if the pool cannot be created.
+pub async fn connect(
+    dsn: &str,
+    max_conns: u32,
+    min_conns: u32,
+    max_lifetime: Duration,
+) -> Result<PgPool, DomainError> {
+    PgPoolOptions::new()
+        .max_connections(max_conns)
+        .min_connections(min_conns)
+        .max_lifetime(Some(max_lifetime))
+        .connect(dsn)
+        .await
+        .map_err(|e| DomainError::dependency(format!("database connect: {e}")))
+}
+
+/// Apply all pending embedded migrations.
+///
+/// # Errors
+/// Returns a dependency error if migration fails.
+pub async fn run_migrations(pool: &PgPool) -> Result<(), DomainError> {
+    MIGRATOR
+        .run(pool)
+        .await
+        .map_err(|e| DomainError::dependency(format!("run migrations: {e}")))?;
+    tracing::info!("database migrations applied");
+    Ok(())
+}

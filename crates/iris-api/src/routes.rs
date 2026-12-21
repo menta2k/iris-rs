@@ -1,0 +1,42 @@
+//! Foundational routes: health, the OpenAPI document, and the SSE live stream.
+//! Domain handlers are added per user story and mounted under `/api/v1`.
+
+use axum::extract::State;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::IntoResponse;
+use axum::Json;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+use utoipa::OpenApi;
+
+use crate::state::AppState;
+
+/// Liveness probe.
+#[utoipa::path(get, path = "/health", responses((status = 200, description = "Service is up")))]
+pub async fn health() -> &'static str {
+    "ok"
+}
+
+/// The generated OpenAPI document.
+#[derive(Debug, OpenApi)]
+#[openapi(info(title = "iris-rs Admin API", version = "0.1.0"), paths(health))]
+pub struct ApiDoc;
+
+/// Serve the OpenAPI document as JSON.
+pub async fn openapi_json() -> impl IntoResponse {
+    Json(ApiDoc::openapi())
+}
+
+/// Server-sent events for live views (mail logs, config status, …). Requires a
+/// valid session (bearer): the frontend streams via `fetch` so it can send the
+/// Authorization header that native `EventSource` cannot.
+pub async fn sse_stream(
+    State(state): State<AppState>,
+    _user: crate::auth::AuthUser,
+) -> impl IntoResponse {
+    let rx = state.events.subscribe();
+    let stream = BroadcastStream::new(rx)
+        .filter_map(Result::ok)
+        .map(|msg| Ok::<Event, std::convert::Infallible>(Event::default().data(msg)));
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}

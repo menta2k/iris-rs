@@ -1,0 +1,51 @@
+[package]
+name = "iris-cluster"
+version = "0.1.0"
+edition = "2021"
+
+# Coordination layer for cluster HA (spec 002-cluster-ha): leadership, fencing,
+# and membership. The permanent-leader shim (single-node default) lives here and
+# requires no heavy deps. The openraft-backed node (T009–T011) sits behind the
+# off-by-default `raft` feature, so single-node builds never pull openraft/redb.
+[dependencies]
+iris-core = { workspace = true }
+iris-config = { workspace = true }
+
+# Raft node dependencies — only compiled with the `raft` feature.
+openraft = { workspace = true, optional = true }
+redb = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+
+[features]
+# Enable the openraft-backed cluster node. Off by default: the single-node
+# permanent-leader shim needs none of these heavy dependencies.
+raft = [
+    "dep:openraft",
+    "dep:redb",
+    "dep:tokio",
+    "dep:axum",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tracing",
+    "dep:thiserror",
+    "dep:hmac",
+    "dep:sha2",
+    "dep:hex",
+]
+
+[dev-dependencies]
+iris-core = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true

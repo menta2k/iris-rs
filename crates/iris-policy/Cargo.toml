@@ -1,0 +1,23 @@
+[package]
+name = "iris-policy"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+iris-mta = { workspace = true }
+minijinja = { workspace = true }
+full_moon = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = "0.1"
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+uuid = { workspace = true }
+serde_json = { workspace = true }

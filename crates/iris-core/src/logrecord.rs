@@ -1,0 +1,98 @@
+//! Parse a KumoMTA structured JSON log record into a [`NewMailRecord`]
+//! (spec FR-038/FR-039). Pure, deterministic, and total: missing optional
+//! fields map to `None` rather than failing, but a record with no usable id is
+//! rejected so it can be dead-lettered rather than silently dropped.
+
+use chrono::{DateTime, TimeZone, Utc};
+use serde_json::Value;
+
+use crate::error::{DomainError, DomainResult};
+use crate::repo::NewMailRecord;
+
+fn str_field(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Extract a human-readable SMTP response from either a `response` object
+/// (`{ code, content, enhanced_code }`) or a plain string.
+fn response_text(v: &Value) -> Option<String> {
+    match v.get("response") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Object(_)) => {
+            let r = &v["response"];
+            let code = r.get("code").and_then(Value::as_i64);
+            let content = r.get("content").and_then(Value::as_str).unwrap_or("");
+            Some(match code {
+                Some(c) => format!("{c} {content}").trim().to_string(),
+                None => content.to_string(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Parse a timestamp given as RFC3339 string or a unix-seconds number.
+fn parse_timestamp(v: &Value) -> Option<DateTime<Utc>> {
+    match v.get("timestamp").or_else(|| v.get("occurred_at")) {
+        Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|dt| dt.with_timezone(&Utc)),
+        Some(Value::Number(n)) => n.as_i64().and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
+        _ => None,
+    }
+}
+
+/// Parse one KumoMTA log record. Returns a validation error if it has no id.
+///
+/// # Errors
+/// [`DomainError::validation`] when the record lacks an `id`/`kumo_id`.
+pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
+    let kumo_id = str_field(v, "id")
+        .or_else(|| str_field(v, "kumo_id"))
+        .ok_or_else(|| DomainError::validation("log record missing id"))?;
+
+    let kind = str_field(v, "type")
+        .or_else(|| str_field(v, "kind"))
+        .unwrap_or_else(|| "unknown".to_string());
+
+    Ok(NewMailRecord {
+        kumo_id,
+        kind,
+        recipient: str_field(v, "recipient"),
+        sender: str_field(v, "sender"),
+        from_header: str_field(v, "from_header").or_else(|| {
+            v.get("headers")
+                .and_then(|h| h.get("From"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        }),
+        domain: str_field(v, "domain").or_else(|| {
+            str_field(v, "recipient").and_then(|r| r.split('@').nth(1).map(str::to_string))
+        }),
+        mailclass: str_field(v, "mailclass").or_else(|| str_field(v, "queue")),
+        classification: str_field(v, "bounce_classification").or_else(|| str_field(v, "classification")),
+        egress_source: str_field(v, "egress_source"),
+        diagnostic: str_field(v, "diagnostic").or_else(|| str_field(v, "diag")),
+        response: response_text(v),
+        next_attempt: v.get("next_attempt").and_then(|_| parse_at(v, "next_attempt")),
+        occurred_at: parse_timestamp(v).unwrap_or_else(Utc::now),
+    })
+}
+
+fn parse_at(v: &Value, key: &str) -> Option<DateTime<Utc>> {
+    match v.get(key) {
+        Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
+            .ok()
+            .map(|dt| dt.with_timezone(&Utc)),
+        Some(Value::Number(n)) => n.as_i64().and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
+        _ => None,
+    }
+}
+
+/// Whether a record is a permanent (hard) bounce that should trigger
+/// auto-suppression. KumoMTA uses `Bounce` for permanent and `TransientFailure`
+/// for temporary failures.
+#[must_use]
+pub fn is_hard_bounce(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("bounce") || kind.eq_ignore_ascii_case("permfail")
+}

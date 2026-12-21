@@ -1,0 +1,31 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Node / frontend
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.log
+
+# Coverage
+*.profraw
+lcov.info
+/coverage
+
+# Cluster Raft store (per-node redb; see cluster.data_dir)
+/data
+**/*.redb

@@ -1,0 +1,94 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+
+// Route table grows per user story (US1 auth/security, US2 outbound, ...).
+const routes: RouteRecordRaw[] = [
+  { path: '/login', component: () => import('../pages/auth/Login.vue'), meta: { public: true } },
+  { path: '/', component: () => import('../pages/Dashboard.vue') },
+  { path: '/security/users', component: () => import('../pages/security/Users.vue') },
+  { path: '/security/mfa', component: () => import('../pages/security/Mfa.vue') },
+  { path: '/security/audit', component: () => import('../pages/security/Audit.vue') },
+  // US2 outbound config (a shared generic CRUD view keyed by meta.resource).
+  {
+    path: '/outbound/listeners',
+    component: () => import('../pages/outbound/CrudList.vue'),
+    meta: { resource: 'listeners' },
+  },
+  {
+    path: '/outbound/vmtas',
+    component: () => import('../pages/outbound/CrudList.vue'),
+    meta: { resource: 'vmtas' },
+  },
+  { path: '/outbound/groups', component: () => import('../pages/outbound/Groups.vue') },
+  {
+    path: '/outbound/routing',
+    component: () => import('../pages/outbound/CrudList.vue'),
+    meta: { resource: 'routing' },
+  },
+  {
+    path: '/outbound/warmup',
+    component: () => import('../pages/outbound/CrudList.vue'),
+    meta: { resource: 'warmup' },
+  },
+  {
+    path: '/outbound/blueprints',
+    component: () => import('../pages/outbound/CrudList.vue'),
+    meta: { resource: 'blueprints' },
+  },
+  {
+    path: '/outbound/automation',
+    component: () => import('../pages/outbound/CrudList.vue'),
+    meta: { resource: 'automation' },
+  },
+  { path: '/operations/kumo-config', component: () => import('../pages/operations/KumoConfig.vue') },
+  // US3 observation
+  { path: '/operations/mail-logs', component: () => import('../pages/operations/MailLogs.vue') },
+  { path: '/operations/worker-errors', component: () => import('../pages/operations/WorkerErrors.vue') },
+  // US4 deliverability (generic CRUD views + bespoke pages)
+  { path: '/domain-safety/dkim', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'dkim' } },
+  { path: '/domain-safety/suppressions', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'suppressions' } },
+  { path: '/domain-safety/tls', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'tls' } },
+  { path: '/domain-safety/domain-check', component: () => import('../pages/domain-safety/DomainCheck.vue') },
+  { path: '/operations/bounces', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'bounces' } },
+  { path: '/operations/dsn', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'dsn' } },
+  { path: '/operations/feedback-loops', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'feedbackLoops' } },
+  { path: '/operations/feedback-reports', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'feedbackReports' } },
+  { path: '/operations/dmarc', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'dmarc' } },
+  // US5 inbound
+  { path: '/inbound/routes', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'inboundRoutes' } },
+  { path: '/inbound/rspamd', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'rspamd' } },
+  // US6 inbox monitoring
+  { path: '/monitoring/accounts', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'monitoringAccounts' } },
+  { path: '/monitoring/probes', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'monitoringProbes' } },
+  // US7 operations
+  { path: '/operations/console', component: () => import('../pages/operations/Operations.vue') },
+  { path: '/operations/classifications', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'classifications' } },
+  { path: '/operations/event-processors', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'eventProcessors' } },
+  { path: '/operations/certificates', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'certificates' } },
+  { path: '/operations/retention', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'retention' } },
+  // US8 injection API
+  { path: '/security/injection', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'injectionCredentials' } },
+]
+
+export const router = createRouter({ history: createWebHistory(), routes })
+
+// Auth guard: unauthenticated users are sent to /login; a fresh session with a
+// persisted token but no loaded user hydrates `me` before proceeding.
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (to.meta.public) {
+    return true
+  }
+  if (!auth.isAuthenticated) {
+    return { path: '/login' }
+  }
+  if (!auth.user) {
+    try {
+      await auth.fetchMe()
+    } catch {
+      auth.logout()
+      return { path: '/login' }
+    }
+  }
+  return true
+})

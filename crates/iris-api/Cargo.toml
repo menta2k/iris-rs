@@ -1,0 +1,39 @@
+[package]
+name = "iris-api"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+iris-auth = { workspace = true }
+iris-policy = { workspace = true }
+iris-secrets = { workspace = true }
+iris-monitoring = { workspace = true }
+iris-mta = { workspace = true }
+iris-acme = { workspace = true }
+hickory-resolver = { workspace = true }
+axum = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+utoipa = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { version = "0.1", features = ["sync"] }
+async-trait = "0.1"
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+iris-auth = { workspace = true }
+iris-db = { workspace = true }
+iris-mta = { workspace = true }
+iris-secrets = { workspace = true }
+iris-testkit = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }

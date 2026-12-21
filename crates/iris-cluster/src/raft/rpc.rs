@@ -1,0 +1,262 @@
+//! Raft network layer (task T010; research D1 open notes).
+//!
+//! Node-to-node append-entries / vote / install-snapshot RPC carried as JSON over
+//! HTTP on the existing axum/reqwest stack. Every request is authenticated with
+//! the shared-secret HMAC from [`super::transport`] (D7): the client stamps the
+//! [`AUTH_HEADER`] tag of the body and the server rejects any request whose tag
+//! does not verify, before touching the Raft core.
+//!
+//! * client side → [`NetworkClient`] + [`NetworkFactory`] implement openraft's
+//!   [`RaftNetwork`] / [`RaftNetworkFactory`].
+//! * server side → [`RaftRpcServer`] + [`router`] expose the three endpoints and
+//!   forward verified requests to the local [`openraft::Raft`].
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::Router;
+use openraft::error::{InstallSnapshotError, NetworkError, RPCError, RaftError, RemoteError, Unreachable};
+use openraft::network::{RaftNetwork, RaftNetworkFactory, RPCOption};
+use openraft::raft::{
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse, VoteRequest,
+    VoteResponse,
+};
+use openraft::BasicNode;
+
+use super::transport::{Signer, AUTH_HEADER};
+use super::type_config::{RaftNodeId, TypeConfig};
+
+type NodeId = RaftNodeId;
+
+const PATH_APPEND: &str = "/cluster/raft/append-entries";
+const PATH_VOTE: &str = "/cluster/raft/vote";
+const PATH_SNAPSHOT: &str = "/cluster/raft/install-snapshot";
+
+// ----------------------------- client side --------------------------------
+
+/// A [`RaftNetwork`] to a single peer, created per target by [`NetworkFactory`].
+pub struct NetworkClient {
+    client: reqwest::Client,
+    base_url: String,
+    target: NodeId,
+    signer: Signer,
+}
+
+impl std::fmt::Debug for NetworkClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NetworkClient")
+            .field("target", &self.target)
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl NetworkClient {
+    async fn send<Req, Resp, E>(
+        &mut self,
+        path: &str,
+        req: &Req,
+    ) -> Result<Resp, RPCError<NodeId, BasicNode, RaftError<NodeId, E>>>
+    where
+        Req: serde::Serialize,
+        Resp: serde::de::DeserializeOwned,
+        E: std::error::Error + serde::de::DeserializeOwned,
+    {
+        let body = serde_json::to_vec(req).map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
+        let tag = self.signer.sign(&body);
+        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
+
+        let resp = self
+            .client
+            .post(&url)
+            .header(AUTH_HEADER, tag)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| RPCError::Unreachable(Unreachable::new(&e)))?;
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| RPCError::Unreachable(Unreachable::new(&e)))?;
+
+        // The server serializes `Result<Resp, RaftError>`: reconstruct it, mapping
+        // a remote Raft error into `RemoteError`.
+        let outcome: Result<Resp, RaftError<NodeId, E>> =
+            serde_json::from_slice(&bytes).map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
+        outcome.map_err(|e| RPCError::RemoteError(RemoteError::new(self.target, e)))
+    }
+}
+
+impl RaftNetwork<TypeConfig> for NetworkClient {
+    async fn append_entries(
+        &mut self,
+        rpc: AppendEntriesRequest<TypeConfig>,
+        _option: RPCOption,
+    ) -> Result<AppendEntriesResponse<NodeId>, RPCError<NodeId, BasicNode, RaftError<NodeId>>> {
+        self.send(PATH_APPEND, &rpc).await
+    }
+
+    async fn vote(
+        &mut self,
+        rpc: VoteRequest<NodeId>,
+        _option: RPCOption,
+    ) -> Result<VoteResponse<NodeId>, RPCError<NodeId, BasicNode, RaftError<NodeId>>> {
+        self.send(PATH_VOTE, &rpc).await
+    }
+
+    async fn install_snapshot(
+        &mut self,
+        rpc: InstallSnapshotRequest<TypeConfig>,
+        _option: RPCOption,
+    ) -> Result<InstallSnapshotResponse<NodeId>, RPCError<NodeId, BasicNode, RaftError<NodeId, InstallSnapshotError>>>
+    {
+        self.send(PATH_SNAPSHOT, &rpc).await
+    }
+}
+
+/// Builds [`NetworkClient`]s for replication targets (openraft calls this once
+/// per peer). It does not open a connection — reqwest connects lazily on use.
+#[derive(Clone)]
+pub struct NetworkFactory {
+    client: reqwest::Client,
+    signer: Signer,
+}
+
+impl std::fmt::Debug for NetworkFactory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NetworkFactory")
+    }
+}
+
+impl NetworkFactory {
+    /// Create the factory with the shared signer.
+    #[must_use]
+    pub fn new(signer: Signer) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            signer,
+        }
+    }
+}
+
+impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
+    type Network = NetworkClient;
+
+    async fn new_client(&mut self, target: NodeId, node: &BasicNode) -> Self::Network {
+        NetworkClient {
+            client: self.client.clone(),
+            base_url: node.addr.clone(),
+            target,
+            signer: self.signer.clone(),
+        }
+    }
+}
+
+// ----------------------------- server side --------------------------------
+
+/// Serves the three Raft RPC endpoints for the local node. Verifies the HMAC on
+/// every request before forwarding it to the Raft core.
+pub struct RaftRpcServer {
+    raft: openraft::Raft<TypeConfig>,
+    signer: Signer,
+}
+
+impl std::fmt::Debug for RaftRpcServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RaftRpcServer")
+    }
+}
+
+impl RaftRpcServer {
+    /// Wrap a running Raft instance and the shared signer.
+    #[must_use]
+    pub fn new(raft: openraft::Raft<TypeConfig>, signer: Signer) -> Self {
+        Self { raft, signer }
+    }
+}
+
+/// The axum router exposing the node-to-node Raft RPC endpoints. Mount it on the
+/// cluster bind listener (or the main server) alongside the app routes.
+pub fn router(server: Arc<RaftRpcServer>) -> Router {
+    Router::new()
+        .route(PATH_APPEND, post(handle_append))
+        .route(PATH_VOTE, post(handle_vote))
+        .route(PATH_SNAPSHOT, post(handle_snapshot))
+        .with_state(server)
+}
+
+/// Verify the HMAC tag, returning the raw body on success.
+fn verify<'a>(server: &RaftRpcServer, headers: &HeaderMap, body: &'a Bytes) -> Result<&'a [u8], Response> {
+    let tag = headers
+        .get(AUTH_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "missing cluster auth").into_response())?;
+    if server.signer.verify(body, tag) {
+        Ok(body)
+    } else {
+        Err((StatusCode::UNAUTHORIZED, "invalid cluster auth").into_response())
+    }
+}
+
+/// Serialize a `Result<Resp, RaftError>` outcome to a JSON response.
+fn json_outcome<Resp, E>(outcome: Result<Resp, RaftError<NodeId, E>>) -> Response
+where
+    Resp: serde::Serialize,
+    E: std::error::Error + serde::Serialize,
+{
+    match serde_json::to_vec(&outcome) {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("encode response: {e}")).into_response(),
+    }
+}
+
+async fn handle_append(
+    State(server): State<Arc<RaftRpcServer>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let bytes = match verify(&server, &headers, &body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let req: AppendEntriesRequest<TypeConfig> = match serde_json::from_slice(bytes) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("decode: {e}")).into_response(),
+    };
+    json_outcome(server.raft.append_entries(req).await)
+}
+
+async fn handle_vote(State(server): State<Arc<RaftRpcServer>>, headers: HeaderMap, body: Bytes) -> Response {
+    let bytes = match verify(&server, &headers, &body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let req: VoteRequest<NodeId> = match serde_json::from_slice(bytes) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("decode: {e}")).into_response(),
+    };
+    json_outcome(server.raft.vote(req).await)
+}
+
+async fn handle_snapshot(State(server): State<Arc<RaftRpcServer>>, headers: HeaderMap, body: Bytes) -> Response {
+    let bytes = match verify(&server, &headers, &body) {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let req: InstallSnapshotRequest<TypeConfig> = match serde_json::from_slice(bytes) {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_REQUEST, format!("decode: {e}")).into_response(),
+    };
+    json_outcome(server.raft.install_snapshot(req).await)
+}

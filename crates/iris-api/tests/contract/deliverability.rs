@@ -1,0 +1,115 @@
+//! T071 — contract tests for the deliverability endpoints.
+
+use serde_json::json;
+
+use crate::support::Harness;
+
+#[tokio::test]
+async fn dkim_generate_and_toggle() {
+    let Some(h) = Harness::setup().await else { return };
+    let t = h.owner_token().await;
+
+    let (status, body) = h.request("POST", "/api/v1/dkim-domains", Some(&t), Some(json!({
+        "domain": "example.com", "selector": "s1"
+    }))).await;
+    assert_eq!(status, 201, "{body}");
+    // The TXT record is returned; the private key is NEVER surfaced.
+    assert!(body["data"]["txt_record"].as_str().unwrap().contains("v=DKIM1"));
+    assert!(body["data"].get("private_key").is_none());
+    let id = body["data"]["id"].as_str().unwrap().to_string();
+
+    let (status, body) = h.request("GET", "/api/v1/dkim-domains", Some(&t), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+
+    let (status, body) = h.request("PATCH", &format!("/api/v1/dkim-domains/{id}/enabled"), Some(&t), Some(json!({ "enabled": false }))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["enabled"], false);
+}
+
+#[tokio::test]
+async fn suppressions_crud_and_ttl() {
+    let Some(h) = Harness::setup().await else { return };
+    let t = h.owner_token().await;
+
+    let (status, body) = h.request("POST", "/api/v1/suppressions", Some(&t), Some(json!({
+        "address": "blocked@example.com", "reason": "manual test", "ttl_secs": 3600
+    }))).await;
+    assert_eq!(status, 201, "{body}");
+    let id = body["data"]["id"].as_str().unwrap().to_string();
+
+    let (status, body) = h.request("GET", "/api/v1/suppressions", Some(&t), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["meta"]["total"], 1);
+    assert!(body["data"][0]["expires_at"].is_string(), "TTL recorded as expiry");
+
+    let (status, _) = h.request("DELETE", &format!("/api/v1/suppressions/{id}"), Some(&t), None).await;
+    assert_eq!(status, 204);
+    let (_, body) = h.request("GET", "/api/v1/suppressions", Some(&t), None).await;
+    assert_eq!(body["meta"]["total"], 0);
+}
+
+#[tokio::test]
+async fn tls_policy_upsert_validates_mode() {
+    let Some(h) = Harness::setup().await else { return };
+    let t = h.owner_token().await;
+
+    let (status, body) = h.request("POST", "/api/v1/tls-policies", Some(&t), Some(json!({ "domain": "broken.example", "mode": "relax" }))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["mode"], "relax");
+
+    let (status, _) = h.request("POST", "/api/v1/tls-policies", Some(&t), Some(json!({ "domain": "x.example", "mode": "bogus" }))).await;
+    assert_eq!(status, 400, "invalid mode rejected");
+}
+
+#[tokio::test]
+async fn bounce_rules_reset_to_defaults() {
+    let Some(h) = Harness::setup().await else { return };
+    let t = h.owner_token().await;
+
+    let (status, body) = h.request("POST", "/api/v1/bounce-rules/reset", Some(&t), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["restored"], 3);
+
+    let (_, body) = h.request("GET", "/api/v1/bounce-rules", Some(&t), None).await;
+    assert_eq!(body["data"].as_array().unwrap().len(), 3);
+    assert!(body["data"].as_array().unwrap().iter().all(|r| r["builtin"] == true));
+}
+
+#[tokio::test]
+async fn feedback_loop_upsert_and_verify() {
+    let Some(h) = Harness::setup().await else { return };
+    let t = h.owner_token().await;
+
+    let (status, body) = h.request("POST", "/api/v1/feedback-loops", Some(&t), Some(json!({
+        "domain": "example.com", "endpoint": "https://fbl.example/report", "require_verification": true
+    }))).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["verified"], false);
+    let id = body["data"]["id"].as_str().unwrap().to_string();
+
+    let (status, body) = h.request("POST", &format!("/api/v1/feedback-loops/{id}/verify"), Some(&t), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["data"]["verified"], true);
+}
+
+#[tokio::test]
+async fn dmarc_reports_and_bounces_views() {
+    let Some(h) = Harness::setup().await else { return };
+    let t = h.owner_token().await;
+
+    // Seed a DMARC report + a bounce mail record.
+    h.exec("INSERT INTO dmarc_reports (org_name, report_id, domain) VALUES ('google.com','r1','example.com')").await;
+    h.exec("INSERT INTO mail_records (kumo_id, type, recipient, domain) VALUES ('b1','Bounce','x@example.com','example.com')").await;
+
+    let (status, body) = h.request("GET", "/api/v1/dmarc/reports", Some(&t), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"][0]["report_id"], "r1");
+
+    let (_, body) = h.request("GET", "/api/v1/dmarc/domains", Some(&t), None).await;
+    assert_eq!(body["data"][0]["domain"], "example.com");
+
+    let (status, body) = h.request("GET", "/api/v1/bounces", Some(&t), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["data"].as_array().unwrap().len(), 1);
+}

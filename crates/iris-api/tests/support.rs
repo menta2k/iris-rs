@@ -1,0 +1,203 @@
+//! Shared harness for the DB-backed contract tests. Builds the real router over
+//! an isolated test schema (migrations + seeded roles applied), so tests drive
+//! the actual handlers, RBAC, and persistence.
+
+#![allow(dead_code)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use iris_api::{build_router, AppState, Services};
+use iris_auth::AuthService;
+use iris_db::{
+    PgAuditRepository, PgBounceRepository, PgConfigStateRepository, PgDkimRepository,
+    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository, PgDmarcRepository,
+    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
+    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository, PgMonitoringRepository,
+    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
+    PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+};
+use iris_mta::StubMta;
+use iris_policy::PolicyService;
+use iris_secrets::Cipher;
+use iris_testkit::{base_database_url, TestDb};
+use serde_json::Value;
+use tower::ServiceExt;
+
+pub const SESSION_SECRET: &str = "contract-test-session-secret";
+pub const OWNER_EMAIL: &str = "owner@example.com";
+pub const OWNER_PASSWORD: &str = "correct horse battery staple"; // >= 12 chars
+
+pub async fn storage_available() -> bool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&base_database_url())
+        .await
+        .map(|p| {
+            drop(p);
+            true
+        })
+        .unwrap_or(false)
+}
+
+#[allow(missing_debug_implementations)]
+pub struct Harness {
+    pub db: TestDb,
+    pub app: Router,
+    pub auth: Arc<AuthService>,
+}
+
+impl Harness {
+    /// Build the harness, or `None` if Postgres is unreachable (skip the test).
+    pub async fn setup() -> Option<Self> {
+        if !storage_available().await {
+            eprintln!("skipping: Postgres not reachable (run docker compose up)");
+            return None;
+        }
+        let db = TestDb::new().await;
+        let pool = db.pool().clone();
+
+        let users = Arc::new(PgUserRepository::new(pool.clone()));
+        let roles = Arc::new(PgRoleRepository::new(pool.clone()));
+        let audit = Arc::new(PgAuditRepository::new(pool.clone()));
+        let outbound = Arc::new(PgOutboundRepository::new(pool.clone()));
+        let config_state = Arc::new(PgConfigStateRepository::new(pool.clone()));
+        let mail = Arc::new(PgMailRepository::new(pool.clone()));
+        let worker_errors = Arc::new(PgWorkerErrorRepository::new(pool.clone()));
+        let dkim = Arc::new(PgDkimRepository::new(pool.clone()));
+        let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), None));
+        let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
+        let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
+        let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
+        let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
+        let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
+        let rspamd = Arc::new(PgRspamdRepository::new(pool.clone()));
+        let monitoring = Arc::new(PgMonitoringRepository::new(pool.clone()));
+        let mailbox_fetcher = Arc::new(iris_monitoring::StubFetcher::new());
+        let cipher = Cipher::from_bytes(&[7u8; 32]).unwrap();
+        let auth = Arc::new(AuthService::new(
+            users.clone(),
+            roles.clone(),
+            audit.clone(),
+            cipher,
+            SESSION_SECRET.to_string(),
+            Duration::from_secs(3600),
+        ));
+        let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new("/tmp/iris-test.lua", true));
+        let policy = Arc::new(
+            PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
+                .with_deliverability(dkim.clone(), tls.clone())
+                .with_inbound(inbound.clone()),
+        );
+
+        let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
+        let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));
+        let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
+        let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
+        let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
+        let acme = Arc::new(PgAcmeRepository::new(pool.clone()));
+        let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
+        let cert_manager = Arc::new(iris_acme::StubCertManager::default());
+        let notifier = Arc::new(iris_core::StubNotifier::new());
+        let injection = Arc::new(PgInjectionRepository::new(pool.clone()));
+
+        let services = Services {
+            auth: auth.clone(),
+            users,
+            roles,
+            audit,
+            outbound,
+            policy,
+            mail,
+            worker_errors,
+            dkim,
+            suppressions,
+            tls,
+            bounces,
+            feedback,
+            dmarc,
+            inbound,
+            rspamd,
+            monitoring,
+            mailbox_fetcher,
+            global_settings,
+            classifications,
+            event_processors,
+            retention,
+            monitor,
+            acme,
+            dashboard,
+            mta,
+            cert_manager,
+            notifier,
+            injection,
+        };
+        let app = build_router(AppState::with_services(
+            SESSION_SECRET.to_string(),
+            false,
+            services,
+        ));
+        Some(Self { db, app, auth })
+    }
+
+    /// Run a raw SQL statement against the test schema (seed helper).
+    pub async fn exec(&self, sql: &str) {
+        sqlx::query(sql)
+            .execute(self.db.pool())
+            .await
+            .expect("exec seed sql");
+    }
+
+    /// Bootstrap the owner and return a completed session token (no MFA).
+    pub async fn owner_token(&self) -> String {
+        self.auth
+            .ensure_bootstrap_owner(OWNER_EMAIL, OWNER_PASSWORD)
+            .await
+            .expect("bootstrap owner");
+        match self
+            .auth
+            .login(OWNER_EMAIL, OWNER_PASSWORD)
+            .await
+            .expect("login")
+        {
+            iris_auth::LoginResult::Complete { token } => token,
+            iris_auth::LoginResult::MfaRequired { .. } => panic!("owner should not require MFA"),
+        }
+    }
+
+    pub async fn request(
+        &self,
+        method: &str,
+        uri: &str,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(t) = bearer {
+            builder = builder.header("authorization", format!("Bearer {t}"));
+        }
+        let req = if let Some(b) = body {
+            builder
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&b).unwrap()))
+                .unwrap()
+        } else {
+            builder.body(Body::empty()).unwrap()
+        };
+
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let json = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
+        (status, json)
+    }
+}

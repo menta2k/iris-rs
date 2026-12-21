@@ -1,0 +1,19 @@
+[package]
+name = "iris-redis"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait = "0.1"
+iris-core = { workspace = true }
+redis = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+redis = { workspace = true }
+iris-testkit = { workspace = true }

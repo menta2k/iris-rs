@@ -1,0 +1,43 @@
+# iris-rs process configuration (YAML). Pass with `--config`. Env vars override
+# (IRIS_*). Secrets should come from env, not this file. See spec FR-048 and
+# specs/001-kumomta-control-plane/research.md §10.
+server:
+  http: { addr: ":8080", timeout: 30s }
+
+data:
+  database:
+    dsn: "postgres://iris:iris@localhost:5432/iris?sslmode=disable"
+    max_conns: 10
+    min_conns: 2
+    conn_max_lifetime: 1h
+    migrate_on_start: true
+  redis:
+    addr: "localhost:6379"
+    password: ""
+    db: 0
+    consumer_name: "iris-1"
+
+auth:
+  session_ttl: 12h
+  session_token_secret: ""   # required unless dev_bypass; set via IRIS_SESSION_SECRET
+  secret_key: ""             # hex 32-byte AES key for secrets at rest; set via IRIS_SECRET_KEY
+  mfa_required: true
+  dev_bypass: false          # true disables auth entirely (LOCAL DEV ONLY)
+
+kumomta:
+  base_url: "http://localhost:8000"
+  stub: true                 # true = in-memory MTA stub (no live kumod)
+  config_path: "/opt/kumomta/etc/policy/iris_generated.lua"
+  reload_command: ""
+  reload_url: ""
+  restart_command: ""
+  restart_url: ""
+  log_stream_redis_url: ""
+
+rspamd:
+  base_url: "http://localhost:11334"
+  stub: true
+  mode: ""                   # "" / off | tag | enforce
+
+log:
+  level: "info"

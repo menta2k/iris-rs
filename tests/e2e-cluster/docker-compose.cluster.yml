@@ -1,0 +1,81 @@
+# iris-rs 3-node cluster e2e harness (spec 002-cluster-ha; see PLAN.md).
+#
+# SCAFFOLD (task T004). Topology: 3× iris (+stub kumod) behind haproxy, a 6-node
+# Valkey Cluster (3 masters + 3 replicas), Postgres on node-1 only. Fault
+# injection for the scenario tests (V1–V4) is `docker kill` / `docker network
+# disconnect`. Items marked TODO are completed alongside the scenario tasks
+# (T018/T024/T030/T040) and the cluster-node wiring (T016).
+#
+# Run (once images build): docker compose -f docker-compose.cluster.yml up -d
+
+name: iris-e2e-cluster
+
+x-iris-common: &iris-common
+  build:
+    context: ../..
+    dockerfile: deploy/compose/Dockerfile.backend   # reuse the backend image
+  environment: &iris-env
+    IRIS_DATABASE_DSN: postgres://iris:iris@pg:5432/iris?sslmode=disable
+    IRIS_REDIS_CLUSTER: "true"
+    IRIS_REDIS_ADDR: vk-1:6379,vk-2:6379,vk-3:6379   # cluster seed nodes
+    IRIS_SESSION_SECRET: dev-session-secret-change-me
+    IRIS_SECRET_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    IRIS_CLUSTER_ENABLED: "true"
+    IRIS_CLUSTER_SECRET: dev-cluster-secret-change-me
+    # IRIS_CLUSTER_PEERS / IRIS_CLUSTER_NODE_ID / IRIS_CLUSTER_BIND set per node
+
+services:
+  pg:
+    image: timescale/timescaledb:latest-pg16
+    environment:
+      POSTGRES_USER: iris
+      POSTGRES_PASSWORD: iris
+      POSTGRES_DB: iris
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iris"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # --- Valkey Cluster: 3 masters + 3 replicas. ---------------------------------
+  # TODO(T040): add vk-1..vk-6 (image valkey/valkey:8) with cluster-enabled yes,
+  # then a one-shot `valkey-cli --cluster create` init container. Kept minimal
+  # here so the scaffold is reviewable; the full six-node block lands with V4.
+  vk-1:
+    image: valkey/valkey:8
+    command: ["valkey-server", "--cluster-enabled", "yes", "--cluster-node-timeout", "5000", "--appendonly", "yes"]
+
+  # --- iris nodes --------------------------------------------------------------
+  iris-1:
+    <<: *iris-common
+    depends_on: [pg, vk-1]
+    environment:
+      <<: *iris-env
+      IRIS_CLUSTER_NODE_ID: iris-1
+      IRIS_CLUSTER_PEERS: iris-1@iris-1:7000,iris-2@iris-2:7000,iris-3@iris-3:7000
+      IRIS_CLUSTER_BIND: 0.0.0.0:7000
+      IRIS_BOOTSTRAP_ADMIN_EMAIL: admin@example.com
+      IRIS_BOOTSTRAP_ADMIN_PASSWORD: change-me-now
+  iris-2:
+    <<: *iris-common
+    depends_on: [vk-1]
+    environment:
+      <<: *iris-env
+      IRIS_CLUSTER_NODE_ID: iris-2
+      IRIS_CLUSTER_PEERS: iris-1@iris-1:7000,iris-2@iris-2:7000,iris-3@iris-3:7000
+      IRIS_CLUSTER_BIND: 0.0.0.0:7000
+  iris-3:
+    <<: *iris-common
+    depends_on: [vk-1]
+    environment:
+      <<: *iris-env
+      IRIS_CLUSTER_NODE_ID: iris-3
+      IRIS_CLUSTER_PEERS: iris-1@iris-1:7000,iris-2@iris-2:7000,iris-3@iris-3:7000
+      IRIS_CLUSTER_BIND: 0.0.0.0:7000
+
+  haproxy:
+    image: haproxy:2.9
+    depends_on: [iris-1, iris-2, iris-3]
+    ports:
+      - "8091:80"
+    # TODO(T018): mount haproxy.cfg round-robining :80 to iris-{1,2,3}:8080.

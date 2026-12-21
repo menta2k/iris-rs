@@ -1,0 +1,35 @@
+# nfpm config for Debian/RPM packages of the iris-rs control plane.
+# Build the binary first (`cargo build --release --bin iris`), then:
+#   nfpm package -f deploy/nfpm/nfpm.yaml -p deb -t dist/
+#   nfpm package -f deploy/nfpm/nfpm.yaml -p rpm -t dist/
+name: iris
+arch: amd64
+platform: linux
+version: ${IRIS_VERSION:-0.1.0}
+section: mail
+priority: optional
+maintainer: iris-rs maintainers <maintainers@example.com>
+description: |
+  iris-rs — a Rust control plane for KumoMTA. Configures kumod, compiles
+  policy, and ingests structured logs into TimescaleDB.
+license: Apache-2.0
+depends:
+  - ca-certificates
+
+contents:
+  - src: ../../target/release/iris
+    dst: /usr/bin/iris
+    file_info:
+      mode: 0755
+  - src: ../../configs/iris.example.yaml
+    dst: /etc/iris/iris.yaml
+    type: config|noreplace
+    file_info:
+      mode: 0640
+  - src: ./iris.service
+    dst: /lib/systemd/system/iris.service
+
+scripts:
+  preinstall: ./preinstall.sh
+  postinstall: ./postinstall.sh
+  preremove: ./preremove.sh

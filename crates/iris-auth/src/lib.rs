@@ -1,0 +1,12 @@
+//! `iris-auth` — password hashing (Argon2id), TOTP MFA, and signed stateless
+//! sessions. The RBAC *enforcement* middleware lives in `iris-api`; this crate
+//! provides the primitives.
+
+pub mod password;
+pub mod session;
+pub mod totp;
+pub mod usecase;
+
+pub use password::{hash_password, verify_password};
+pub use session::{issue, verify as verify_session, SessionClaims};
+pub use usecase::{AuthService, CurrentUserView, LoginResult, MfaEnrollment};

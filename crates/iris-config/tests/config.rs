@@ -1,0 +1,140 @@
+//! T013 tests: defaults, YAML load, env overrides, fail-fast validation.
+
+use iris_config::Config;
+
+#[test]
+fn defaults_when_no_file() {
+    let cfg = Config::default();
+    assert_eq!(cfg.server.http.addr, ":8080");
+    assert!(cfg.kumomta.stub);
+    assert!(cfg.rspamd.stub);
+    assert!(cfg.auth.mfa_required);
+    assert!(!cfg.auth.dev_bypass);
+}
+
+#[test]
+fn validate_requires_session_secret_unless_dev_bypass() {
+    let mut cfg = Config::default();
+    assert!(
+        cfg.validate().is_err(),
+        "empty secret without dev_bypass must fail"
+    );
+
+    cfg.auth.dev_bypass = true;
+    assert!(
+        cfg.validate().is_ok(),
+        "dev_bypass waives the secret requirement"
+    );
+
+    cfg.auth.dev_bypass = false;
+    cfg.auth.session_token_secret = "a-secret".into();
+    assert!(
+        cfg.validate().is_err(),
+        "session secret alone is not enough — secret_key is also required"
+    );
+
+    cfg.auth.secret_key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".into();
+    assert!(cfg.validate().is_ok(), "both secrets set → ok");
+}
+
+#[test]
+fn env_override_applies() {
+    let mut cfg = Config::default();
+    // SAFETY-free: set_var is safe in tests here; we restore nothing since each
+    // test process is isolated per `cargo test` binary run.
+    std::env::set_var("IRIS_HTTP_ADDR", ":9999");
+    std::env::set_var("IRIS_AUTH_DEV_BYPASS", "true");
+    cfg.apply_env_overrides();
+    assert_eq!(cfg.server.http.addr, ":9999");
+    assert!(cfg.auth.dev_bypass);
+    std::env::remove_var("IRIS_HTTP_ADDR");
+    std::env::remove_var("IRIS_AUTH_DEV_BYPASS");
+}
+
+#[test]
+fn redis_cluster_defaults_off() {
+    let cfg = Config::default();
+    assert!(!cfg.data.redis.cluster);
+    assert_eq!(cfg.data.redis.addr, "localhost:6379");
+}
+
+#[test]
+fn redis_cluster_env_override_and_seed_addrs() {
+    let mut cfg = Config::default();
+    std::env::set_var("IRIS_REDIS_CLUSTER", "true");
+    std::env::set_var("IRIS_REDIS_ADDR", "node-a:6379,node-b:6379, node-c:6379");
+    cfg.apply_env_overrides();
+    assert!(cfg.data.redis.cluster);
+    let nodes: Vec<&str> = cfg
+        .data
+        .redis
+        .addr
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    assert_eq!(nodes, ["node-a:6379", "node-b:6379", "node-c:6379"]);
+    std::env::remove_var("IRIS_REDIS_CLUSTER");
+    std::env::remove_var("IRIS_REDIS_ADDR");
+}
+
+#[test]
+fn min_conns_cannot_exceed_max() {
+    let mut cfg = Config::default();
+    cfg.auth.session_token_secret = "x".into();
+    cfg.data.database.min_conns = 99;
+    cfg.data.database.max_conns = 10;
+    assert!(cfg.validate().is_err());
+}
+
+#[test]
+fn cluster_defaults_off() {
+    let cfg = Config::default();
+    assert!(!cfg.cluster.enabled);
+    assert_eq!(cfg.cluster.node_id, "iris-1");
+    assert!(cfg.cluster.peers.is_empty());
+    // Disabled cluster never blocks validation (single-node default path).
+    let mut c = Config::default();
+    c.auth.dev_bypass = true;
+    assert!(c.validate().is_ok());
+}
+
+#[test]
+fn enabled_cluster_requires_node_peers_and_secret() {
+    let mut cfg = Config::default();
+    cfg.auth.dev_bypass = true; // waive auth secrets so we isolate cluster rules
+    cfg.cluster.enabled = true;
+    cfg.cluster.node_id = "iris-1".into();
+    cfg.cluster.peers.clear();
+    assert!(cfg.validate().is_err(), "enabled cluster with no peers must fail");
+
+    cfg.cluster.peers = vec!["iris-2@iris-2:7000".into()];
+    cfg.cluster.secret.clear();
+    // dev_bypass waives the secret requirement; without it, secret is required.
+    assert!(cfg.validate().is_ok(), "dev_bypass waives cluster.secret");
+    cfg.auth.dev_bypass = false;
+    cfg.auth.session_token_secret = "s".into();
+    cfg.auth.secret_key =
+        "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".into();
+    assert!(cfg.validate().is_err(), "enabled cluster without secret must fail");
+    cfg.cluster.secret = "cluster-shared-secret".into();
+    assert!(cfg.validate().is_ok(), "node_id + peers + secret ⇒ ok");
+}
+
+#[test]
+fn cluster_env_overrides_apply() {
+    let mut cfg = Config::default();
+    std::env::set_var("IRIS_CLUSTER_ENABLED", "true");
+    std::env::set_var("IRIS_CLUSTER_NODE_ID", "iris-3");
+    std::env::set_var("IRIS_CLUSTER_PEERS", "iris-1@a:7000, iris-2@b:7000 ,");
+    std::env::set_var("IRIS_CLUSTER_SECRET", "sek");
+    cfg.apply_env_overrides();
+    assert!(cfg.cluster.enabled);
+    assert_eq!(cfg.cluster.node_id, "iris-3");
+    assert_eq!(cfg.cluster.peers, ["iris-1@a:7000", "iris-2@b:7000"]);
+    assert_eq!(cfg.cluster.secret, "sek");
+    std::env::remove_var("IRIS_CLUSTER_ENABLED");
+    std::env::remove_var("IRIS_CLUSTER_NODE_ID");
+    std::env::remove_var("IRIS_CLUSTER_PEERS");
+    std::env::remove_var("IRIS_CLUSTER_SECRET");
+}
