@@ -104,7 +104,7 @@ old leader fenced; partition yields at most one leader.
 ### Tests (RED first)
 
 - [X] T030 [P] [US3] E2E scenario V3 in `tests/e2e-cluster/tests/v3_leader_failover.rs`: kill leader mid-apply, assert failover <60 s, consistent applied config, stale old-leader apply refused, partition = no split-brain (SC-004/SC-005, FR-011/012/014).
-- [ ] T031 [P] [US3] Integration test in `crates/iris-api/tests/apply_fenced.rs`: apply succeeds only as leader with quorum and only via epoch CAS; non-leader/lower-epoch apply rejected (FR-008/011, `data-model.md` → `config_state.epoch`).
+- [X] T031 [P] [US3] Integration test in `crates/iris-api/tests/apply_fenced.rs`: apply succeeds only as leader with quorum and only via epoch CAS; non-leader/lower-epoch apply rejected (FR-008/011, `data-model.md` → `config_state.epoch`).
 
 ### Implementation
 
