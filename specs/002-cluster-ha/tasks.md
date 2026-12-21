@@ -126,7 +126,7 @@ old leader fenced; partition yields at most one leader.
 
 ### Implementation
 
-- [ ] T038 [US4] Verify the shim path (T012) makes apply-guard + ack-gating degenerate cleanly with no new required settings; run the full existing single-node test suite and fix any parity regression in the touched crates (FR-016/018).
+- [X] T038 [US4] Verify the shim path (T012) makes apply-guard + ack-gating degenerate cleanly with no new required settings; run the full existing single-node test suite and fix any parity regression in the touched crates (FR-016/018).
 - [ ] T039 [P] [US4] Confirm `docker-compose.full.yml` (single-node) still boots with no config changes; add a CI job asserting single-node default (FR-017).
 
 ---
@@ -154,7 +154,7 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 ### Tests (RED first)
 
 - [ ] T043 [P] [US6] Contract test for `GET /cluster/status` + `GET /cluster/buffer` against [contracts/cluster-api.yaml](./contracts/cluster-api.yaml) in `crates/iris-api/tests/cluster_api.rs` (RBAC `cluster:read`; FR-021).
-- [ ] T044 [P] [US6] Frontend unit test for the Cluster Health page rendering leader/quorum/nodes/backlog in `frontend/tests/cluster-health.spec.ts`.
+- [X] T044 [P] [US6] Frontend unit test for the Cluster Health page rendering leader/quorum/nodes/backlog in `frontend/tests/cluster-health.spec.ts`.
 
 ### Implementation
 
