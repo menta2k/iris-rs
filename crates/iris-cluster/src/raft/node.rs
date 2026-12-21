@@ -131,6 +131,33 @@ impl RaftNode {
         .await
         .map_err(|e| DomainError::dependency(format!("raft startup failed: {e}")))?;
 
+        // Observe leadership changes (US3 T036 / observability): emit a
+        // structured log on every leader or term transition. Detached task,
+        // lives for the process; stops when the metrics channel closes.
+        {
+            let mut rx = raft.metrics();
+            let name = this_name.clone();
+            tokio::spawn(async move {
+                let mut last: (Option<RaftNodeId>, u64) = (None, 0);
+                loop {
+                    let (leader, term, state) = {
+                        let m = rx.borrow_and_update();
+                        (m.current_leader, m.current_term, m.state)
+                    };
+                    if (leader, term) != last {
+                        tracing::info!(
+                            node = %name, term, ?leader, ?state,
+                            "cluster leadership changed"
+                        );
+                        last = (leader, term);
+                    }
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
         Ok(Self {
             raft,
             signer,
