@@ -93,8 +93,12 @@ impl PgRspamdRepository {
 #[async_trait]
 impl RspamdRepository for PgRspamdRepository {
     async fn record(&self, message_id: &str, score: f64, action: &str, symbols: Value) -> DomainResult<()> {
+        // Idempotent on message_id (US2 / research D3): a redelivered verdict
+        // never creates a second row, so ack-gated retry is exactly-once.
         sqlx::query(
-            "INSERT INTO rspamd_filter_results (message_id, score, action, symbols) VALUES ($1,$2,$3,$4)",
+            "INSERT INTO rspamd_filter_results (message_id, score, action, symbols)
+             SELECT $1,$2,$3,$4
+             WHERE NOT EXISTS (SELECT 1 FROM rspamd_filter_results WHERE message_id = $1)",
         )
         .bind(message_id).bind(score).bind(action).bind(symbols)
         .execute(&self.pool).await.map_err(map_sqlx)?;

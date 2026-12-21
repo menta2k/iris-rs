@@ -90,7 +90,7 @@ event is in storage exactly once.
 ### Implementation
 
 - [X] T026 [US2] Change each ingest worker to XACK only after a successful Postgres upsert (use the T014 helper) in `crates/iris-workers/src/` ingest sinks (D2, FR-004/005).
-- [ ] T027 [P] [US2] Make every event persist an upsert keyed on `event_id` across `mail_records`, `bounce_records`, `dmarc_*`, `feedback_reports`, `dsn_messages`, `rspamd_filter_results`, `audit_entries`, `worker_error_logs`, `monitoring_probe_events` in the repository layer `crates/iris-db/src/` (D3; `data-model.md` → "idempotency key").
+- [X] T027 [P] [US2] Make every event persist an upsert keyed on `event_id` across `mail_records`, `bounce_records`, `dmarc_*`, `feedback_reports`, `dsn_messages`, `rspamd_filter_results`, `audit_entries`, `worker_error_logs`, `monitoring_probe_events` in the repository layer `crates/iris-db/src/` (D3; `data-model.md` → "idempotency key").
 - [ ] T028 [US2] Implement backlog metrics (PEL depth + oldest-age), backpressure at the safe threshold, and poison-event dead-lettering to `worker_error_logs` + a dead-letter stream in `crates/iris-workers/src/` (FR-007; research Risks).
 - [ ] T029 [US2] Guard stream trimming so length-based `MAXLEN` can never drop unacked (buffered) entries in `crates/iris-redis/src/streams.rs` (research D2 risk).
 
