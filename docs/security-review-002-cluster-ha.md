@@ -3,7 +3,7 @@
 Read-only security review of the cluster-HA feature's security-sensitive code
 (inter-node RPC auth, config-apply fencing, the injection-auth cache, cluster
 RBAC, and cluster config handling). **No CRITICAL findings.** 2 HIGH, 3 MEDIUM,
-3 LOW; most are now fixed, the rest are tracked below with rationale.
+3 LOW; all are now fixed except the architectural LOW-2, tracked below with rationale.
 
 ## Verified already-correct (no change needed)
 
@@ -32,27 +32,20 @@ RBAC, and cluster config handling). **No CRITICAL findings.** 2 HIGH, 3 MEDIUM,
 | HIGH-2 | HIGH | Raft RPC router had an implicit body limit and buffered the body before auth | Explicit, bounded `DefaultBodyLimit` (16 MiB) on the RPC router; `cluster.bind` now required when clustering is enabled |
 | HIGH-1 | HIGH | HMAC covered only the body, so a captured request could be replayed indefinitely, redirected to another endpoint, or replayed against another node | The tag now binds `path \| target_node_id \| ts \| nonce \| body`; the server rejects a timestamp skewed >30s and remembers nonces within the window (a `ReplayGuard`), authenticating **before** touching the replay cache. Closes the temporal-, cross-endpoint- and cross-node-replay windows. |
 | LOW-1 | LOW | Epoch `i64::try_from(..).unwrap_or(i64::MAX)` would fence forever on overflow; `current()` hid a negative | Both now return an error on conversion failure |
+| HIGH-1 (confidentiality) | HIGH | Peer URLs were not required to be `https`, so authenticated RPC payloads could travel in the clear | New `cluster.allow_insecure` knob (default **false**): when clustering is enabled, every peer URL must be `https://` (TLS terminated by the deployment's mesh/sidecar/LB); `IRIS_CLUSTER_ALLOW_INSECURE=true` opts out for a trusted network / local testing. The e2e harness sets the opt-out explicitly. |
+| LOW-3 | LOW | Decode-path errors echoed serde detail to the peer; `node_id` was defaulted | Decode failures now log the detail server-side (`tracing::warn`) and return a generic `malformed request body`; `RaftRpcServer::new` already takes `node_id` explicitly (HIGH-1 target binding) |
+| Pre-existing | — | `AuthConfig`/`Config` derived `Debug` with `secret_key`/`session_token_secret`; `RedisConfig.password` and `DatabaseConfig.dsn` likewise exposed | Manual redacted `Debug` for `AuthConfig`, `RedisConfig` and `DatabaseConfig`; `Config`'s derived `Debug` now leaks nothing (test `debug_output_redacts_all_secrets`) |
 
 ## Tracked residuals (documented, not fixed here)
 
-- **HIGH-1 sub-item — transport confidentiality.** The MAC gives authentication
-  + integrity + replay protection, but peer URLs are not required to be `https`,
-  so the RPC payloads are not encrypted in transit. **Deliberately deferred:**
-  `base_url` defaults to `http` and the e2e cluster harness uses http between
-  nodes, so enforcing https would change default behavior and break that harness;
-  the interface is private and already authenticated. **Follow-up:** a
-  `cluster.allow_insecure` knob (default off) that otherwise requires `https`
-  peer URLs. Behind the off-by-default `raft` feature on a private interface.
 - **LOW-2 — fencing residual window (architectural).** The gate is a CAS
   followed by a separate `policy.apply`; a leader deposed in that window can
   apply once at its term. Inherent to this design; the window closes when the
   new leader performs its own CAS. **Follow-up:** stamp the epoch inside the same
-  Postgres transaction that records the applied config.
-- **Pre-existing (outside 002 scope): `AuthConfig`/top-level `Config` derive
-  `Debug` with `secret_key`/`session_token_secret`.** Recommend the same
-  redacted-`Debug` treatment as `ClusterConfig`.
-- **LOW-3** — generic error strings on the RPC decode path (reaches only
-  authenticated peers); require `node_id` explicitly rather than defaulting.
+  Postgres transaction that records the applied config. Left as a documented
+  residual: closing it is a policy-apply/transaction refactor for a LOW-severity
+  single-apply window, out of proportion to the risk on this private, authenticated,
+  single-writer path.
 
 ## Coverage (T051)
 
