@@ -1,0 +1,58 @@
+//! T043 [US6] — contract tests for the cluster read endpoints, and T037 [US4] —
+//! single-node parity: config apply succeeds under the permanent-leader shim.
+//! The harness runs cluster-disabled (shim leadership), exercising the
+//! single-node path. Requires dev Postgres; skips if unreachable.
+
+use crate::support::Harness;
+
+#[tokio::test]
+async fn cluster_status_is_rbac_gated_and_reports_the_shim_leader() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+
+    // Unauthenticated → 401.
+    let (status, _b) = h.request("GET", "/api/v1/cluster/status", None, None).await;
+    assert_eq!(status, 401);
+
+    let t = h.owner_token().await;
+    let (status, body) = h.request("GET", "/api/v1/cluster/status", Some(&t), None).await;
+    assert_eq!(status, 200, "{body}");
+    let d = &body["data"];
+    assert_eq!(d["enabled"], false, "test harness runs single-node");
+    assert_eq!(d["has_quorum"], true);
+    assert_eq!(d["leader_id"], "iris-test");
+    assert_eq!(d["nodes"][0]["role"], "leader");
+}
+
+#[tokio::test]
+async fn cluster_buffer_is_rbac_gated_and_reports_a_healthy_baseline() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let (status, _b) = h.request("GET", "/api/v1/cluster/buffer", None, None).await;
+    assert_eq!(status, 401);
+
+    let t = h.owner_token().await;
+    let (status, body) = h.request("GET", "/api/v1/cluster/buffer", Some(&t), None).await;
+    assert_eq!(status, 200, "{body}");
+    let d = &body["data"];
+    assert_eq!(d["pending_count"], 0);
+    assert_eq!(d["postgres_reachable"], true);
+    assert_eq!(d["backpressure_active"], false);
+}
+
+#[tokio::test]
+async fn single_node_apply_is_allowed_by_the_shim() {
+    // T037: in single-node mode the permanent-leader shim is always the
+    // quorum-backed leader, so the apply gate grants and config apply succeeds
+    // (the epoch CAS on config_state advances trivially) — parity with the
+    // pre-cluster behavior.
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let (status, body) = h.request("POST", "/api/v1/kumo-config/apply", Some(&t), None).await;
+    assert_eq!(status, 200, "single-node apply must succeed: {body}");
+    assert_eq!(body["status"], "applied");
+}

@@ -14,6 +14,8 @@ mod inbound;
 mod injection;
 #[path = "contract/monitoring.rs"]
 mod monitoring;
+#[path = "contract/cluster.rs"]
+mod cluster;
 #[path = "contract/negative.rs"]
 mod negative;
 #[path = "contract/observe.rs"]

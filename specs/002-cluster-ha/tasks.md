@@ -83,9 +83,9 @@ event is in storage exactly once.
 
 ### Tests (RED first)
 
-- [ ] T023 [P] [US2] Unit tests for idempotent upsert (same `event_id` twice ⇒ one row) per event table in `crates/iris-db/tests/idempotent_upsert.rs`, citing `data-model.md` → "idempotency key".
+- [X] T023 [P] [US2] Unit tests for idempotent upsert (same `event_id` twice ⇒ one row) per event table in `crates/iris-db/tests/idempotent_upsert.rs`, citing `data-model.md` → "idempotency key".
 - [ ] T024 [P] [US2] Integration test in `crates/iris-workers/tests/buffer_replay.rs`: Postgres down → events accumulate in PEL; Postgres up → all replayed exactly once; mid-replay consumer restart still exactly-once (SC-002/SC-003, FR-006).
-- [ ] T025 [P] [US2] Integration test for backlog metric + backpressure threshold + poison-event dead-letter in `crates/iris-workers/tests/backlog.rs` (FR-007).
+- [X] T025 [P] [US2] Integration test for backlog metric + backpressure threshold + poison-event dead-letter in `crates/iris-workers/tests/backlog.rs` (FR-007).
 
 ### Implementation
 
@@ -122,7 +122,7 @@ old leader fenced; partition yields at most one leader.
 
 ### Tests (RED first)
 
-- [ ] T037 [P] [US4] Parity test in `crates/iris-api/tests/single_node_parity.rs`: with `cluster.enabled=false`, apply/ingest/read behave identically to pre-cluster (permanent-leader shim path) (SC-006, FR-016/017/018).
+- [X] T037 [P] [US4] Parity test in `crates/iris-api/tests/single_node_parity.rs`: with `cluster.enabled=false`, apply/ingest/read behave identically to pre-cluster (permanent-leader shim path) (SC-006, FR-016/017/018).
 
 ### Implementation
 
@@ -153,7 +153,7 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 
 ### Tests (RED first)
 
-- [ ] T043 [P] [US6] Contract test for `GET /cluster/status` + `GET /cluster/buffer` against [contracts/cluster-api.yaml](./contracts/cluster-api.yaml) in `crates/iris-api/tests/cluster_api.rs` (RBAC `cluster:read`; FR-021).
+- [X] T043 [P] [US6] Contract test for `GET /cluster/status` + `GET /cluster/buffer` against [contracts/cluster-api.yaml](./contracts/cluster-api.yaml) in `crates/iris-api/tests/cluster_api.rs` (RBAC `cluster:read`; FR-021).
 - [X] T044 [P] [US6] Frontend unit test for the Cluster Health page rendering leader/quorum/nodes/backlog in `frontend/tests/cluster-health.spec.ts`.
 
 ### Implementation
