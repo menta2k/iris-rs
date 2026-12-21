@@ -62,3 +62,46 @@ async fn single_node_apply_is_allowed_by_the_shim() {
     assert_eq!(status, 200, "single-node apply must succeed: {body}");
     assert_eq!(body["status"], "applied");
 }
+
+#[tokio::test]
+async fn metrics_endpoint_is_rbac_gated_and_served() {
+    // T048: Prometheus /metrics is gated by cluster:read (a scraper uses a token).
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let (status, _b) = h.request("GET", "/api/v1/metrics", None, None).await;
+    assert_eq!(status, 401, "metrics requires auth");
+
+    let t = h.owner_token().await;
+    let (status, _b) = h.request("GET", "/api/v1/metrics", Some(&t), None).await;
+    assert_eq!(status, 200, "metrics served to an authorized caller");
+}
+
+/// A non-leader leadership view, for the fencing test.
+struct FakeFollower;
+impl iris_cluster::Leadership for FakeFollower {
+    fn state(&self) -> iris_cluster::LeadershipState {
+        iris_cluster::LeadershipState {
+            node_id: iris_cluster::NodeId::new("iris-2"),
+            role: iris_cluster::Role::Follower,
+            term: iris_cluster::Term::new(5),
+            leader_id: Some(iris_cluster::NodeId::new("iris-1")),
+            has_quorum: true,
+        }
+    }
+}
+
+#[tokio::test]
+async fn apply_is_refused_on_a_non_leader() {
+    // T031 [US3] / FR-008: a node that is not the quorum-backed leader refuses
+    // config apply (409 Conflict). The happy path is covered by
+    // `single_node_apply_is_allowed_by_the_shim`.
+    let Some(h) = Harness::setup_with_leadership(std::sync::Arc::new(FakeFollower)).await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let (status, body) = h
+        .request("POST", "/api/v1/kumo-config/apply", Some(&t), None)
+        .await;
+    assert_eq!(status, 409, "a follower must refuse config apply: {body}");
+}

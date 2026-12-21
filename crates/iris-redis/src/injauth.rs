@@ -5,6 +5,8 @@
 //! and `i:<id>` → the username (so id-only mutations can refresh/invalidate).
 //! No plaintext secret is ever stored (`password_enc` is the ciphertext).
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use iris_core::repo::{CachedInjectionAuth, InjectionAuthCache};
 use iris_core::DomainError;
@@ -12,6 +14,12 @@ use uuid::Uuid;
 
 use crate::cache::Cache;
 use crate::conn::IrisConn;
+
+/// Cache entries carry a long TTL so they outlast a realistic Postgres outage
+/// yet cannot authenticate a since-revoked credential forever if an explicit
+/// invalidation is missed (security review MEDIUM-3). Each successful cold read
+/// through the caching repository re-`put`s and so refreshes this window.
+const CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// Redis/Valkey implementation of [`InjectionAuthCache`].
 #[derive(Clone, Debug)]
@@ -49,12 +57,11 @@ impl InjectionAuthCache for RedisInjectionAuthCache {
     async fn put(&self, entry: &CachedInjectionAuth) -> Result<(), DomainError> {
         let json = serde_json::to_string(entry)
             .map_err(|e| DomainError::dependency(format!("injauth encode: {e}")))?;
-        // No TTL: the entry must outlast a Postgres outage; invalidation is explicit.
         self.cache
-            .set(&format!("u:{}", entry.username), &json, None)
+            .set(&format!("u:{}", entry.username), &json, Some(CACHE_TTL))
             .await?;
         self.cache
-            .set(&format!("i:{}", entry.id), &entry.username, None)
+            .set(&format!("i:{}", entry.id), &entry.username, Some(CACHE_TTL))
             .await?;
         Ok(())
     }

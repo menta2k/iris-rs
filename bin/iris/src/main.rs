@@ -303,14 +303,15 @@ struct ClusterBufferProbe {
 impl iris_api::BufferProbe for ClusterBufferProbe {
     async fn status(&self) -> iris_api::BufferStatus {
         let postgres_reachable = sqlx::query("SELECT 1").execute(&self.pool).await.is_ok();
-        let pending_count = match &self.conn {
-            Some(c) => iris_redis::streams::pending_count(c, "iris.mail.events", "iris")
+        let backlog = match &self.conn {
+            Some(c) => iris_redis::streams::backlog(c, "iris.mail.events", "iris")
                 .await
-                .unwrap_or(0),
-            None => 0,
+                .unwrap_or_default(),
+            None => iris_redis::streams::Backlog::default(),
         };
         iris_api::BufferStatus {
-            pending_count,
+            pending_count: backlog.pending,
+            oldest_pending_age_seconds: backlog.oldest_age_secs,
             postgres_reachable,
         }
     }

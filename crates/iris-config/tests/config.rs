@@ -105,6 +105,7 @@ fn enabled_cluster_requires_node_peers_and_secret() {
     cfg.auth.dev_bypass = true; // waive auth secrets so we isolate cluster rules
     cfg.cluster.enabled = true;
     cfg.cluster.node_id = "iris-1".into();
+    cfg.cluster.bind = "0.0.0.0:7000".into();
     cfg.cluster.peers.clear();
     assert!(
         cfg.validate().is_err(),
@@ -112,6 +113,14 @@ fn enabled_cluster_requires_node_peers_and_secret() {
     );
 
     cfg.cluster.peers = vec!["iris-2@iris-2:7000".into()];
+    // bind is required regardless of dev_bypass.
+    cfg.cluster.bind.clear();
+    assert!(
+        cfg.validate().is_err(),
+        "enabled cluster needs a bind address"
+    );
+    cfg.cluster.bind = "0.0.0.0:7000".into();
+
     cfg.cluster.secret.clear();
     // dev_bypass waives the secret requirement; without it, secret is required.
     assert!(cfg.validate().is_ok(), "dev_bypass waives cluster.secret");
@@ -122,8 +131,17 @@ fn enabled_cluster_requires_node_peers_and_secret() {
         cfg.validate().is_err(),
         "enabled cluster without secret must fail"
     );
-    cfg.cluster.secret = "cluster-shared-secret".into();
-    assert!(cfg.validate().is_ok(), "node_id + peers + secret ⇒ ok");
+    // A too-short secret is weak HMAC key material and is also rejected.
+    cfg.cluster.secret = "short".into();
+    assert!(
+        cfg.validate().is_err(),
+        "a <32-char cluster.secret must fail"
+    );
+    cfg.cluster.secret = "cluster-shared-secret-at-least-32-chars".into();
+    assert!(
+        cfg.validate().is_ok(),
+        "node_id + peers + bind + strong secret ⇒ ok"
+    );
 }
 
 #[test]

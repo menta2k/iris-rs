@@ -29,7 +29,22 @@ fn map_err(e: redis::RedisError) -> DomainError {
 /// # Errors
 /// Returns a dependency error if the XPENDING command fails for any reason other
 /// than the group not existing yet.
-pub async fn pending_count(conn: &IrisConn, stream: &str, group: &str) -> Result<u64, DomainError> {
+/// Backlog stats for a consumer group: the pending (unacked) count and the age
+/// of the oldest pending entry (spec 002-cluster-ha US2/US6, T028).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Backlog {
+    pub pending: u64,
+    pub oldest_age_secs: Option<u64>,
+}
+
+/// Pending (unacked) count + oldest-pending age for a consumer group, from the
+/// XPENDING summary. A not-yet-created group (`NOGROUP`) reports an empty
+/// backlog; other Redis errors propagate.
+///
+/// # Errors
+/// Returns a dependency error if the XPENDING command fails for a reason other
+/// than the group not existing yet.
+pub async fn backlog(conn: &IrisConn, stream: &str, group: &str) -> Result<Backlog, DomainError> {
     // XPENDING <stream> <group> summary: (count, min-id, max-id, [[consumer,count]]).
     type XPendingSummary = (
         i64,
@@ -44,10 +59,42 @@ pub async fn pending_count(conn: &IrisConn, stream: &str, group: &str) -> Result
         .query_async(&mut c)
         .await;
     match out {
-        Ok((count, ..)) => Ok(u64::try_from(count).unwrap_or(0)),
-        Err(e) if e.code() == Some("NOGROUP") => Ok(0),
+        Ok((count, min_id, ..)) => {
+            let pending = u64::try_from(count).unwrap_or(0);
+            let oldest_age_secs = if pending > 0 {
+                min_id.as_deref().and_then(entry_age_secs)
+            } else {
+                None
+            };
+            Ok(Backlog {
+                pending,
+                oldest_age_secs,
+            })
+        }
+        Err(e) if e.code() == Some("NOGROUP") => Ok(Backlog::default()),
         Err(e) => Err(map_err(e)),
     }
+}
+
+/// Count of unacked entries for a consumer group (convenience over [`backlog`]).
+///
+/// # Errors
+/// As [`backlog`].
+pub async fn pending_count(conn: &IrisConn, stream: &str, group: &str) -> Result<u64, DomainError> {
+    Ok(backlog(conn, stream, group).await?.pending)
+}
+
+/// Age in seconds of a Redis stream entry id of the form `<ms>-<seq>`.
+fn entry_age_secs(id: &str) -> Option<u64> {
+    let ms: u64 = id.split('-').next()?.parse().ok()?;
+    let now_ms = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX);
+    Some(now_ms.saturating_sub(ms) / 1000)
 }
 
 /// Produces entries onto a stream.
@@ -177,6 +224,32 @@ impl Consumer {
             .await
             .map_err(map_err)?;
         Ok(())
+    }
+
+    /// Preserve a poison (permanently-unprocessable) entry on the dead-letter
+    /// stream `<stream>.deadletter`, carrying its original fields plus the
+    /// failure reason and source id (spec 002-cluster-ha T028, FR-007). The
+    /// caller still acks the original: dead-lettering is best-effort, so a DLQ
+    /// write failure can never wedge the live stream. The DLQ lives in the same
+    /// Valkey, so it survives a Postgres outage like the buffer itself.
+    ///
+    /// # Errors
+    /// Dependency error if the XADD to the dead-letter stream fails.
+    pub async fn dead_letter(
+        &self,
+        msg: &StreamMessage,
+        reason: &str,
+    ) -> Result<String, DomainError> {
+        let mut conn = self.conn.clone();
+        let dlq = format!("{}.deadletter", self.key);
+        let mut fields: Vec<(&str, &str)> = msg
+            .fields
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        fields.push(("_dead_reason", reason));
+        fields.push(("_orig_id", msg.id.as_str()));
+        conn.xadd(&dlq, "*", &fields).await.map_err(map_err)
     }
 
     /// Reclaim entries pending (unacked) longer than `min_idle_ms` from any

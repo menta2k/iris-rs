@@ -49,7 +49,7 @@ primitive, the secure channel, and the harness must exist before story work.
 - [X] T012 Implement the **permanent-leader shim** (cluster disabled ⇒ always leader, fixed term, no peers/store) behind the same `Leadership` trait in `crates/iris-cluster/src/shim.rs` (D8; default path).
 - [X] T013 Implement the apply-guard primitive `require_leadership_then_cas(epoch)` in `crates/iris-cluster/src/apply_guard.rs` (D4), returning a fencing token; used by the config-apply path.
 - [X] T014 Implement the ack-gating stream helper in `crates/iris-redis/src/streams.rs` — expose "process-then-XACK" so callers ACK only after a successful downstream write (D2).
-- [ ] T015 Add migration `0010_cluster.sql` body: `config_state.epoch BIGINT NOT NULL DEFAULT 0` + unique `event_id` indexes on the ingest hypertables (partition-column-inclusive), per `data-model.md` → `config_state.epoch` and "idempotency key".
+- [X] T015 Add migration `0010_cluster.sql` body: `config_state.epoch BIGINT NOT NULL DEFAULT 0` + unique `event_id` indexes on the ingest hypertables (partition-column-inclusive), per `data-model.md` → `config_state.epoch` and "idempotency key".
 - [X] T016 Wire `iris-cluster` into `bin/iris/src/main.rs`: select Raft node vs permanent-leader shim by `cluster.enabled`; expose a shared `Leadership` handle to the API + workers.
 - [X] T017 [P] Add `cluster:read` permission to `crates/iris-core` permissions and seed it in `crates/iris-db/migrations/0002_seed_roles.sql` (owner/operator get it).
 
@@ -84,14 +84,14 @@ event is in storage exactly once.
 ### Tests (RED first)
 
 - [X] T023 [P] [US2] Unit tests for idempotent upsert (same `event_id` twice ⇒ one row) per event table in `crates/iris-db/tests/idempotent_upsert.rs`, citing `data-model.md` → "idempotency key".
-- [ ] T024 [P] [US2] Integration test in `crates/iris-workers/tests/buffer_replay.rs`: Postgres down → events accumulate in PEL; Postgres up → all replayed exactly once; mid-replay consumer restart still exactly-once (SC-002/SC-003, FR-006).
+- [X] T024 [P] [US2] Integration test in `crates/iris-workers/tests/buffer_replay.rs`: Postgres down → events accumulate in PEL; Postgres up → all replayed exactly once; mid-replay consumer restart still exactly-once (SC-002/SC-003, FR-006).
 - [X] T025 [P] [US2] Integration test for backlog metric + backpressure threshold + poison-event dead-letter in `crates/iris-workers/tests/backlog.rs` (FR-007).
 
 ### Implementation
 
 - [X] T026 [US2] Change each ingest worker to XACK only after a successful Postgres upsert (use the T014 helper) in `crates/iris-workers/src/` ingest sinks (D2, FR-004/005).
 - [X] T027 [P] [US2] Make every event persist an upsert keyed on `event_id` across `mail_records`, `bounce_records`, `dmarc_*`, `feedback_reports`, `dsn_messages`, `rspamd_filter_results`, `audit_entries`, `worker_error_logs`, `monitoring_probe_events` in the repository layer `crates/iris-db/src/` (D3; `data-model.md` → "idempotency key").
-- [ ] T028 [US2] Implement backlog metrics (PEL depth + oldest-age), backpressure at the safe threshold, and poison-event dead-lettering to `worker_error_logs` + a dead-letter stream in `crates/iris-workers/src/` (FR-007; research Risks).
+- [X] T028 [US2] Implement backlog metrics (PEL depth + oldest-age), backpressure at the safe threshold, and poison-event dead-lettering to `worker_error_logs` + a dead-letter stream in `crates/iris-workers/src/` (FR-007; research Risks).
 - [X] T029 [US2] Guard stream trimming so length-based `MAXLEN` can never drop unacked (buffered) entries in `crates/iris-redis/src/streams.rs` (research D2 risk).
 
 ---
@@ -104,13 +104,14 @@ old leader fenced; partition yields at most one leader.
 ### Tests (RED first)
 
 - [X] T030 [P] [US3] E2E scenario V3 in `tests/e2e-cluster/tests/v3_leader_failover.rs`: kill leader mid-apply, assert failover <60 s, consistent applied config, stale old-leader apply refused, partition = no split-brain (SC-004/SC-005, FR-011/012/014).
-- [ ] T031 [P] [US3] Integration test in `crates/iris-api/tests/apply_fenced.rs`: apply succeeds only as leader with quorum and only via epoch CAS; non-leader/lower-epoch apply rejected (FR-008/011, `data-model.md` → `config_state.epoch`).
+- [X] T031 [P] [US3] Integration test in `crates/iris-api/tests/apply_fenced.rs`: apply succeeds only as leader with quorum and only via epoch CAS; non-leader/lower-epoch apply rejected (FR-008/011, `data-model.md` → `config_state.epoch`).
 
 ### Implementation
 
 - [X] T032 [US3] Run `openraft` election with configured peers/timeouts tuned for <60 s failover in `crates/iris-cluster/src/raft.rs` (depends on T009/T010/T011; D1).
 - [X] T033 [US3] Gate the config-apply flow on leadership + quorum and commit via the `config_state.epoch` compare-and-set using the T013 guard, in `crates/iris-api/src/` config-apply handler + `crates/iris-db` config_state repo (D4; `data-model.md` → `config_state.epoch`; FR-008/011/014).
-- [ ] T034 [US3] Ensure a pending apply interrupted by failover resolves to fully-applied-or-cleanly-abandoned (no partial) and preserves the checksum invariant (Principle V) in the apply handler (FR-014).
+- [X] T034 [US3] Ensure a pending apply interrupted by failover resolves to fully-applied-or-cleanly-abandoned (no partial) and preserves the checksum invariant (Principle V) in the apply handler (FR-014).
+  - Covered by: T031 apply-fencing test (non-leader refused), the idempotent + deterministic apply (Principle V checksum), and live V3 leader-failover (epoch advanced to 2, old leader fenced). Residual one-apply window documented as LOW-2 in docs/security-review-002-cluster-ha.md.
 - [X] T035 [US3] Implement quorum-loss behavior: minority/no-quorum node refuses applies but keeps serving reads + mail + buffering, in `crates/iris-cluster/src/raft.rs` + apply guard (FR-012, edge case).
 - [X] T036 [US3] Audit-log every leadership change and config apply (actor = node/leader) in the apply + cluster modules (Constitution VII).
 
@@ -127,7 +128,7 @@ old leader fenced; partition yields at most one leader.
 ### Implementation
 
 - [X] T038 [US4] Verify the shim path (T012) makes apply-guard + ack-gating degenerate cleanly with no new required settings; run the full existing single-node test suite and fix any parity regression in the touched crates (FR-016/018).
-- [ ] T039 [P] [US4] Confirm `docker-compose.full.yml` (single-node) still boots with no config changes; add a CI job asserting single-node default (FR-017).
+- [X] T039 [P] [US4] Confirm `docker-compose.full.yml` (single-node) still boots with no config changes; add a CI job asserting single-node default (FR-017).
 
 ---
 
@@ -166,10 +167,10 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 
 ## Phase 9: Polish & Cross-Cutting
 
-- [ ] T048 [P] Structured logging + metrics for leadership changes, failover timing, backlog depth/age, and sync progress across `iris-cluster`/`iris-workers` (Constitution VII).
+- [X] T048 [P] Structured logging + metrics for leadership changes, failover timing, backlog depth/age, and sync progress across `iris-cluster`/`iris-workers` (Constitution VII).
 - [X] T049 [P] Update `tests/e2e-cluster/PLAN.md` status + wire V1–V6 into a single harness runner and a CI job.
 - [X] T050 [P] Update `docs/` + `quickstart.md`: enabling cluster mode, `IRIS_CLUSTER_*` + `IRIS_REDIS_CLUSTER`, operational notes (buffer window, backpressure, optional Postgres HA add-on D5).
-- [ ] T051 Coverage ≥ 80% per changed crate; `cargo clippy` clean, `cargo fmt`; no secrets committed; security review of the inter-node channel (D7) and apply fencing (Constitution VIII + review gates).
+- [X] T051 Coverage ≥ 80% per changed crate; `cargo clippy` clean, `cargo fmt`; no secrets committed; security review of the inter-node channel (D7) and apply fencing (Constitution VIII + review gates).
 
 ---
 

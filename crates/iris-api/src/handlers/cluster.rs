@@ -65,13 +65,55 @@ pub async fn cluster_buffer(
     Ok(Json(json!({
         "data": {
             "pending_count": st.pending_count,
-            "oldest_pending_age_seconds": null,
+            "oldest_pending_age_seconds": st.oldest_pending_age_seconds,
             // Postgres reachable with a backlog ⇒ actively draining (replaying).
             "draining": st.postgres_reachable && st.pending_count > 0,
             "postgres_reachable": st.postgres_reachable,
             "backpressure_active": st.pending_count > BACKPRESSURE_THRESHOLD,
         }
     })))
+}
+
+/// Prometheus text-exposition metrics for the cluster (spec 002-cluster-ha T048):
+/// leadership (term/role/quorum) + the durable event backlog + Postgres liveness.
+/// RBAC-gated (`cluster:read`) like the other cluster reads — a scraper uses a
+/// service token.
+pub async fn metrics(State(s): State<AppState>, u: AuthUser) -> Result<String, ApiError> {
+    u.require(Permission::ClusterRead)?;
+    let svc = s.services()?;
+    let st = svc.leadership.state();
+    let buf = svc.buffer_probe.status().await;
+    let b = |x: bool| u8::from(x);
+    Ok(format!(
+        "# HELP iris_cluster_term Current Raft term.\n\
+         # TYPE iris_cluster_term gauge\n\
+         iris_cluster_term {term}\n\
+         # HELP iris_cluster_is_leader 1 if this node is the quorum-backed leader.\n\
+         # TYPE iris_cluster_is_leader gauge\n\
+         iris_cluster_is_leader {leader}\n\
+         # HELP iris_cluster_has_quorum 1 if the cluster currently has quorum.\n\
+         # TYPE iris_cluster_has_quorum gauge\n\
+         iris_cluster_has_quorum {quorum}\n\
+         # HELP iris_cluster_enabled 1 if clustering is enabled.\n\
+         # TYPE iris_cluster_enabled gauge\n\
+         iris_cluster_enabled {enabled}\n\
+         # HELP iris_buffer_pending_events Unacked ingest events buffered in Valkey.\n\
+         # TYPE iris_buffer_pending_events gauge\n\
+         iris_buffer_pending_events {pending}\n\
+         # HELP iris_buffer_oldest_pending_age_seconds Age of the oldest unacked event.\n\
+         # TYPE iris_buffer_oldest_pending_age_seconds gauge\n\
+         iris_buffer_oldest_pending_age_seconds {age}\n\
+         # HELP iris_postgres_reachable 1 if Postgres answered a liveness check.\n\
+         # TYPE iris_postgres_reachable gauge\n\
+         iris_postgres_reachable {pg}\n",
+        term = st.term.get(),
+        leader = b(st.is_leader()),
+        quorum = b(st.has_quorum),
+        enabled = b(svc.cluster_enabled),
+        pending = buf.pending_count,
+        age = buf.oldest_pending_age_seconds.unwrap_or(0),
+        pg = b(buf.postgres_reachable),
+    ))
 }
 
 #[cfg(test)]

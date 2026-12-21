@@ -13,6 +13,8 @@ pub struct BufferStatus {
     /// Unacked ingest entries buffered in the Valkey PEL (events awaiting a
     /// durable Postgres write).
     pub pending_count: u64,
+    /// Age in seconds of the oldest unacked entry, if any.
+    pub oldest_pending_age_seconds: Option<u64>,
     /// Whether Postgres answered a liveness query just now.
     pub postgres_reachable: bool,
 }

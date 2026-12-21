@@ -299,6 +299,7 @@ pub fn build_router(state: AppState) -> Router {
         // 002-cluster-ha US6: operator-facing cluster health (read-only).
         .route("/cluster/status", get(handlers::cluster::cluster_status))
         .route("/cluster/buffer", get(handlers::cluster::cluster_buffer))
+        .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));
 

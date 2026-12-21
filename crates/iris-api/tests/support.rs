@@ -52,8 +52,20 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Build the harness, or `None` if Postgres is unreachable (skip the test).
+    /// Build the harness with the default single-node (permanent-leader) shim,
+    /// or `None` if Postgres is unreachable (skip the test).
     pub async fn setup() -> Option<Self> {
+        Self::setup_with_leadership(std::sync::Arc::new(iris_cluster::PermanentLeader::new(
+            "iris-test",
+        )))
+        .await
+    }
+
+    /// Build the harness with a specific [`Leadership`] (for cluster/fencing
+    /// tests that need a non-leader view).
+    pub async fn setup_with_leadership(
+        leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
+    ) -> Option<Self> {
         if !storage_available().await {
             eprintln!("skipping: Postgres not reachable (run docker compose up)");
             return None;
@@ -135,7 +147,7 @@ impl Harness {
             cert_manager,
             notifier,
             injection,
-            leadership: std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test")),
+            leadership,
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
             buffer_probe: std::sync::Arc::new(NoopBufferProbe),
             cluster_enabled: false,
@@ -215,6 +227,7 @@ impl iris_api::BufferProbe for NoopBufferProbe {
     async fn status(&self) -> iris_api::BufferStatus {
         iris_api::BufferStatus {
             pending_count: 0,
+            oldest_pending_age_seconds: None,
             postgres_reachable: true,
         }
     }

@@ -70,3 +70,15 @@ jobs:
       - run: npm run lint --if-present
       - run: npm run test --if-present
       - run: npm run build --if-present
+
+  # T039: validate the deployment compose files parse (single-node default +
+  # the cluster harness). A full boot would build the backend image; the
+  # single-node data path is already exercised by the `backend` test suite.
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate single-node compose (default)
+        run: docker compose -f deploy/compose/docker-compose.full.yml config -q
+      - name: Validate cluster harness compose
+        run: docker compose -f tests/e2e-cluster/docker-compose.cluster.yml config -q
