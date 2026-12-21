@@ -28,16 +28,28 @@ pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Valu
 
 pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
-    // 002-cluster-ha US3 (FR-008): at most one node applies configuration. Only
-    // the quorum-backed leader may apply; others refuse. In single-node mode the
-    // permanent-leader shim is always leader, so behavior is unchanged.
-    if !s.services()?.leadership.is_leader() {
-        return Err(iris_core::DomainError::conflict(
-            "this node is not the cluster leader; apply configuration on the leader node",
-        )
-        .into());
+    // 002-cluster-ha US3 (FR-008/FR-011, research D4): fence config apply. Only
+    // the quorum-backed leader may apply, AND the apply commits a monotonic epoch
+    // (= the Raft term) via compare-and-set, so a leader that was deposed between
+    // the leadership check and the write is still fenced out. Single-node mode
+    // uses the permanent-leader shim at a fixed term, so this is a no-op there.
+    let svc = s.services()?;
+    match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
+        iris_cluster::ApplyGate::NotLeader => {
+            return Err(iris_core::DomainError::conflict(
+                "this node is not the cluster leader; apply configuration on the leader node",
+            )
+            .into());
+        }
+        iris_cluster::ApplyGate::Fenced => {
+            return Err(iris_core::DomainError::conflict(
+                "this node has been superseded by a newer leader; refusing to apply stale configuration",
+            )
+            .into());
+        }
+        iris_cluster::ApplyGate::Granted(_term) => {}
     }
-    let outcome = s.services()?.policy.apply(&u.0.email).await?;
+    let outcome = svc.policy.apply(&u.0.email).await?;
     Ok(Json(json!({
         "request_id": Uuid::new_v4().to_string(),
         "status": "applied",

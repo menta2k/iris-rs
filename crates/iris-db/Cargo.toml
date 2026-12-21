@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 iris-core = { workspace = true }
+iris-cluster = { workspace = true }
 iris-redis = { workspace = true }
 sqlx = { workspace = true }
 tracing = { workspace = true }

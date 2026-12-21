@@ -8,7 +8,10 @@ use iris_core::DomainError;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 
+pub mod epoch;
 pub mod repo;
+
+pub use epoch::PgEpochStore;
 
 pub use repo::{
     PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,

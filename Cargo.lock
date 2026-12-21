@@ -1643,6 +1643,7 @@ dependencies = [
 name = "iris-cluster"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "hex",
  "hmac",
@@ -1691,6 +1692,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "iris-auth",
+ "iris-cluster",
  "iris-core",
  "iris-redis",
  "iris-secrets",

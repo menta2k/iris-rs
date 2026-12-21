@@ -109,7 +109,7 @@ old leader fenced; partition yields at most one leader.
 ### Implementation
 
 - [ ] T032 [US3] Run `openraft` election with configured peers/timeouts tuned for <60 s failover in `crates/iris-cluster/src/raft.rs` (depends on T009/T010/T011; D1).
-- [ ] T033 [US3] Gate the config-apply flow on leadership + quorum and commit via the `config_state.epoch` compare-and-set using the T013 guard, in `crates/iris-api/src/` config-apply handler + `crates/iris-db` config_state repo (D4; `data-model.md` → `config_state.epoch`; FR-008/011/014).
+- [X] T033 [US3] Gate the config-apply flow on leadership + quorum and commit via the `config_state.epoch` compare-and-set using the T013 guard, in `crates/iris-api/src/` config-apply handler + `crates/iris-db` config_state repo (D4; `data-model.md` → `config_state.epoch`; FR-008/011/014).
 - [ ] T034 [US3] Ensure a pending apply interrupted by failover resolves to fully-applied-or-cleanly-abandoned (no partial) and preserves the checksum invariant (Principle V) in the apply handler (FR-014).
 - [ ] T035 [US3] Implement quorum-loss behavior: minority/no-quorum node refuses applies but keeps serving reads + mail + buffering, in `crates/iris-cluster/src/raft.rs` + apply guard (FR-012, edge case).
 - [ ] T036 [US3] Audit-log every leadership change and config apply (actor = node/leader) in the apply + cluster modules (Constitution VII).

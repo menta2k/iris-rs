@@ -39,7 +39,6 @@ pub struct RaftNode {
     signer: Signer,
     /// u64 id → member (self + peers), for id↔name mapping and initialization.
     members: Arc<BTreeMap<RaftNodeId, Member>>,
-    this_id: RaftNodeId,
     this_name: String,
     store: RedbStore,
 }
@@ -136,7 +135,6 @@ impl RaftNode {
             raft,
             signer,
             members: Arc::new(members),
-            this_id,
             this_name,
             store,
         })
@@ -183,7 +181,6 @@ impl RaftNode {
         Arc::new(RaftLeadership {
             raft: self.raft.clone(),
             members: self.members.clone(),
-            this_id: self.this_id,
             this_name: self.this_name.clone(),
         })
     }
@@ -218,7 +215,6 @@ impl RaftNode {
 pub struct RaftLeadership {
     raft: Raft<TypeConfig>,
     members: Arc<BTreeMap<RaftNodeId, Member>>,
-    this_id: RaftNodeId,
     this_name: String,
 }
 
@@ -246,11 +242,14 @@ impl Leadership for RaftLeadership {
             _ => Role::Follower,
         };
         let leader_id = m.current_leader.map(|id| self.name_of(id));
-        // A node is the quorum-backed leader iff openraft reports it as Leader and
-        // names itself the current leader. openraft steps a leader down once it can
-        // no longer reach a quorum, so this is a safe split-brain guard; the epoch
-        // CAS in `apply_guard` is the authoritative fence on top.
-        let has_quorum = role == Role::Leader && m.current_leader == Some(self.this_id);
+        // Quorum = the cluster currently has a leader. openraft only reports a
+        // current_leader while a majority is reachable (it steps a leader down
+        // once it can't reach quorum), so this is true on every node of a healthy
+        // cluster — including followers — and false during an election or on the
+        // minority side of a partition. `is_leader()` additionally requires
+        // role==Leader, and the epoch CAS in `apply_guard` is the authoritative
+        // fence on top, so widening quorum here does not weaken the apply gate.
+        let has_quorum = m.current_leader.is_some();
         LeadershipState {
             node_id: NodeId::new(self.this_name.clone()),
             role,

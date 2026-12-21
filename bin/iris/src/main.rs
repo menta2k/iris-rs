@@ -210,6 +210,7 @@ async fn main() -> anyhow::Result<()> {
         notifier,
         injection,
         leadership: leadership.clone(),
+        config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
         cluster_enabled: cfg.cluster.enabled,
     };
     let state = AppState::with_services(

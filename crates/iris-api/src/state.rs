@@ -51,6 +51,8 @@ pub struct Services {
     pub injection: Arc<dyn InjectionRepository>,
     // 002-cluster-ha: leadership view (config-apply gate + cluster health).
     pub leadership: Arc<dyn iris_cluster::Leadership>,
+    /// Fenced config-apply epoch (compare-and-set; research D4).
+    pub config_epoch: Arc<dyn iris_cluster::EpochStore>,
     /// Whether clustering is enabled (false ⇒ single-node permanent-leader shim).
     pub cluster_enabled: bool,
 }

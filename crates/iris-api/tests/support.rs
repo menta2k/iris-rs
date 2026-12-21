@@ -135,6 +135,7 @@ impl Harness {
             notifier,
             injection,
             leadership: std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test")),
+            config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
             cluster_enabled: false,
         };
         let app = build_router(AppState::with_services(
