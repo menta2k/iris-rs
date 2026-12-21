@@ -152,22 +152,39 @@ impl Worker for LogStreamWorker {
             let mut batch = self.consumer.reclaim(30_000, 64).await.unwrap_or_default();
             batch.extend(self.consumer.read(64, 5_000).await?);
 
+            // Ack-gating (spec 002-cluster-ha US2 / research D2): ACK an entry
+            // only once it is durably persisted (or is unpersistable "poison").
+            // A transient failure — e.g. Postgres unreachable — leaves the entry
+            // pending in the consumer group so it is redelivered and retried
+            // after recovery. The clustered Valkey is therefore the durable
+            // buffer, and redelivery is safe because persistence dedups on
+            // `kumo_id`. Nothing is lost during a database outage.
             let mut done = Vec::with_capacity(batch.len());
             for msg in batch {
-                if let Some(raw) = msg.fields.get("record") {
-                    match serde_json::from_str::<Value>(raw) {
-                        Ok(value) => {
-                            if let Err(e) = self.ingestor.ingest(&value).await {
-                                tracing::warn!(id = %msg.id, "log ingest failed: {e}");
+                match msg.fields.get("record") {
+                    Some(raw) => match serde_json::from_str::<Value>(raw) {
+                        Ok(value) => match self.ingestor.ingest(&value).await {
+                            Ok(_) => done.push(msg.id), // persisted ⇒ safe to ack
+                            Err(e) => {
+                                // Transient (e.g. DB down): do NOT ack — keep it
+                                // buffered for redelivery.
+                                tracing::warn!(id = %msg.id, "log ingest failed, leaving pending for retry: {e}");
                             }
+                        },
+                        // Malformed JSON can never succeed — ack as poison so it
+                        // does not wedge the stream.
+                        Err(e) => {
+                            tracing::warn!(id = %msg.id, "bad log json, acking as poison: {e}");
+                            done.push(msg.id);
                         }
-                        Err(e) => tracing::warn!(id = %msg.id, "bad log json: {e}"),
-                    }
+                    },
+                    // No `record` field ⇒ nothing to persist; ack it.
+                    None => done.push(msg.id),
                 }
-                // Ack even malformed entries so they don't loop forever.
-                done.push(msg.id);
             }
-            self.consumer.ack(&done).await?;
+            if !done.is_empty() {
+                self.consumer.ack(&done).await?;
+            }
         }
     }
 }

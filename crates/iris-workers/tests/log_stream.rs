@@ -108,6 +108,44 @@ async fn duplicate_hard_bounce_suppresses_once() {
     assert!(!second.suppressed, "redelivered bounce does not re-suppress");
 }
 
+/// A repository that always fails to persist — simulates Postgres unreachable.
+#[derive(Default)]
+struct DownMailRepo;
+
+#[async_trait]
+impl MailRecordRepository for DownMailRepo {
+    async fn insert(&self, _rec: NewMailRecord) -> DomainResult<bool> {
+        Err(DomainError::dependency("postgres unreachable"))
+    }
+    async fn list(&self, _f: MailRecordFilter, _p: Pagination) -> DomainResult<Page<MailRecord>> {
+        Err(DomainError::internal("not used"))
+    }
+    async fn get(&self, _id: Uuid) -> DomainResult<MailRecord> {
+        Err(DomainError::internal("not used"))
+    }
+    async fn next_attempt(&self, _id: Uuid) -> DomainResult<Option<chrono::DateTime<chrono::Utc>>> {
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn ingest_propagates_persist_failure_so_worker_leaves_entry_pending() {
+    // US2 ack-gating gate condition (research D2): when the database is down,
+    // ingest() MUST return Err. The log-stream worker only acks on Ok, so a
+    // failed entry stays pending in the consumer group and is redelivered —
+    // never silently acked and lost.
+    let ing = LogIngestor::new(
+        Arc::new(DownMailRepo),
+        Arc::new(FakeSuppressor::default()),
+        IngestSettings::default(),
+    );
+    let rec = json!({ "type": "Delivery", "id": "pg-down-1", "recipient": "a@b.c" });
+    assert!(
+        ing.ingest(&rec).await.is_err(),
+        "a persist failure must surface as Err so the worker does not ack",
+    );
+}
+
 #[tokio::test]
 async fn auto_suppress_can_be_disabled() {
     let repo = Arc::new(FakeMailRepo::default());
