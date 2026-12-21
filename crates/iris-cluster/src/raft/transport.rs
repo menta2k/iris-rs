@@ -22,8 +22,12 @@ use sha2::Sha256;
 
 use iris_core::DomainError;
 
-/// HTTP header carrying the hex-encoded HMAC tag of the request body.
+/// HTTP header carrying the hex-encoded HMAC tag of the request.
 pub const AUTH_HEADER: &str = "x-iris-cluster-auth";
+/// HTTP header carrying the request's unix-seconds timestamp (replay binding).
+pub const TS_HEADER: &str = "x-iris-cluster-ts";
+/// HTTP header carrying the request's unique nonce (replay binding).
+pub const NONCE_HEADER: &str = "x-iris-cluster-nonce";
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -77,6 +81,52 @@ impl Signer {
         mac.update(body);
         mac.verify_slice(&tag).is_ok()
     }
+
+    /// MAC over the request's `path`, `ts`, `nonce` and `body`, `\n`-separated.
+    /// Binding the path and a timestamp+nonce stops a captured request from being
+    /// replayed later or redirected to a different endpoint (security review
+    /// HIGH-1). `path` and `nonce` never contain `\n`, so the separators make the
+    /// preimage unambiguous.
+    fn request_mac(&self, path: &str, ts: u64, nonce: &str, body: &[u8]) -> HmacSha256 {
+        let mut mac =
+            <HmacSha256 as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
+        mac.update(path.as_bytes());
+        mac.update(b"\n");
+        mac.update(ts.to_string().as_bytes());
+        mac.update(b"\n");
+        mac.update(nonce.as_bytes());
+        mac.update(b"\n");
+        mac.update(body);
+        mac
+    }
+
+    /// Hex tag binding `path`/`ts`/`nonce`/`body` (see [`Signer::request_mac`]).
+    #[must_use]
+    pub fn sign_request(&self, path: &str, ts: u64, nonce: &str, body: &[u8]) -> String {
+        hex::encode(
+            self.request_mac(path, ts, nonce, body)
+                .finalize()
+                .into_bytes(),
+        )
+    }
+
+    /// Constant-time verify of a request-bound tag.
+    #[must_use]
+    pub fn verify_request(
+        &self,
+        path: &str,
+        ts: u64,
+        nonce: &str,
+        body: &[u8],
+        tag_hex: &str,
+    ) -> bool {
+        let Ok(tag) = hex::decode(tag_hex) else {
+            return false;
+        };
+        self.request_mac(path, ts, nonce, body)
+            .verify_slice(&tag)
+            .is_ok()
+    }
 }
 
 #[cfg(test)]
@@ -98,5 +148,18 @@ mod tests {
     #[test]
     fn empty_secret_rejected() {
         assert!(Signer::new("  ").is_err());
+    }
+
+    #[test]
+    fn request_binding_rejects_replay_across_fields() {
+        let s = Signer::new("top-secret").unwrap();
+        let body = b"vote-payload";
+        let tag = s.sign_request("/cluster/raft/vote", 1000, "n1", body);
+        assert!(s.verify_request("/cluster/raft/vote", 1000, "n1", body, &tag));
+        // A different path, timestamp, nonce or body all invalidate the tag.
+        assert!(!s.verify_request("/cluster/raft/append-entries", 1000, "n1", body, &tag));
+        assert!(!s.verify_request("/cluster/raft/vote", 1001, "n1", body, &tag));
+        assert!(!s.verify_request("/cluster/raft/vote", 1000, "n2", body, &tag));
+        assert!(!s.verify_request("/cluster/raft/vote", 1000, "n1", b"tampered", &tag));
     }
 }

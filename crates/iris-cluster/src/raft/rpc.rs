@@ -11,7 +11,10 @@
 //! * server side → [`RaftRpcServer`] + [`router`] expose the three endpoints and
 //!   forward verified requests to the local [`openraft::Raft`].
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
@@ -29,7 +32,7 @@ use openraft::raft::{
 };
 use openraft::BasicNode;
 
-use super::transport::{Signer, AUTH_HEADER};
+use super::transport::{Signer, AUTH_HEADER, NONCE_HEADER, TS_HEADER};
 use super::type_config::{RaftNodeId, TypeConfig};
 
 type NodeId = RaftNodeId;
@@ -37,6 +40,51 @@ type NodeId = RaftNodeId;
 const PATH_APPEND: &str = "/cluster/raft/append-entries";
 const PATH_VOTE: &str = "/cluster/raft/vote";
 const PATH_SNAPSHOT: &str = "/cluster/raft/install-snapshot";
+
+/// A request whose timestamp is more than this many seconds from the server's
+/// clock is rejected; a nonce is remembered for twice this long (security review
+/// HIGH-1).
+const CLOCK_SKEW_SECS: u64 = 30;
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A process-unique nonce: wall-clock nanos plus a monotonic counter, so two
+/// requests in the same nanosecond still differ. Replay detection only needs
+/// uniqueness, not unpredictability (the server tracks seen values).
+fn next_nonce() -> String {
+    static CTR: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let n = CTR.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:x}-{n:x}")
+}
+
+/// Remembers recently-seen nonces so a captured-and-replayed request (within the
+/// clock-skew window) is rejected even though its tag is valid.
+#[derive(Default)]
+struct ReplayGuard {
+    seen: HashMap<String, u64>,
+}
+
+impl ReplayGuard {
+    /// Record `nonce` at `now`; returns `false` if it was already seen inside the
+    /// window (a replay). Prunes expired entries each call to stay bounded.
+    fn observe(&mut self, nonce: &str, now: u64) -> bool {
+        let window = CLOCK_SKEW_SECS * 2;
+        self.seen
+            .retain(|_, &mut t| now.saturating_sub(t) <= window);
+        if self.seen.contains_key(nonce) {
+            return false;
+        }
+        self.seen.insert(nonce.to_string(), now);
+        true
+    }
+}
 
 // ----------------------------- client side --------------------------------
 
@@ -69,13 +117,17 @@ impl NetworkClient {
         E: std::error::Error + serde::de::DeserializeOwned,
     {
         let body = serde_json::to_vec(req).map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
-        let tag = self.signer.sign(&body);
+        let ts = now_secs();
+        let nonce = next_nonce();
+        let tag = self.signer.sign_request(path, ts, &nonce, &body);
         let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
 
         let resp = self
             .client
             .post(&url)
             .header(AUTH_HEADER, tag)
+            .header(TS_HEADER, ts.to_string())
+            .header(NONCE_HEADER, nonce)
             .header(axum::http::header::CONTENT_TYPE, "application/json")
             .body(body)
             .send()
@@ -169,6 +221,7 @@ impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
 pub struct RaftRpcServer {
     raft: openraft::Raft<TypeConfig>,
     signer: Signer,
+    replay: Mutex<ReplayGuard>,
 }
 
 impl std::fmt::Debug for RaftRpcServer {
@@ -181,7 +234,11 @@ impl RaftRpcServer {
     /// Wrap a running Raft instance and the shared signer.
     #[must_use]
     pub fn new(raft: openraft::Raft<TypeConfig>, signer: Signer) -> Self {
-        Self { raft, signer }
+        Self {
+            raft,
+            signer,
+            replay: Mutex::new(ReplayGuard::default()),
+        }
     }
 }
 
@@ -204,18 +261,42 @@ pub fn router(server: Arc<RaftRpcServer>) -> Router {
 /// Verify the HMAC tag, returning the raw body on success.
 fn verify<'a>(
     server: &RaftRpcServer,
+    path: &str,
     headers: &HeaderMap,
     body: &'a Bytes,
 ) -> Result<&'a [u8], Response> {
-    let tag = headers
-        .get(AUTH_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "missing cluster auth").into_response())?;
-    if server.signer.verify(body, tag) {
-        Ok(body)
-    } else {
-        Err((StatusCode::UNAUTHORIZED, "invalid cluster auth").into_response())
+    let unauth = || (StatusCode::UNAUTHORIZED, "invalid cluster auth").into_response();
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+
+    let (Some(tag), Some(ts_raw), Some(nonce)) =
+        (header(AUTH_HEADER), header(TS_HEADER), header(NONCE_HEADER))
+    else {
+        return Err(unauth());
+    };
+    let Ok(ts) = ts_raw.parse::<u64>() else {
+        return Err(unauth());
+    };
+
+    // Reject a timestamp outside the skew window (bounds the replay horizon).
+    let now = now_secs();
+    if now.abs_diff(ts) > CLOCK_SKEW_SECS {
+        return Err(unauth());
     }
+    // Authenticate BEFORE touching the replay cache, so an unauthenticated peer
+    // cannot pollute it.
+    if !server.signer.verify_request(path, ts, nonce, body, tag) {
+        return Err(unauth());
+    }
+    // Reject a replayed (already-seen) nonce within the window.
+    let fresh = server
+        .replay
+        .lock()
+        .map(|mut g| g.observe(nonce, now))
+        .unwrap_or(false);
+    if !fresh {
+        return Err(unauth());
+    }
+    Ok(body)
 }
 
 /// Serialize a `Result<Resp, RaftError>` outcome to a JSON response.
@@ -244,7 +325,7 @@ async fn handle_append(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let bytes = match verify(&server, &headers, &body) {
+    let bytes = match verify(&server, PATH_APPEND, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
     };
@@ -260,7 +341,7 @@ async fn handle_vote(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let bytes = match verify(&server, &headers, &body) {
+    let bytes = match verify(&server, PATH_VOTE, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
     };
@@ -276,7 +357,7 @@ async fn handle_snapshot(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let bytes = match verify(&server, &headers, &body) {
+    let bytes = match verify(&server, PATH_SNAPSHOT, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
     };
