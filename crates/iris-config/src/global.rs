@@ -29,8 +29,12 @@ mod tests {
 
     struct Stored;
     impl GlobalSettingsSource for Stored {
-        fn egress_ehlo_domain(&self) -> Option<String> { Some("mail.example.com".into()) }
-        fn bounce_domain(&self) -> Option<String> { None }
+        fn egress_ehlo_domain(&self) -> Option<String> {
+            Some("mail.example.com".into())
+        }
+        fn bounce_domain(&self) -> Option<String> {
+            None
+        }
     }
 
     #[test]

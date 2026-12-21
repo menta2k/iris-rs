@@ -247,23 +247,33 @@ pub trait OutboundRepository: Send + Sync {
     // Routing rules
     async fn list_routing_rules(&self) -> DomainResult<Vec<RoutingRule>>;
     async fn create_routing_rule(&self, new: NewRoutingRule) -> DomainResult<RoutingRule>;
-    async fn update_routing_rule(&self, id: Uuid, new: NewRoutingRule) -> DomainResult<RoutingRule>;
+    async fn update_routing_rule(&self, id: Uuid, new: NewRoutingRule)
+        -> DomainResult<RoutingRule>;
 
     // Warmup schedules
     async fn list_warmup(&self) -> DomainResult<Vec<WarmupSchedule>>;
     async fn create_warmup(&self, new: NewWarmupSchedule) -> DomainResult<WarmupSchedule>;
-    async fn update_warmup(&self, id: Uuid, new: NewWarmupSchedule) -> DomainResult<WarmupSchedule>;
+    async fn update_warmup(&self, id: Uuid, new: NewWarmupSchedule)
+        -> DomainResult<WarmupSchedule>;
     async fn set_warmup_status(&self, id: Uuid, status: &str) -> DomainResult<WarmupSchedule>;
 
     // Delivery blueprints
     async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>>;
     async fn create_blueprint(&self, new: NewBlueprint) -> DomainResult<DeliveryBlueprint>;
-    async fn update_blueprint(&self, id: Uuid, new: NewBlueprint) -> DomainResult<DeliveryBlueprint>;
+    async fn update_blueprint(
+        &self,
+        id: Uuid,
+        new: NewBlueprint,
+    ) -> DomainResult<DeliveryBlueprint>;
 
     // Automation rules
     async fn list_automation(&self) -> DomainResult<Vec<AutomationRule>>;
     async fn create_automation(&self, new: NewAutomationRule) -> DomainResult<AutomationRule>;
-    async fn update_automation(&self, id: Uuid, new: NewAutomationRule) -> DomainResult<AutomationRule>;
+    async fn update_automation(
+        &self,
+        id: Uuid,
+        new: NewAutomationRule,
+    ) -> DomainResult<AutomationRule>;
 }
 
 /// Persistence for the singleton applied-policy state (`config_state`).
@@ -328,7 +338,11 @@ pub trait MailRecordRepository: Send + Sync {
     /// Insert idempotently on `kumo_id`; returns `true` if a new row was created,
     /// `false` if the record already existed (dedupe on redelivery).
     async fn insert(&self, rec: NewMailRecord) -> DomainResult<bool>;
-    async fn list(&self, filter: MailRecordFilter, page: Pagination) -> DomainResult<Page<MailRecord>>;
+    async fn list(
+        &self,
+        filter: MailRecordFilter,
+        page: Pagination,
+    ) -> DomainResult<Page<MailRecord>>;
     async fn get(&self, id: Uuid) -> DomainResult<MailRecord>;
     /// The next scheduled delivery attempt for a record, if any.
     async fn next_attempt(&self, id: Uuid) -> DomainResult<Option<chrono::DateTime<chrono::Utc>>>;
@@ -346,7 +360,12 @@ pub trait WorkerErrorRepository: Send + Sync {
 #[async_trait]
 pub trait Suppressor: Send + Sync {
     /// Suppress `address` for `reason`, with an optional TTL in seconds.
-    async fn suppress(&self, address: &str, reason: &str, ttl_secs: Option<u64>) -> DomainResult<()>;
+    async fn suppress(
+        &self,
+        address: &str,
+        reason: &str,
+        ttl_secs: Option<u64>,
+    ) -> DomainResult<()>;
 }
 
 // ---- US4: deliverability repositories ----
@@ -407,21 +426,47 @@ pub trait TlsPolicyRepository: Send + Sync {
 #[async_trait]
 pub trait BounceRuleRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<BounceRule>>;
-    async fn create(&self, pattern: &str, classification: &str, action: &str, min_attempts: i32, suppress_ttl: Option<i32>) -> DomainResult<BounceRule>;
+    async fn create(
+        &self,
+        pattern: &str,
+        classification: &str,
+        action: &str,
+        min_attempts: i32,
+        suppress_ttl: Option<i32>,
+    ) -> DomainResult<BounceRule>;
     async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule>;
     async fn reset_defaults(&self) -> DomainResult<usize>;
     async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>>;
-    async fn record_dsn(&self, verp: Option<&str>, recipient: Option<&str>, classification: Option<&str>, diagnostic: Option<&str>, raw: &str) -> DomainResult<()>;
+    async fn record_dsn(
+        &self,
+        verp: Option<&str>,
+        recipient: Option<&str>,
+        classification: Option<&str>,
+        diagnostic: Option<&str>,
+        raw: &str,
+    ) -> DomainResult<()>;
 }
 
 /// Feedback-loop + ARF report persistence.
 #[async_trait]
 pub trait FeedbackRepository: Send + Sync {
     async fn list_loops(&self) -> DomainResult<Vec<FeedbackLoop>>;
-    async fn upsert_loop(&self, domain: &str, endpoint: &str, require_verification: bool) -> DomainResult<FeedbackLoop>;
+    async fn upsert_loop(
+        &self,
+        domain: &str,
+        endpoint: &str,
+        require_verification: bool,
+    ) -> DomainResult<FeedbackLoop>;
     async fn verify_loop(&self, id: Uuid) -> DomainResult<FeedbackLoop>;
     async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>>;
-    async fn record_report(&self, feedback_type: Option<&str>, original_rcpt: Option<&str>, user_agent: Option<&str>, verified: bool, raw: &str) -> DomainResult<()>;
+    async fn record_report(
+        &self,
+        feedback_type: Option<&str>,
+        original_rcpt: Option<&str>,
+        user_agent: Option<&str>,
+        verified: bool,
+        raw: &str,
+    ) -> DomainResult<()>;
 }
 
 /// DMARC aggregate-report persistence.
@@ -460,7 +505,13 @@ pub trait InboundRepository: Send + Sync {
 /// rspamd filter-result persistence.
 #[async_trait]
 pub trait RspamdRepository: Send + Sync {
-    async fn record(&self, message_id: &str, score: f64, action: &str, symbols: Value) -> DomainResult<()>;
+    async fn record(
+        &self,
+        message_id: &str,
+        score: f64,
+        action: &str,
+        symbols: Value,
+    ) -> DomainResult<()>;
     async fn list(&self, page: Pagination) -> DomainResult<Page<RspamdResult>>;
 }
 
@@ -490,11 +541,25 @@ pub trait MonitoringRepository: Send + Sync {
     /// The encrypted credentials for a connect/verify (never leaves the server).
     async fn account_credentials(&self, id: Uuid) -> DomainResult<(MonitoringAccount, String)>;
 
-    async fn create_probe(&self, account_id: Uuid, subject: &str, token: &str) -> DomainResult<MonitoringProbe>;
-    async fn list_probes(&self, account_id: Option<Uuid>, page: Pagination) -> DomainResult<Page<MonitoringProbe>>;
+    async fn create_probe(
+        &self,
+        account_id: Uuid,
+        subject: &str,
+        token: &str,
+    ) -> DomainResult<MonitoringProbe>;
+    async fn list_probes(
+        &self,
+        account_id: Option<Uuid>,
+        page: Pagination,
+    ) -> DomainResult<Page<MonitoringProbe>>;
     async fn get_probe(&self, id: Uuid) -> DomainResult<MonitoringProbe>;
     async fn probe_raw(&self, id: Uuid) -> DomainResult<Option<String>>;
-    async fn set_probe_placement(&self, id: Uuid, placement: &str, raw: Option<&str>) -> DomainResult<MonitoringProbe>;
+    async fn set_probe_placement(
+        &self,
+        id: Uuid,
+        placement: &str,
+        raw: Option<&str>,
+    ) -> DomainResult<MonitoringProbe>;
     async fn record_event(&self, probe_id: Uuid, event: &str, detail: Value) -> DomainResult<()>;
     async fn list_events(&self, probe_id: Uuid) -> DomainResult<Vec<ProbeEvent>>;
     /// Probes still awaiting a fetch (status = 'sent').
@@ -519,7 +584,13 @@ pub trait GlobalSettingsRepository: Send + Sync {
 #[async_trait]
 pub trait ClassificationRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<SubjectClassification>>;
-    async fn create(&self, name: &str, pattern: &str, label: &str, use_llm: bool) -> DomainResult<SubjectClassification>;
+    async fn create(
+        &self,
+        name: &str,
+        pattern: &str,
+        label: &str,
+        use_llm: bool,
+    ) -> DomainResult<SubjectClassification>;
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
 }
 
@@ -527,7 +598,12 @@ pub trait ClassificationRepository: Send + Sync {
 #[async_trait]
 pub trait EventProcessorRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<EventProcessor>>;
-    async fn create(&self, name: &str, driver: &str, endpoint: &str) -> DomainResult<EventProcessor>;
+    async fn create(
+        &self,
+        name: &str,
+        driver: &str,
+        endpoint: &str,
+    ) -> DomainResult<EventProcessor>;
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
 }
 
@@ -535,7 +611,12 @@ pub trait EventProcessorRepository: Send + Sync {
 #[async_trait]
 pub trait RetentionRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<RetentionPolicy>>;
-    async fn upsert(&self, table_name: &str, compress_after_days: i32, drop_after_days: i32) -> DomainResult<RetentionPolicy>;
+    async fn upsert(
+        &self,
+        table_name: &str,
+        compress_after_days: i32,
+        drop_after_days: i32,
+    ) -> DomainResult<RetentionPolicy>;
 }
 
 /// System-monitor settings (singleton).
@@ -552,9 +633,16 @@ pub trait AcmeRepository: Send + Sync {
     async fn request(&self, domain: &str) -> DomainResult<AcmeCertificate>;
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
     /// Record an issued/renewed certificate (status active + expiry).
-    async fn record_issued(&self, domain: &str, expires_at: chrono::DateTime<chrono::Utc>) -> DomainResult<()>;
+    async fn record_issued(
+        &self,
+        domain: &str,
+        expires_at: chrono::DateTime<chrono::Utc>,
+    ) -> DomainResult<()>;
     /// Domains whose active cert expires before `before` (renewal candidates).
-    async fn expiring_before(&self, before: chrono::DateTime<chrono::Utc>) -> DomainResult<Vec<AcmeCertificate>>;
+    async fn expiring_before(
+        &self,
+        before: chrono::DateTime<chrono::Utc>,
+    ) -> DomainResult<Vec<AcmeCertificate>>;
 }
 
 /// Dashboard summary read model (counts over persisted logs).

@@ -53,21 +53,30 @@ fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
 impl GlobalSettingsRepository for PgGlobalSettingsRepository {
     async fn get(&self) -> DomainResult<GlobalSettings> {
         let r = sqlx::query("SELECT * FROM global_settings WHERE id=1")
-            .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(row_to_settings(&r))
     }
     async fn update(&self, s: GlobalSettings) -> DomainResult<GlobalSettings> {
         if s.soft_bounce_threshold < 0 {
-            return Err(DomainError::validation("soft_bounce_threshold must be >= 0"));
+            return Err(DomainError::validation(
+                "soft_bounce_threshold must be >= 0",
+            ));
         }
         let r = sqlx::query(
             "UPDATE global_settings SET bounce_domain=$1, suppression_ttl_secs=$2,
              auto_suppress_hard_bounces=$3, soft_bounce_threshold=$4, fbl_require_verification=$5,
              updated_at=now() WHERE id=1 RETURNING *",
         )
-        .bind(&s.bounce_domain).bind(s.suppression_ttl_secs).bind(s.auto_suppress_hard_bounces)
-        .bind(s.soft_bounce_threshold).bind(s.fbl_require_verification)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(&s.bounce_domain)
+        .bind(s.suppression_ttl_secs)
+        .bind(s.auto_suppress_hard_bounces)
+        .bind(s.soft_bounce_threshold)
+        .bind(s.fbl_require_verification)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_settings(&r))
     }
 }
@@ -76,27 +85,54 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
 impl ClassificationRepository for PgClassificationRepository {
     async fn list(&self) -> DomainResult<Vec<SubjectClassification>> {
         let rows = sqlx::query("SELECT * FROM subject_classifications ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
-        Ok(rows.iter().map(|r| SubjectClassification {
-            id: r.get("id"), name: r.get("name"), pattern: r.get("pattern"),
-            label: r.get("label"), use_llm: r.get("use_llm"), enabled: r.get("enabled"),
-        }).collect())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+        Ok(rows
+            .iter()
+            .map(|r| SubjectClassification {
+                id: r.get("id"),
+                name: r.get("name"),
+                pattern: r.get("pattern"),
+                label: r.get("label"),
+                use_llm: r.get("use_llm"),
+                enabled: r.get("enabled"),
+            })
+            .collect())
     }
-    async fn create(&self, name: &str, pattern: &str, label: &str, use_llm: bool) -> DomainResult<SubjectClassification> {
+    async fn create(
+        &self,
+        name: &str,
+        pattern: &str,
+        label: &str,
+        use_llm: bool,
+    ) -> DomainResult<SubjectClassification> {
         let r = sqlx::query(
             "INSERT INTO subject_classifications (name, pattern, label, use_llm)
              VALUES ($1,$2,$3,$4) RETURNING *",
         )
-        .bind(name).bind(pattern).bind(label).bind(use_llm)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(name)
+        .bind(pattern)
+        .bind(label)
+        .bind(use_llm)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(SubjectClassification {
-            id: r.get("id"), name: r.get("name"), pattern: r.get("pattern"),
-            label: r.get("label"), use_llm: r.get("use_llm"), enabled: r.get("enabled"),
+            id: r.get("id"),
+            name: r.get("name"),
+            pattern: r.get("pattern"),
+            label: r.get("label"),
+            use_llm: r.get("use_llm"),
+            enabled: r.get("enabled"),
         })
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM subject_classifications WHERE id=$1").bind(id)
-            .execute(&self.pool).await.map_err(map_sqlx)?;
+        sqlx::query("DELETE FROM subject_classifications WHERE id=$1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(())
     }
 }
@@ -105,29 +141,54 @@ impl ClassificationRepository for PgClassificationRepository {
 impl EventProcessorRepository for PgEventProcessorRepository {
     async fn list(&self) -> DomainResult<Vec<EventProcessor>> {
         let rows = sqlx::query("SELECT * FROM event_processors ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
-        Ok(rows.iter().map(|r| EventProcessor {
-            id: r.get("id"), name: r.get("name"), driver: r.get("driver"),
-            endpoint: r.get("endpoint"), enabled: r.get("enabled"),
-        }).collect())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+        Ok(rows
+            .iter()
+            .map(|r| EventProcessor {
+                id: r.get("id"),
+                name: r.get("name"),
+                driver: r.get("driver"),
+                endpoint: r.get("endpoint"),
+                enabled: r.get("enabled"),
+            })
+            .collect())
     }
-    async fn create(&self, name: &str, driver: &str, endpoint: &str) -> DomainResult<EventProcessor> {
+    async fn create(
+        &self,
+        name: &str,
+        driver: &str,
+        endpoint: &str,
+    ) -> DomainResult<EventProcessor> {
         if !matches!(driver, "redis" | "webhook" | "greenarrow") {
-            return Err(DomainError::validation("driver must be redis|webhook|greenarrow"));
+            return Err(DomainError::validation(
+                "driver must be redis|webhook|greenarrow",
+            ));
         }
         let r = sqlx::query(
             "INSERT INTO event_processors (name, driver, endpoint) VALUES ($1,$2,$3) RETURNING *",
         )
-        .bind(name).bind(driver).bind(endpoint)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(name)
+        .bind(driver)
+        .bind(endpoint)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(EventProcessor {
-            id: r.get("id"), name: r.get("name"), driver: r.get("driver"),
-            endpoint: r.get("endpoint"), enabled: r.get("enabled"),
+            id: r.get("id"),
+            name: r.get("name"),
+            driver: r.get("driver"),
+            endpoint: r.get("endpoint"),
+            enabled: r.get("enabled"),
         })
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM event_processors WHERE id=$1").bind(id)
-            .execute(&self.pool).await.map_err(map_sqlx)?;
+        sqlx::query("DELETE FROM event_processors WHERE id=$1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(())
     }
 }
@@ -136,13 +197,25 @@ impl EventProcessorRepository for PgEventProcessorRepository {
 impl RetentionRepository for PgRetentionRepository {
     async fn list(&self) -> DomainResult<Vec<RetentionPolicy>> {
         let rows = sqlx::query("SELECT * FROM retention_policies ORDER BY table_name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
-        Ok(rows.iter().map(|r| RetentionPolicy {
-            id: r.get("id"), table_name: r.get("table_name"),
-            compress_after_days: r.get("compress_after_days"), drop_after_days: r.get("drop_after_days"),
-        }).collect())
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+        Ok(rows
+            .iter()
+            .map(|r| RetentionPolicy {
+                id: r.get("id"),
+                table_name: r.get("table_name"),
+                compress_after_days: r.get("compress_after_days"),
+                drop_after_days: r.get("drop_after_days"),
+            })
+            .collect())
     }
-    async fn upsert(&self, table_name: &str, compress: i32, drop: i32) -> DomainResult<RetentionPolicy> {
+    async fn upsert(
+        &self,
+        table_name: &str,
+        compress: i32,
+        drop: i32,
+    ) -> DomainResult<RetentionPolicy> {
         if compress < 0 || drop < 0 {
             return Err(DomainError::validation("retention days must be >= 0"));
         }
@@ -155,8 +228,10 @@ impl RetentionRepository for PgRetentionRepository {
         .bind(table_name).bind(compress).bind(drop)
         .fetch_one(&self.pool).await.map_err(map_sqlx)?;
         Ok(RetentionPolicy {
-            id: r.get("id"), table_name: r.get("table_name"),
-            compress_after_days: r.get("compress_after_days"), drop_after_days: r.get("drop_after_days"),
+            id: r.get("id"),
+            table_name: r.get("table_name"),
+            compress_after_days: r.get("compress_after_days"),
+            drop_after_days: r.get("drop_after_days"),
         })
     }
 }
@@ -165,9 +240,13 @@ impl RetentionRepository for PgRetentionRepository {
 impl MonitorRepository for PgMonitorRepository {
     async fn get(&self) -> DomainResult<MonitorSettings> {
         let r = sqlx::query("SELECT * FROM monitor_settings WHERE id=1")
-            .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(MonitorSettings {
-            enabled: r.get("enabled"), notify_email: r.get("notify_email"), thresholds: r.get("thresholds"),
+            enabled: r.get("enabled"),
+            notify_email: r.get("notify_email"),
+            thresholds: r.get("thresholds"),
         })
     }
     async fn update(&self, s: MonitorSettings) -> DomainResult<MonitorSettings> {
@@ -178,14 +257,19 @@ impl MonitorRepository for PgMonitorRepository {
         .bind(s.enabled).bind(&s.notify_email).bind(&s.thresholds)
         .fetch_one(&self.pool).await.map_err(map_sqlx)?;
         Ok(MonitorSettings {
-            enabled: r.get("enabled"), notify_email: r.get("notify_email"), thresholds: r.get("thresholds"),
+            enabled: r.get("enabled"),
+            notify_email: r.get("notify_email"),
+            thresholds: r.get("thresholds"),
         })
     }
 }
 
 fn row_to_cert(r: &sqlx::postgres::PgRow) -> AcmeCertificate {
     AcmeCertificate {
-        id: r.get("id"), domain: r.get("domain"), status: r.get("status"), expires_at: r.get("expires_at"),
+        id: r.get("id"),
+        domain: r.get("domain"),
+        status: r.get("status"),
+        expires_at: r.get("expires_at"),
     }
 }
 
@@ -193,7 +277,9 @@ fn row_to_cert(r: &sqlx::postgres::PgRow) -> AcmeCertificate {
 impl AcmeRepository for PgAcmeRepository {
     async fn list(&self) -> DomainResult<Vec<AcmeCertificate>> {
         let rows = sqlx::query("SELECT * FROM acme_certificates ORDER BY domain")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_cert).collect())
     }
     async fn request(&self, domain: &str) -> DomainResult<AcmeCertificate> {
@@ -201,22 +287,35 @@ impl AcmeRepository for PgAcmeRepository {
             "INSERT INTO acme_certificates (domain, status) VALUES ($1,'pending')
              ON CONFLICT (domain) DO UPDATE SET status='pending', updated_at=now() RETURNING *",
         )
-        .bind(domain).fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(domain)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_cert(&r))
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM acme_certificates WHERE id=$1").bind(id)
-            .execute(&self.pool).await.map_err(map_sqlx)?;
+        sqlx::query("DELETE FROM acme_certificates WHERE id=$1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(())
     }
-    async fn record_issued(&self, domain: &str, expires_at: chrono::DateTime<chrono::Utc>) -> DomainResult<()> {
+    async fn record_issued(
+        &self,
+        domain: &str,
+        expires_at: chrono::DateTime<chrono::Utc>,
+    ) -> DomainResult<()> {
         sqlx::query(
             "UPDATE acme_certificates SET status='active', expires_at=$2, updated_at=now() WHERE domain=$1",
         )
         .bind(domain).bind(expires_at).execute(&self.pool).await.map_err(map_sqlx)?;
         Ok(())
     }
-    async fn expiring_before(&self, before: chrono::DateTime<chrono::Utc>) -> DomainResult<Vec<AcmeCertificate>> {
+    async fn expiring_before(
+        &self,
+        before: chrono::DateTime<chrono::Utc>,
+    ) -> DomainResult<Vec<AcmeCertificate>> {
         let rows = sqlx::query(
             "SELECT * FROM acme_certificates WHERE status='active' AND expires_at IS NOT NULL AND expires_at < $1 ORDER BY expires_at",
         )
@@ -237,9 +336,15 @@ impl DashboardRepository for PgDashboardRepository {
         };
         Ok(DashboardSummary {
             total_messages: count(&self.pool, "SELECT count(*) AS n FROM mail_records").await?,
-            bounces: count(&self.pool, "SELECT count(*) AS n FROM bounces").await.unwrap_or(0),
-            suppressions: count(&self.pool, "SELECT count(*) AS n FROM suppressions").await.unwrap_or(0),
-            probes: count(&self.pool, "SELECT count(*) AS n FROM monitoring_probes").await.unwrap_or(0),
+            bounces: count(&self.pool, "SELECT count(*) AS n FROM bounces")
+                .await
+                .unwrap_or(0),
+            suppressions: count(&self.pool, "SELECT count(*) AS n FROM suppressions")
+                .await
+                .unwrap_or(0),
+            probes: count(&self.pool, "SELECT count(*) AS n FROM monitoring_probes")
+                .await
+                .unwrap_or(0),
         })
     }
 }

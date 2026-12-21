@@ -8,9 +8,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use iris_core::{
-    is_hard_bounce, parse_record, DomainResult, MailRecordRepository, Suppressor,
-};
+use iris_core::{is_hard_bounce, parse_record, DomainResult, MailRecordRepository, Suppressor};
 use iris_redis::Consumer;
 use serde_json::Value;
 
@@ -72,7 +70,12 @@ impl LogIngestor {
         suppressor: Arc<dyn Suppressor>,
         settings: IngestSettings,
     ) -> Self {
-        Self { records, suppressor, settings, events: None }
+        Self {
+            records,
+            suppressor,
+            settings,
+            events: None,
+        }
     }
 
     /// Attach a live-events sink (SSE). Builder-style, immutable.
@@ -116,7 +119,10 @@ impl LogIngestor {
                 suppressed = true;
             }
         }
-        Ok(Ingested { inserted, suppressed })
+        Ok(Ingested {
+            inserted,
+            suppressed,
+        })
     }
 }
 

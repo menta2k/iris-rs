@@ -31,9 +31,15 @@ pub struct RouteBody {
     #[serde(default = "yes")]
     pub enabled: bool,
 }
-fn maildir() -> String { "maildir".into() }
-fn off() -> String { "off".into() }
-fn yes() -> bool { true }
+fn maildir() -> String {
+    "maildir".into()
+}
+fn off() -> String {
+    "off".into()
+}
+fn yes() -> bool {
+    true
+}
 
 impl RouteBody {
     fn into_new(self) -> NewInboundRoute {
@@ -57,22 +63,41 @@ fn route_json(r: &iris_core::InboundRoute) -> Value {
 pub async fn list_routes(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::WebhookRead)?;
     let items = s.services()?.inbound.list().await?;
-    Ok(Json(json!({ "data": items.iter().map(route_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(route_json).collect::<Vec<_>>() }),
+    ))
 }
 
-pub async fn create_route(State(s): State<AppState>, u: AuthUser, Json(b): Json<RouteBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_route(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<RouteBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::WebhookWrite)?;
     let r = s.services()?.inbound.create(b.into_new()).await?;
     Ok((StatusCode::CREATED, Json(json!({ "data": route_json(&r) }))))
 }
 
-pub async fn update_route(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<RouteBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_route(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<RouteBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::WebhookWrite)?;
-    let r = s.services()?.inbound.update(id(&pid)?, b.into_new()).await?;
+    let r = s
+        .services()?
+        .inbound
+        .update(id(&pid)?, b.into_new())
+        .await?;
     Ok(Json(json!({ "data": route_json(&r) })))
 }
 
-pub async fn delete_route(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<StatusCode, ApiError> {
+pub async fn delete_route(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     u.require(Permission::WebhookWrite)?;
     s.services()?.inbound.delete(id(&pid)?).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -84,9 +109,20 @@ pub struct PageQ {
     pub page_size: Option<u32>,
 }
 
-pub async fn list_rspamd(State(s): State<AppState>, u: AuthUser, Query(q): Query<PageQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_rspamd(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<PageQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::RspamdRead)?;
-    let page = s.services()?.rspamd.list(Pagination { page: q.page.unwrap_or(1), page_size: q.page_size.unwrap_or(50) }).await?;
+    let page = s
+        .services()?
+        .rspamd
+        .list(Pagination {
+            page: q.page.unwrap_or(1),
+            page_size: q.page_size.unwrap_or(50),
+        })
+        .await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "message_id": r.message_id, "score": r.score, "action": r.action,

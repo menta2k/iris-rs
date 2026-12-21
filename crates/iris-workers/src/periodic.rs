@@ -63,7 +63,9 @@ pub struct PeriodicWorker {
 
 impl std::fmt::Debug for PeriodicWorker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PeriodicWorker").field("name", &self.name).finish_non_exhaustive()
+        f.debug_struct("PeriodicWorker")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
     }
 }
 
@@ -73,7 +75,11 @@ impl PeriodicWorker {
     where
         F: Fn() -> futures::future::BoxFuture<'static, DomainResult<()>> + Send + Sync + 'static,
     {
-        Self { name: name.into(), cadence, tick: Box::new(tick) }
+        Self {
+            name: name.into(),
+            cadence,
+            tick: Box::new(tick),
+        }
     }
 
     /// The retention worker: re-applies retention policies on its cadence.

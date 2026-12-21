@@ -32,7 +32,11 @@ impl AcmeRenewer {
         manager: Arc<dyn CertificateManager>,
         renew_before_days: i64,
     ) -> Self {
-        Self { repo, manager, renew_before_days }
+        Self {
+            repo,
+            manager,
+            renew_before_days,
+        }
     }
 
     /// Issue the initial cert for a domain + record it active.
@@ -41,7 +45,9 @@ impl AcmeRenewer {
     /// Propagates issuance + persistence errors.
     pub async fn issue(&self, domain: &str) -> DomainResult<()> {
         let issued = self.manager.issue(domain).await?;
-        self.repo.record_issued(&issued.domain, issued.expires_at).await
+        self.repo
+            .record_issued(&issued.domain, issued.expires_at)
+            .await
     }
 
     /// Renew every certificate expiring before the window. Returns the count.
@@ -55,7 +61,9 @@ impl AcmeRenewer {
         let mut renewed = 0;
         for cert in due {
             let issued = self.manager.issue(&cert.domain).await?;
-            self.repo.record_issued(&issued.domain, issued.expires_at).await?;
+            self.repo
+                .record_issued(&issued.domain, issued.expires_at)
+                .await?;
             renewed += 1;
         }
         Ok(renewed)

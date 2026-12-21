@@ -38,9 +38,17 @@ impl RspamdIngestor {
             .and_then(Value::as_str)
             .ok_or_else(|| DomainError::validation("rspamd result missing message_id"))?;
         let score = value.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-        let action = value.get("action").and_then(Value::as_str).unwrap_or("no action");
-        let symbols = value.get("symbols").cloned().unwrap_or_else(|| serde_json::json!({}));
-        self.results.record(message_id, score, action, symbols).await
+        let action = value
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("no action");
+        let symbols = value
+            .get("symbols")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        self.results
+            .record(message_id, score, action, symbols)
+            .await
     }
 }
 
@@ -79,7 +87,9 @@ impl Worker for RspamdWorker {
                     Some(raw) => match serde_json::from_str::<Value>(raw) {
                         Ok(v) => match self.ingestor.ingest(&v).await {
                             Ok(()) => done.push(msg.id),
-                            Err(e) => tracing::warn!(id = %msg.id, "rspamd ingest failed, leaving pending for retry: {e}"),
+                            Err(e) => {
+                                tracing::warn!(id = %msg.id, "rspamd ingest failed, leaving pending for retry: {e}")
+                            }
                         },
                         Err(e) => {
                             tracing::warn!(id = %msg.id, "bad rspamd json, acking as poison: {e}");

@@ -43,7 +43,10 @@ pub async fn assemble(
             .list()
             .await?
             .into_iter()
-            .map(|p| TlsPolicyEntry { domain: p.domain, mode: p.mode })
+            .map(|p| TlsPolicyEntry {
+                domain: p.domain,
+                mode: p.mode,
+            })
             .collect(),
         None => Vec::new(),
     };

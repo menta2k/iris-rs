@@ -101,15 +101,24 @@ pub struct SuppressionCache {
 impl SuppressionCache {
     #[must_use]
     pub fn new(conn: IrisConn) -> Self {
-        Self { cache: Cache::new(conn, "suppress") }
+        Self {
+            cache: Cache::new(conn, "suppress"),
+        }
     }
 
     /// Write a suppression key with an optional TTL.
     ///
     /// # Errors
     /// Dependency error if the write fails.
-    pub async fn set_suppressed(&self, address: &str, reason: &str, ttl_secs: Option<u64>) -> Result<(), DomainError> {
-        self.cache.set(address, reason, ttl_secs.map(Duration::from_secs)).await
+    pub async fn set_suppressed(
+        &self,
+        address: &str,
+        reason: &str,
+        ttl_secs: Option<u64>,
+    ) -> Result<(), DomainError> {
+        self.cache
+            .set(address, reason, ttl_secs.map(Duration::from_secs))
+            .await
     }
 
     /// Whether an address is currently suppressed (unexpired key present).
@@ -131,7 +140,12 @@ impl SuppressionCache {
 
 #[async_trait::async_trait]
 impl iris_core::Suppressor for SuppressionCache {
-    async fn suppress(&self, address: &str, reason: &str, ttl_secs: Option<u64>) -> Result<(), DomainError> {
+    async fn suppress(
+        &self,
+        address: &str,
+        reason: &str,
+        ttl_secs: Option<u64>,
+    ) -> Result<(), DomainError> {
         self.cache
             .set(address, reason, ttl_secs.map(Duration::from_secs))
             .await

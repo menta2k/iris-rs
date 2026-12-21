@@ -31,10 +31,18 @@ fn map_err(e: redis::RedisError) -> DomainError {
 /// than the group not existing yet.
 pub async fn pending_count(conn: &IrisConn, stream: &str, group: &str) -> Result<u64, DomainError> {
     // XPENDING <stream> <group> summary: (count, min-id, max-id, [[consumer,count]]).
-    type XPendingSummary = (i64, Option<String>, Option<String>, Option<Vec<(String, i64)>>);
+    type XPendingSummary = (
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<Vec<(String, i64)>>,
+    );
     let mut c = conn.clone();
-    let out: redis::RedisResult<XPendingSummary> =
-        redis::cmd("XPENDING").arg(stream).arg(group).query_async(&mut c).await;
+    let out: redis::RedisResult<XPendingSummary> = redis::cmd("XPENDING")
+        .arg(stream)
+        .arg(group)
+        .query_async(&mut c)
+        .await;
     match out {
         Ok((count, ..)) => Ok(u64::try_from(count).unwrap_or(0)),
         Err(e) if e.code() == Some("NOGROUP") => Ok(0),

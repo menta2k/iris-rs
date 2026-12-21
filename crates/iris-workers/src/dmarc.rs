@@ -87,7 +87,9 @@ impl Worker for DmarcWorker {
                 match msg.fields.get("report_b64") {
                     Some(b64) => match self.ingestor.ingest_b64(b64).await {
                         Ok(_) => done.push(msg.id),
-                        Err(e) => tracing::warn!(id = %msg.id, "dmarc ingest failed, leaving pending for retry: {e}"),
+                        Err(e) => {
+                            tracing::warn!(id = %msg.id, "dmarc ingest failed, leaving pending for retry: {e}")
+                        }
                     },
                     None => done.push(msg.id), // no payload ⇒ nothing to persist
                 }

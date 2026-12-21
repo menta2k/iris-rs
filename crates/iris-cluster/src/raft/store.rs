@@ -16,9 +16,12 @@ use std::ops::RangeBounds;
 use std::path::Path;
 use std::sync::Arc;
 
-use openraft::storage::{LogFlushed, LogState, RaftLogReader, RaftLogStorage, RaftSnapshotBuilder, RaftStateMachine};
+use openraft::storage::{
+    LogFlushed, LogState, RaftLogReader, RaftLogStorage, RaftSnapshotBuilder, RaftStateMachine,
+};
 use openraft::{
-    Entry, EntryPayload, LogId, RaftLogId, Snapshot, SnapshotMeta, StorageError, StorageIOError, StoredMembership, Vote,
+    Entry, EntryPayload, LogId, RaftLogId, Snapshot, SnapshotMeta, StorageError, StorageIOError,
+    StoredMembership, Vote,
 };
 use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -82,8 +85,9 @@ impl RedbStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, DomainError> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| DomainError::dependency(format!("cluster store mkdir {parent:?}: {e}")))?;
+            std::fs::create_dir_all(parent).map_err(|e| {
+                DomainError::dependency(format!("cluster store mkdir {parent:?}: {e}"))
+            })?;
         }
         let db = Database::create(path)
             .map_err(|e| DomainError::dependency(format!("open cluster store {path:?}: {e}")))?;
@@ -121,15 +125,15 @@ impl RedbStore {
 
     fn read_sm(&self) -> StorageResult<StateMachineData> {
         match self.get_meta(K_SM)? {
-            Some(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|e| io_read_err(format!("decode state machine: {e}")))
-            }
+            Some(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| io_read_err(format!("decode state machine: {e}"))),
             None => Ok(StateMachineData::default()),
         }
     }
 
     fn write_sm(&self, sm: &StateMachineData) -> StorageResult<()> {
-        let bytes = serde_json::to_vec(sm).map_err(|e| io_write_err(format!("encode state machine: {e}")))?;
+        let bytes = serde_json::to_vec(sm)
+            .map_err(|e| io_write_err(format!("encode state machine: {e}")))?;
         self.put_meta(K_SM, &bytes)
     }
 }
@@ -149,7 +153,9 @@ fn io_write_err(msg: String) -> StorageError<NodeId> {
 }
 
 impl RaftLogReader<TypeConfig> for RedbStore {
-    async fn try_get_log_entries<RB: RangeBounds<u64> + Clone + std::fmt::Debug + openraft::OptionalSend>(
+    async fn try_get_log_entries<
+        RB: RangeBounds<u64> + Clone + std::fmt::Debug + openraft::OptionalSend,
+    >(
         &mut self,
         range: RB,
     ) -> StorageResult<Vec<Entry<TypeConfig>>> {
@@ -158,8 +164,8 @@ impl RaftLogReader<TypeConfig> for RedbStore {
         let mut out = Vec::new();
         for item in table.range(range).map_err(io_read)? {
             let (_, v) = item.map_err(io_read)?;
-            let entry: Entry<TypeConfig> =
-                serde_json::from_slice(v.value()).map_err(|e| io_read_err(format!("decode log entry: {e}")))?;
+            let entry: Entry<TypeConfig> = serde_json::from_slice(v.value())
+                .map_err(|e| io_read_err(format!("decode log entry: {e}")))?;
             out.push(entry);
         }
         Ok(out)
@@ -171,7 +177,8 @@ impl RaftLogStorage<TypeConfig> for RedbStore {
 
     async fn get_log_state(&mut self) -> StorageResult<LogState<TypeConfig>> {
         let last_purged: Option<LogId<NodeId>> = match self.get_meta(K_LAST_PURGED)? {
-            Some(b) => serde_json::from_slice(&b).map_err(|e| io_read_err(format!("decode last_purged: {e}")))?,
+            Some(b) => serde_json::from_slice(&b)
+                .map_err(|e| io_read_err(format!("decode last_purged: {e}")))?,
             None => None,
         };
         let rtx = self.db.begin_read().map_err(io_read)?;
@@ -196,7 +203,8 @@ impl RaftLogStorage<TypeConfig> for RedbStore {
     }
 
     async fn save_vote(&mut self, vote: &Vote<NodeId>) -> StorageResult<()> {
-        let bytes = serde_json::to_vec(vote).map_err(|e| io_write_err(format!("encode vote: {e}")))?;
+        let bytes =
+            serde_json::to_vec(vote).map_err(|e| io_write_err(format!("encode vote: {e}")))?;
         self.put_meta(K_VOTE, &bytes)
     }
 
@@ -210,13 +218,15 @@ impl RaftLogStorage<TypeConfig> for RedbStore {
     }
 
     async fn save_committed(&mut self, committed: Option<LogId<NodeId>>) -> StorageResult<()> {
-        let bytes = serde_json::to_vec(&committed).map_err(|e| io_write_err(format!("encode committed: {e}")))?;
+        let bytes = serde_json::to_vec(&committed)
+            .map_err(|e| io_write_err(format!("encode committed: {e}")))?;
         self.put_meta(K_COMMITTED, &bytes)
     }
 
     async fn read_committed(&mut self) -> StorageResult<Option<LogId<NodeId>>> {
         match self.get_meta(K_COMMITTED)? {
-            Some(b) => Ok(serde_json::from_slice(&b).map_err(|e| io_read_err(format!("decode committed: {e}")))?),
+            Some(b) => Ok(serde_json::from_slice(&b)
+                .map_err(|e| io_read_err(format!("decode committed: {e}")))?),
             None => Ok(None),
         }
     }
@@ -230,9 +240,11 @@ impl RaftLogStorage<TypeConfig> for RedbStore {
         {
             let mut table = wtx.open_table(LOGS).map_err(io_write)?;
             for entry in entries {
-                let bytes =
-                    serde_json::to_vec(&entry).map_err(|e| io_write_err(format!("encode log entry: {e}")))?;
-                table.insert(entry.get_log_id().index, bytes.as_slice()).map_err(io_write)?;
+                let bytes = serde_json::to_vec(&entry)
+                    .map_err(|e| io_write_err(format!("encode log entry: {e}")))?;
+                table
+                    .insert(entry.get_log_id().index, bytes.as_slice())
+                    .map_err(io_write)?;
             }
         }
         wtx.commit().map_err(io_write)?;
@@ -262,7 +274,8 @@ impl RaftLogStorage<TypeConfig> for RedbStore {
 
     async fn purge(&mut self, log_id: LogId<NodeId>) -> StorageResult<()> {
         // Record the purge point first (the floor of the log).
-        let bytes = serde_json::to_vec(&Some(log_id)).map_err(|e| io_write_err(format!("encode last_purged: {e}")))?;
+        let bytes = serde_json::to_vec(&Some(log_id))
+            .map_err(|e| io_write_err(format!("encode last_purged: {e}")))?;
         self.put_meta(K_LAST_PURGED, &bytes)?;
         let wtx = self.db.begin_write().map_err(io_write)?;
         {
@@ -285,7 +298,8 @@ impl RaftLogStorage<TypeConfig> for RedbStore {
 impl RaftSnapshotBuilder<TypeConfig> for RedbStore {
     async fn build_snapshot(&mut self) -> StorageResult<Snapshot<TypeConfig>> {
         let sm = self.read_sm()?;
-        let data = serde_json::to_vec(&sm).map_err(|e| io_write_err(format!("encode snapshot: {e}")))?;
+        let data =
+            serde_json::to_vec(&sm).map_err(|e| io_write_err(format!("encode snapshot: {e}")))?;
         let last_index = sm.last_applied_log.map_or(0, |id| id.index);
         let snapshot_id = format!("snap-{last_index}-epoch-{}", sm.applied_config_epoch);
         let meta = SnapshotMeta {
@@ -297,7 +311,8 @@ impl RaftSnapshotBuilder<TypeConfig> for RedbStore {
             meta: meta.clone(),
             data: data.clone(),
         };
-        let bytes = serde_json::to_vec(&stored).map_err(|e| io_write_err(format!("encode stored snapshot: {e}")))?;
+        let bytes = serde_json::to_vec(&stored)
+            .map_err(|e| io_write_err(format!("encode stored snapshot: {e}")))?;
         self.put_meta(K_SNAPSHOT, &bytes)?;
         Ok(Snapshot {
             meta,
@@ -361,22 +376,23 @@ impl RaftStateMachine<TypeConfig> for RedbStore {
         snapshot: Box<Cursor<Vec<u8>>>,
     ) -> StorageResult<()> {
         let data = snapshot.into_inner();
-        let sm: StateMachineData =
-            serde_json::from_slice(&data).map_err(|e| io_write_err(format!("decode installed snapshot: {e}")))?;
+        let sm: StateMachineData = serde_json::from_slice(&data)
+            .map_err(|e| io_write_err(format!("decode installed snapshot: {e}")))?;
         self.write_sm(&sm)?;
         let stored = StoredSnapshot {
             meta: meta.clone(),
             data,
         };
-        let bytes = serde_json::to_vec(&stored).map_err(|e| io_write_err(format!("encode stored snapshot: {e}")))?;
+        let bytes = serde_json::to_vec(&stored)
+            .map_err(|e| io_write_err(format!("encode stored snapshot: {e}")))?;
         self.put_meta(K_SNAPSHOT, &bytes)
     }
 
     async fn get_current_snapshot(&mut self) -> StorageResult<Option<Snapshot<TypeConfig>>> {
         match self.get_meta(K_SNAPSHOT)? {
             Some(b) => {
-                let stored: StoredSnapshot =
-                    serde_json::from_slice(&b).map_err(|e| io_read_err(format!("decode stored snapshot: {e}")))?;
+                let stored: StoredSnapshot = serde_json::from_slice(&b)
+                    .map_err(|e| io_read_err(format!("decode stored snapshot: {e}")))?;
                 Ok(Some(Snapshot {
                     meta: stored.meta,
                     snapshot: Box::new(Cursor::new(stored.data)),

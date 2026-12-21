@@ -106,7 +106,10 @@ fn enabled_cluster_requires_node_peers_and_secret() {
     cfg.cluster.enabled = true;
     cfg.cluster.node_id = "iris-1".into();
     cfg.cluster.peers.clear();
-    assert!(cfg.validate().is_err(), "enabled cluster with no peers must fail");
+    assert!(
+        cfg.validate().is_err(),
+        "enabled cluster with no peers must fail"
+    );
 
     cfg.cluster.peers = vec!["iris-2@iris-2:7000".into()];
     cfg.cluster.secret.clear();
@@ -114,9 +117,11 @@ fn enabled_cluster_requires_node_peers_and_secret() {
     assert!(cfg.validate().is_ok(), "dev_bypass waives cluster.secret");
     cfg.auth.dev_bypass = false;
     cfg.auth.session_token_secret = "s".into();
-    cfg.auth.secret_key =
-        "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".into();
-    assert!(cfg.validate().is_err(), "enabled cluster without secret must fail");
+    cfg.auth.secret_key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".into();
+    assert!(
+        cfg.validate().is_err(),
+        "enabled cluster without secret must fail"
+    );
     cfg.cluster.secret = "cluster-shared-secret".into();
     assert!(cfg.validate().is_ok(), "node_id + peers + secret ⇒ ok");
 }

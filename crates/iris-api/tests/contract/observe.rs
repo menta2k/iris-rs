@@ -7,20 +7,26 @@ use crate::support::Harness;
 
 #[tokio::test]
 async fn mail_records_list_is_rbac_gated_and_paginated() {
-    let Some(h) = Harness::setup().await else { return };
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
     let t = h.owner_token().await;
 
     // Seed a couple of records directly (the ingest path is covered in unit tests).
     h.exec("INSERT INTO mail_records (kumo_id, type, recipient, domain) VALUES ('k1','Delivery','a@x.com','x.com')").await;
     h.exec("INSERT INTO mail_records (kumo_id, type, recipient, domain, classification) VALUES ('k2','Bounce','b@y.com','y.com','BadMailbox')").await;
 
-    let (status, body) = h.request("GET", "/api/v1/mail-records", Some(&t), None).await;
+    let (status, body) = h
+        .request("GET", "/api/v1/mail-records", Some(&t), None)
+        .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["meta"]["total"], 2);
     assert_eq!(body["data"].as_array().unwrap().len(), 2);
 
     // Filter by type.
-    let (status, body) = h.request("GET", "/api/v1/mail-records?kind=Bounce", Some(&t), None).await;
+    let (status, body) = h
+        .request("GET", "/api/v1/mail-records?kind=Bounce", Some(&t), None)
+        .await;
     assert_eq!(status, 200);
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
     assert_eq!(body["data"][0]["classification"], "BadMailbox");
@@ -32,29 +38,60 @@ async fn mail_records_list_is_rbac_gated_and_paginated() {
 
 #[tokio::test]
 async fn mail_record_detail_and_next_attempt() {
-    let Some(h) = Harness::setup().await else { return };
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
     let t = h.owner_token().await;
     h.exec("INSERT INTO mail_records (id, kumo_id, type, recipient, next_attempt) VALUES ('11111111-1111-1111-1111-111111111111','k9','TransientFailure','c@z.com', now() + interval '5 minutes')").await;
 
-    let (status, body) = h.request("GET", "/api/v1/mail-records/11111111-1111-1111-1111-111111111111", Some(&t), None).await;
+    let (status, body) = h
+        .request(
+            "GET",
+            "/api/v1/mail-records/11111111-1111-1111-1111-111111111111",
+            Some(&t),
+            None,
+        )
+        .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["data"]["kumo_id"], "k9");
 
-    let (status, body) = h.request("GET", "/api/v1/mail-records/11111111-1111-1111-1111-111111111111/next-attempt", Some(&t), None).await;
+    let (status, body) = h
+        .request(
+            "GET",
+            "/api/v1/mail-records/11111111-1111-1111-1111-111111111111/next-attempt",
+            Some(&t),
+            None,
+        )
+        .await;
     assert_eq!(status, 200);
-    assert!(body["data"]["next_attempt"].is_string(), "next_attempt present");
+    assert!(
+        body["data"]["next_attempt"].is_string(),
+        "next_attempt present"
+    );
 
-    let (status, _) = h.request("GET", "/api/v1/mail-records/22222222-2222-2222-2222-222222222222", Some(&t), None).await;
+    let (status, _) = h
+        .request(
+            "GET",
+            "/api/v1/mail-records/22222222-2222-2222-2222-222222222222",
+            Some(&t),
+            None,
+        )
+        .await;
     assert_eq!(status, 404, "unknown id → 404");
 }
 
 #[tokio::test]
 async fn worker_errors_listing() {
-    let Some(h) = Harness::setup().await else { return };
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
     let t = h.owner_token().await;
-    h.exec("INSERT INTO worker_error_logs (worker, error) VALUES ('log-stream','boom')").await;
+    h.exec("INSERT INTO worker_error_logs (worker, error) VALUES ('log-stream','boom')")
+        .await;
 
-    let (status, body) = h.request("GET", "/api/v1/worker-errors", Some(&t), None).await;
+    let (status, body) = h
+        .request("GET", "/api/v1/worker-errors", Some(&t), None)
+        .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["data"][0]["worker"], "log-stream");
     assert_eq!(body["data"][0]["error"], "boom");
@@ -62,7 +99,9 @@ async fn worker_errors_listing() {
 
 #[tokio::test]
 async fn events_stream_requires_auth() {
-    let Some(h) = Harness::setup().await else { return };
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
     // The authenticated response is a long-lived SSE stream, so we only assert
     // the endpoint is wired and rejects unauthenticated access (fast path,
     // decided before any streaming begins).

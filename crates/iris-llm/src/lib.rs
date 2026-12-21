@@ -58,12 +58,15 @@ impl LlmConfig {
     /// Read config from the environment. Absent key ⇒ `None` (graceful absence).
     #[must_use]
     pub fn from_env() -> Option<Self> {
-        let api_key = std::env::var("IRIS_LLM_API_KEY").ok().filter(|k| !k.is_empty())?;
+        let api_key = std::env::var("IRIS_LLM_API_KEY")
+            .ok()
+            .filter(|k| !k.is_empty())?;
         Some(Self {
             endpoint: std::env::var("IRIS_LLM_ENDPOINT")
                 .unwrap_or_else(|_| "https://api.anthropic.com/v1/messages".to_string()),
             api_key,
-            model: std::env::var("IRIS_LLM_MODEL").unwrap_or_else(|_| "claude-haiku-5-5".to_string()),
+            model: std::env::var("IRIS_LLM_MODEL")
+                .unwrap_or_else(|_| "claude-haiku-5-5".to_string()),
         })
     }
 }
@@ -86,11 +89,17 @@ mod from_env_tests {
 
     #[tokio::test]
     async fn header_analysis_serde_roundtrips() {
-        let a = HeaderAnalysis { spam_score: 0.8, summary: "suspicious".into() };
+        let a = HeaderAnalysis {
+            spam_score: 0.8,
+            summary: "suspicious".into(),
+        };
         let json = serde_json::to_string(&a).unwrap();
         let back: HeaderAnalysis = serde_json::from_str(&json).unwrap();
         assert_eq!(a, back);
-        let c = SubjectClass { label: "promo".into(), confidence: 0.9 };
+        let c = SubjectClass {
+            label: "promo".into(),
+            confidence: 0.9,
+        };
         let back: SubjectClass = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(c, back);
     }

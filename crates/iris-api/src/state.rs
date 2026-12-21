@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use iris_auth::AuthService;
 use iris_core::{
-    AuditRepository, BounceRuleRepository, DkimRepository, DmarcRepository, DomainError,
-    AcmeRepository, ClassificationRepository, DashboardRepository, EventProcessorRepository,
+    AcmeRepository, AuditRepository, BounceRuleRepository, ClassificationRepository,
+    DashboardRepository, DkimRepository, DmarcRepository, DomainError, EventProcessorRepository,
     FeedbackRepository, GlobalSettingsRepository, InboundRepository, InjectionRepository,
     MailRecordRepository, MonitorRepository, MonitoringRepository, Notifier, OutboundRepository,
     RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,

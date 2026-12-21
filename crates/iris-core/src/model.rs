@@ -97,7 +97,14 @@ mod tests {
 
     #[test]
     fn email_parse_rejects_malformed() {
-        for bad in ["", "no-at", "a@b", "@example.com", "user@.com", "user@example"] {
+        for bad in [
+            "",
+            "no-at",
+            "a@b",
+            "@example.com",
+            "user@.com",
+            "user@example",
+        ] {
             assert!(Email::parse(bad).is_err(), "should reject {bad:?}");
         }
     }
@@ -105,24 +112,39 @@ mod tests {
     #[test]
     fn pagination_clamps_offset_and_limit() {
         assert_eq!(Pagination::default().page, 1);
-        let p = Pagination { page: 0, page_size: 0 }.clamped();
+        let p = Pagination {
+            page: 0,
+            page_size: 0,
+        }
+        .clamped();
         assert_eq!(p.page, 1);
         assert_eq!(p.page_size, 1);
 
-        let big = Pagination { page: 3, page_size: 9999 };
+        let big = Pagination {
+            page: 3,
+            page_size: 9999,
+        };
         assert_eq!(big.clamped().page_size, Pagination::MAX_PAGE_SIZE);
         assert_eq!(big.limit(), u64::from(Pagination::MAX_PAGE_SIZE));
         // page 3 at max size → offset = 2 * 200.
         assert_eq!(big.offset(), 2 * u64::from(Pagination::MAX_PAGE_SIZE));
 
-        let first = Pagination { page: 1, page_size: 25 };
+        let first = Pagination {
+            page: 1,
+            page_size: 25,
+        };
         assert_eq!(first.offset(), 0);
         assert_eq!(first.limit(), 25);
     }
 
     #[test]
     fn page_holds_items_and_counts() {
-        let page = Page { items: vec![1, 2, 3], total: 10, page: 2, page_size: 3 };
+        let page = Page {
+            items: vec![1, 2, 3],
+            total: 10,
+            page: 2,
+            page_size: 3,
+        };
         assert_eq!(page.items.len(), 3);
         assert_eq!(page.total, 10);
         assert_eq!(page.page, 2);

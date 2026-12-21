@@ -18,7 +18,11 @@ fn parses_a_delivery_record() {
     assert_eq!(r.kumo_id, "abc-123");
     assert_eq!(r.kind, "Delivery");
     assert_eq!(r.recipient.as_deref(), Some("user@gmail.com"));
-    assert_eq!(r.domain.as_deref(), Some("gmail.com"), "domain derived from recipient");
+    assert_eq!(
+        r.domain.as_deref(),
+        Some("gmail.com"),
+        "domain derived from recipient"
+    );
     assert_eq!(r.response.as_deref(), Some("250 OK"));
     assert_eq!(r.egress_source.as_deref(), Some("vmta-1"));
     assert_eq!(r.occurred_at.to_rfc3339(), "2026-01-02T03:04:05+00:00");

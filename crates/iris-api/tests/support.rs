@@ -13,12 +13,13 @@ use axum::Router;
 use iris_api::{build_router, AppState, Services};
 use iris_auth::AuthService;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgConfigStateRepository, PgDkimRepository,
-    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository, PgDmarcRepository,
+    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
-    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository, PgMonitoringRepository,
-    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
-    PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
+    PgMonitoringRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
+    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
+    PgWorkerErrorRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
@@ -212,6 +213,9 @@ struct NoopBufferProbe;
 #[async_trait::async_trait]
 impl iris_api::BufferProbe for NoopBufferProbe {
     async fn status(&self) -> iris_api::BufferStatus {
-        iris_api::BufferStatus { pending_count: 0, postgres_reachable: true }
+        iris_api::BufferStatus {
+            pending_count: 0,
+            postgres_reachable: true,
+        }
     }
 }

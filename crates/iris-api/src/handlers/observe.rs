@@ -92,7 +92,9 @@ pub async fn next_attempt(
     u.require(Permission::MailRead)?;
     let id = Uuid::parse_str(&id).map_err(|_| iris_core::DomainError::validation("invalid id"))?;
     let at = s.services()?.mail.next_attempt(id).await?;
-    Ok(Json(json!({ "data": { "next_attempt": at.map(|t| t.to_rfc3339()) } })))
+    Ok(Json(
+        json!({ "data": { "next_attempt": at.map(|t| t.to_rfc3339()) } }),
+    ))
 }
 
 pub async fn list_worker_errors(

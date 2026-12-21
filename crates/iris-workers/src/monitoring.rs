@@ -24,7 +24,8 @@ pub struct MonitoringReconciler {
 
 impl std::fmt::Debug for MonitoringReconciler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MonitoringReconciler").finish_non_exhaustive()
+        f.debug_struct("MonitoringReconciler")
+            .finish_non_exhaustive()
     }
 }
 
@@ -35,7 +36,11 @@ impl MonitoringReconciler {
         fetcher: Arc<dyn MailboxFetcher>,
         cipher: Cipher,
     ) -> Self {
-        Self { repo, fetcher, cipher }
+        Self {
+            repo,
+            fetcher,
+            cipher,
+        }
     }
 
     /// Process every pending probe once. Returns the number reconciled.
@@ -50,14 +55,26 @@ impl MonitoringReconciler {
             let (account, enc) = match self.repo.account_credentials(probe.account_id).await {
                 Ok(v) => v,
                 Err(e) => {
-                    self.repo.record_event(probe.id, "error", json!({ "stage": "credentials", "error": e.to_string() })).await?;
+                    self.repo
+                        .record_event(
+                            probe.id,
+                            "error",
+                            json!({ "stage": "credentials", "error": e.to_string() }),
+                        )
+                        .await?;
                     continue;
                 }
             };
             let password = match self.cipher.decrypt_str(&enc) {
                 Ok(p) => p,
                 Err(e) => {
-                    self.repo.record_event(probe.id, "error", json!({ "stage": "decrypt", "error": e.to_string() })).await?;
+                    self.repo
+                        .record_event(
+                            probe.id,
+                            "error",
+                            json!({ "stage": "decrypt", "error": e.to_string() }),
+                        )
+                        .await?;
                     continue;
                 }
             };
@@ -69,12 +86,26 @@ impl MonitoringReconciler {
             };
             match self.fetcher.fetch_placement(&creds, &probe.token).await {
                 Ok((placement, raw)) => {
-                    self.repo.set_probe_placement(probe.id, placement.as_str(), raw.as_deref()).await?;
-                    self.repo.record_event(probe.id, "placement", json!({ "placement": placement.as_str() })).await?;
+                    self.repo
+                        .set_probe_placement(probe.id, placement.as_str(), raw.as_deref())
+                        .await?;
+                    self.repo
+                        .record_event(
+                            probe.id,
+                            "placement",
+                            json!({ "placement": placement.as_str() }),
+                        )
+                        .await?;
                     done += 1;
                 }
                 Err(e) => {
-                    self.repo.record_event(probe.id, "error", json!({ "stage": "fetch", "error": e.to_string() })).await?;
+                    self.repo
+                        .record_event(
+                            probe.id,
+                            "error",
+                            json!({ "stage": "fetch", "error": e.to_string() }),
+                        )
+                        .await?;
                 }
             }
         }
@@ -97,7 +128,10 @@ impl std::fmt::Debug for MonitoringWorker {
 impl MonitoringWorker {
     #[must_use]
     pub fn new(reconciler: MonitoringReconciler, cadence: Duration) -> Self {
-        Self { reconciler, cadence }
+        Self {
+            reconciler,
+            cadence,
+        }
     }
 }
 

@@ -63,13 +63,21 @@ mod tests {
     fn token_maps_to_placement() {
         assert_eq!(StubFetcher::placement_for("abc-inbox-1"), Placement::Inbox);
         assert_eq!(StubFetcher::placement_for("abc-SPAM-1"), Placement::Spam);
-        assert_eq!(StubFetcher::placement_for("gone-missing"), Placement::Missing);
+        assert_eq!(
+            StubFetcher::placement_for("gone-missing"),
+            Placement::Missing
+        );
     }
 
     #[tokio::test]
     async fn fetch_returns_raw_except_when_missing() {
         let f = StubFetcher::new();
-        let c = MailboxCredentials { host: "h".into(), port: 993, username: "u".into(), password: "p".into() };
+        let c = MailboxCredentials {
+            host: "h".into(),
+            port: 993,
+            username: "u".into(),
+            password: "p".into(),
+        };
         let (p, raw) = f.fetch_placement(&c, "tok-spam").await.unwrap();
         assert_eq!(p, Placement::Spam);
         assert!(raw.unwrap().contains("X-Iris-Placement: spam"));

@@ -64,20 +64,26 @@ fn base_url(addr: &str) -> String {
 
 /// Parse `cluster.peers` (`name@addr`) plus this node into the member map.
 /// If this node's id is absent from `peers`, it is added using `bind`'s address.
-fn build_members(cfg: &ClusterConfig) -> Result<(RaftNodeId, String, BTreeMap<RaftNodeId, Member>), DomainError> {
+fn build_members(
+    cfg: &ClusterConfig,
+) -> Result<(RaftNodeId, String, BTreeMap<RaftNodeId, Member>), DomainError> {
     let this_name = cfg.node_id.trim().to_string();
     if this_name.is_empty() {
-        return Err(DomainError::validation("cluster.node_id is required for the Raft node"));
+        return Err(DomainError::validation(
+            "cluster.node_id is required for the Raft node",
+        ));
     }
     let mut members = BTreeMap::new();
     for peer in &cfg.peers {
-        let (name, addr) = peer
-            .split_once('@')
-            .ok_or_else(|| DomainError::validation(format!("cluster peer '{peer}' must be 'node_id@host:port'")))?;
+        let (name, addr) = peer.split_once('@').ok_or_else(|| {
+            DomainError::validation(format!("cluster peer '{peer}' must be 'node_id@host:port'"))
+        })?;
         let name = name.trim();
         let addr = addr.trim();
         if name.is_empty() || addr.is_empty() {
-            return Err(DomainError::validation(format!("cluster peer '{peer}' has an empty id or address")));
+            return Err(DomainError::validation(format!(
+                "cluster peer '{peer}' has an empty id or address"
+            )));
         }
         members.insert(
             node_key(name),
@@ -247,15 +253,18 @@ pub struct RaftLeadership {
 
 impl std::fmt::Debug for RaftLeadership {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RaftLeadership").field("this", &self.this_name).finish_non_exhaustive()
+        f.debug_struct("RaftLeadership")
+            .field("this", &self.this_name)
+            .finish_non_exhaustive()
     }
 }
 
 impl RaftLeadership {
     fn name_of(&self, id: RaftNodeId) -> NodeId {
-        self.members
-            .get(&id)
-            .map_or_else(|| NodeId::new(id.to_string()), |m| NodeId::new(m.name.clone()))
+        self.members.get(&id).map_or_else(
+            || NodeId::new(id.to_string()),
+            |m| NodeId::new(m.name.clone()),
+        )
     }
 }
 

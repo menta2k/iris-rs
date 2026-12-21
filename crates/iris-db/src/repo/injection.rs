@@ -35,7 +35,9 @@ fn row_to_cred(r: &sqlx::postgres::PgRow) -> InjectionCredential {
 impl InjectionRepository for PgInjectionRepository {
     async fn list(&self) -> DomainResult<Vec<InjectionCredential>> {
         let rows = sqlx::query("SELECT * FROM injection_credentials ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_cred).collect())
     }
     async fn create(&self, n: NewInjectionCredential) -> DomainResult<InjectionCredential> {
@@ -46,14 +48,24 @@ impl InjectionRepository for PgInjectionRepository {
             "INSERT INTO injection_credentials (name, username, password, max_recipients)
              VALUES ($1,$2,$3,$4) RETURNING *",
         )
-        .bind(&n.name).bind(&n.username).bind(&n.password_enc).bind(n.max_recipients)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(&n.name)
+        .bind(&n.username)
+        .bind(&n.password_enc)
+        .bind(n.max_recipients)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_cred(&r))
     }
     async fn set_password(&self, id: Uuid, password_enc: &str) -> DomainResult<()> {
-        let n = sqlx::query("UPDATE injection_credentials SET password=$2, updated_at=now() WHERE id=$1")
-            .bind(id).bind(password_enc)
-            .execute(&self.pool).await.map_err(map_sqlx)?;
+        let n = sqlx::query(
+            "UPDATE injection_credentials SET password=$2, updated_at=now() WHERE id=$1",
+        )
+        .bind(id)
+        .bind(password_enc)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         if n.rows_affected() == 0 {
             return Err(DomainError::not_found("credential not found"));
         }
@@ -63,19 +75,28 @@ impl InjectionRepository for PgInjectionRepository {
         let r = sqlx::query(
             "UPDATE injection_credentials SET enabled=$2, updated_at=now() WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(enabled)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(enabled)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("credential not found"))?;
         Ok(row_to_cred(&r))
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM injection_credentials WHERE id=$1").bind(id)
-            .execute(&self.pool).await.map_err(map_sqlx)?;
+        sqlx::query("DELETE FROM injection_credentials WHERE id=$1")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(())
     }
     async fn auth_material(&self, username: &str) -> DomainResult<Option<InjectionAuthMaterial>> {
         let r = sqlx::query("SELECT * FROM injection_credentials WHERE username=$1")
-            .bind(username).fetch_optional(&self.pool).await.map_err(map_sqlx)?;
+            .bind(username)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(r.map(|r| InjectionAuthMaterial {
             password_enc: r.get("password"),
             credential: row_to_cred(&r),

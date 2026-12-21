@@ -104,7 +104,10 @@ async fn authenticates_from_cache_when_postgres_is_down() {
 
     // Postgres is down — the inner repo errors on every call.
     let repo = CachingInjectionRepository::new(
-        Arc::new(FakeRepo { pg_up: false, material: None }),
+        Arc::new(FakeRepo {
+            pg_up: false,
+            material: None,
+        }),
         cache,
     );
 
@@ -124,7 +127,10 @@ async fn unknown_credential_during_outage_is_rejected_not_errored_via_cache() {
     // genuine failure (we cannot authenticate an unknown credential offline),
     // and it surfaces as an error rather than a false accept.
     let repo = CachingInjectionRepository::new(
-        Arc::new(FakeRepo { pg_up: false, material: None }),
+        Arc::new(FakeRepo {
+            pg_up: false,
+            material: None,
+        }),
         Arc::new(FakeCache::default()),
     );
     assert!(repo.auth_material("ghost").await.is_err());
@@ -145,7 +151,10 @@ async fn cold_miss_reads_postgres_then_populates_cache() {
     };
     let cache = Arc::new(FakeCache::default());
     let repo = CachingInjectionRepository::new(
-        Arc::new(FakeRepo { pg_up: true, material: Some(material) }),
+        Arc::new(FakeRepo {
+            pg_up: true,
+            material: Some(material),
+        }),
         cache.clone(),
     );
 

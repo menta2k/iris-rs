@@ -44,7 +44,10 @@ where
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     handle.abort();
-    assert!(ready(), "worker did not process the entry within the deadline");
+    assert!(
+        ready(),
+        "worker did not process the entry within the deadline"
+    );
 }
 
 // ---- rspamd ----
@@ -56,7 +59,10 @@ struct FakeRspamd {
 #[async_trait]
 impl RspamdRepository for FakeRspamd {
     async fn record(&self, id: &str, score: f64, action: &str, _: Value) -> DomainResult<()> {
-        self.rows.lock().unwrap().push((id.to_string(), score, action.to_string()));
+        self.rows
+            .lock()
+            .unwrap()
+            .push((id.to_string(), score, action.to_string()));
         Ok(())
     }
     async fn list(&self, _: Pagination) -> DomainResult<Page<RspamdResult>> {
@@ -66,14 +72,21 @@ impl RspamdRepository for FakeRspamd {
 
 #[tokio::test]
 async fn rspamd_worker_consumes_and_persists() {
-    let Some(conn) = redis_or_skip().await else { return };
+    let Some(conn) = redis_or_skip().await else {
+        return;
+    };
     let key = unique("iris.test.rspamd");
-    let consumer = Consumer::connect(conn.clone(), &key, "g", "c").await.unwrap();
+    let consumer = Consumer::connect(conn.clone(), &key, "g", "c")
+        .await
+        .unwrap();
     let repo = Arc::new(FakeRspamd::default());
     let worker = RspamdWorker::new(consumer, RspamdIngestor::new(repo.clone()));
 
     let result = json!({ "message_id": "m-1", "score": 7.5, "action": "reject" }).to_string();
-    StreamProducer::new(conn, &key).produce(&[("result", &result)]).await.unwrap();
+    StreamProducer::new(conn, &key)
+        .produce(&[("result", &result)])
+        .await
+        .unwrap();
 
     let r = repo.clone();
     drive_until(worker, move || !r.rows.lock().unwrap().is_empty()).await;
@@ -100,19 +113,29 @@ impl AuditRepository for FakeAudit {
 
 #[tokio::test]
 async fn service_control_worker_executes_and_audits() {
-    let Some(conn) = redis_or_skip().await else { return };
+    let Some(conn) = redis_or_skip().await else {
+        return;
+    };
     let key = unique("iris.test.svc");
-    let consumer = Consumer::connect(conn.clone(), &key, "g", "c").await.unwrap();
+    let consumer = Consumer::connect(conn.clone(), &key, "g", "c")
+        .await
+        .unwrap();
     let mta = Arc::new(StubMta::new("/tmp/policy.lua", true));
     let audit = Arc::new(FakeAudit::default());
     let worker = ServiceControlWorker::new(consumer, ServiceController::new(mta, audit.clone()));
 
     let cmd = json!({ "command": "suspend_queue", "queue": "example.com" }).to_string();
-    StreamProducer::new(conn, &key).produce(&[("command", &cmd)]).await.unwrap();
+    StreamProducer::new(conn, &key)
+        .produce(&[("command", &cmd)])
+        .await
+        .unwrap();
 
     let a = audit.clone();
     drive_until(worker, move || !a.actions.lock().unwrap().is_empty()).await;
-    assert_eq!(audit.actions.lock().unwrap()[0], "service-control:suspend_queue");
+    assert_eq!(
+        audit.actions.lock().unwrap()[0],
+        "service-control:suspend_queue"
+    );
 }
 
 // ---- dmarc ----
@@ -137,9 +160,13 @@ impl DmarcRepository for FakeDmarc {
 
 #[tokio::test]
 async fn dmarc_worker_consumes_gzip_report() {
-    let Some(conn) = redis_or_skip().await else { return };
+    let Some(conn) = redis_or_skip().await else {
+        return;
+    };
     let key = unique("iris.test.dmarc");
-    let consumer = Consumer::connect(conn.clone(), &key, "g", "c").await.unwrap();
+    let consumer = Consumer::connect(conn.clone(), &key, "g", "c")
+        .await
+        .unwrap();
     let repo = Arc::new(FakeDmarc::default());
     let worker = DmarcWorker::new(consumer, DmarcIngestor::new(repo.clone()));
 
@@ -147,9 +174,15 @@ async fn dmarc_worker_consumes_gzip_report() {
     let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     enc.write_all(xml.as_bytes()).unwrap();
     let b64 = B64.encode(enc.finish().unwrap());
-    StreamProducer::new(conn, &key).produce(&[("report_b64", &b64)]).await.unwrap();
+    StreamProducer::new(conn, &key)
+        .produce(&[("report_b64", &b64)])
+        .await
+        .unwrap();
 
     let r = repo.clone();
     drive_until(worker, move || !r.stored.lock().unwrap().is_empty()).await;
-    assert_eq!(repo.stored.lock().unwrap()[0].report_id.as_deref(), Some("rid-9"));
+    assert_eq!(
+        repo.stored.lock().unwrap()[0].report_id.as_deref(),
+        Some("rid-9")
+    );
 }

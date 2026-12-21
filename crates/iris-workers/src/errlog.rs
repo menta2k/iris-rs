@@ -33,11 +33,7 @@ impl DbErrorSink {
 impl WorkerErrorSink for DbErrorSink {
     async fn record(&self, worker: &str, error: &str) {
         tracing::error!(worker, "worker failure: {error}");
-        if let Err(e) = self
-            .repo
-            .record(worker, error, serde_json::json!({}))
-            .await
-        {
+        if let Err(e) = self.repo.record(worker, error, serde_json::json!({})).await {
             // A failing error sink must never panic the supervisor.
             tracing::error!("failed to persist worker error: {e}");
         }

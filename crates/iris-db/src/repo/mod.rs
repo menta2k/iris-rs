@@ -22,8 +22,9 @@ pub use injection::PgInjectionRepository;
 pub use mail::PgMailRepository;
 pub use monitoring::PgMonitoringRepository;
 pub use operations::{
-    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository, PgEventProcessorRepository,
-    PgGlobalSettingsRepository, PgMonitorRepository, PgRetentionRepository,
+    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository,
+    PgEventProcessorRepository, PgGlobalSettingsRepository, PgMonitorRepository,
+    PgRetentionRepository,
 };
 pub use outbound::{PgConfigStateRepository, PgOutboundRepository};
 pub use role::PgRoleRepository;

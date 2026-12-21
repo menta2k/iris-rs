@@ -28,7 +28,10 @@ pub struct PageQ {
 }
 impl PageQ {
     fn p(&self) -> Pagination {
-        Pagination { page: self.page.unwrap_or(1), page_size: self.page_size.unwrap_or(50) }
+        Pagination {
+            page: self.page.unwrap_or(1),
+            page_size: self.page_size.unwrap_or(50),
+        }
     }
 }
 
@@ -39,7 +42,9 @@ pub struct DkimBody {
     #[serde(default = "default_selector")]
     pub selector: String,
 }
-fn default_selector() -> String { "default".into() }
+fn default_selector() -> String {
+    "default".into()
+}
 
 pub async fn list_dkim(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DkimRead)?;
@@ -51,44 +56,70 @@ pub async fn list_dkim(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     })).collect::<Vec<_>>() })))
 }
 
-pub async fn create_dkim(State(s): State<AppState>, u: AuthUser, Json(b): Json<DkimBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_dkim(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<DkimBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::DkimWrite)?;
     let svc = s.services()?;
     // Generate the keypair, encrypt the private key at rest (spec FR-028/FR-046).
     let key = generate_dkim_key()?;
     let txt_record = key.txt_record();
     let enc = svc.auth.cipher().encrypt_str(&key.private_pem)?;
-    let d = svc.dkim.create(NewDkimDomain {
-        domain: b.domain,
-        selector: b.selector,
-        private_key_enc: enc,
-        public_key: key.public_b64,
-    }).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "data": {
+    let d = svc
+        .dkim
+        .create(NewDkimDomain {
+            domain: b.domain,
+            selector: b.selector,
+            private_key_enc: enc,
+            public_key: key.public_b64,
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": {
         "id": d.id, "domain": d.domain, "selector": d.selector,
         "public_key": d.public_key, "enabled": d.enabled, "txt_record": txt_record,
-    } }))))
+    } })),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
-pub struct EnabledBody { pub enabled: bool }
+pub struct EnabledBody {
+    pub enabled: bool,
+}
 
-pub async fn set_dkim_enabled(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<EnabledBody>) -> Result<Json<Value>, ApiError> {
+pub async fn set_dkim_enabled(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<EnabledBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DkimWrite)?;
     let d = s.services()?.dkim.set_enabled(id(&pid)?, b.enabled).await?;
-    Ok(Json(json!({ "data": { "id": d.id, "enabled": d.enabled } })))
+    Ok(Json(
+        json!({ "data": { "id": d.id, "enabled": d.enabled } }),
+    ))
 }
 
 // ---------- Suppressions ----------
 #[derive(Debug, Deserialize)]
 pub struct SuppressionBody {
     pub address: String,
-    #[serde(default)] pub mailclass: String,
-    #[serde(default)] pub reason: String,
-    #[serde(default)] pub ttl_secs: Option<u64>,
+    #[serde(default)]
+    pub mailclass: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub ttl_secs: Option<u64>,
 }
 
-pub async fn list_suppressions(State(s): State<AppState>, u: AuthUser, Query(q): Query<PageQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_suppressions(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<PageQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionRead)?;
     let page = s.services()?.suppressions.list(q.p()).await?;
     Ok(Json(json!({
@@ -100,17 +131,38 @@ pub async fn list_suppressions(State(s): State<AppState>, u: AuthUser, Query(q):
     })))
 }
 
-pub async fn create_suppression(State(s): State<AppState>, u: AuthUser, Json(b): Json<SuppressionBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_suppression(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<SuppressionBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::SuppressionWrite)?;
-    let e = s.services()?.suppressions.upsert(NewSuppression {
-        address: b.address, mailclass: b.mailclass,
-        reason: if b.reason.is_empty() { "manual".into() } else { b.reason },
-        source: "manual".into(), ttl_secs: b.ttl_secs,
-    }).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "data": { "id": e.id, "address": e.address } }))))
+    let e = s
+        .services()?
+        .suppressions
+        .upsert(NewSuppression {
+            address: b.address,
+            mailclass: b.mailclass,
+            reason: if b.reason.is_empty() {
+                "manual".into()
+            } else {
+                b.reason
+            },
+            source: "manual".into(),
+            ttl_secs: b.ttl_secs,
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": { "id": e.id, "address": e.address } })),
+    ))
 }
 
-pub async fn delete_suppression(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<StatusCode, ApiError> {
+pub async fn delete_suppression(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     s.services()?.suppressions.delete(id(&pid)?).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -118,22 +170,36 @@ pub async fn delete_suppression(State(s): State<AppState>, u: AuthUser, Path(pid
 
 // ---------- TLS policy ----------
 #[derive(Debug, Deserialize)]
-pub struct TlsBody { pub domain: String, pub mode: String }
+pub struct TlsBody {
+    pub domain: String,
+    pub mode: String,
+}
 
 pub async fn list_tls(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DkimRead)?;
     let items = s.services()?.tls.list().await?;
-    Ok(Json(json!({ "data": items.iter().map(|t| json!({ "id": t.id, "domain": t.domain, "mode": t.mode })).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(|t| json!({ "id": t.id, "domain": t.domain, "mode": t.mode })).collect::<Vec<_>>() }),
+    ))
 }
 
-pub async fn upsert_tls(State(s): State<AppState>, u: AuthUser, Json(b): Json<TlsBody>) -> Result<Json<Value>, ApiError> {
+pub async fn upsert_tls(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<TlsBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DkimWrite)?;
     let t = s.services()?.tls.upsert(&b.domain, &b.mode).await?;
-    Ok(Json(json!({ "data": { "id": t.id, "domain": t.domain, "mode": t.mode } })))
+    Ok(Json(
+        json!({ "data": { "id": t.id, "domain": t.domain, "mode": t.mode } }),
+    ))
 }
 
 // ---------- Bounce rules + DSN ----------
-pub async fn list_bounce_rules(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn list_bounce_rules(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionRead)?;
     let items = s.services()?.bounces.list().await?;
     Ok(Json(json!({ "data": items.iter().map(|r| json!({
@@ -142,13 +208,20 @@ pub async fn list_bounce_rules(State(s): State<AppState>, u: AuthUser) -> Result
     })).collect::<Vec<_>>() })))
 }
 
-pub async fn reset_bounce_rules(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn reset_bounce_rules(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     let n = s.services()?.bounces.reset_defaults().await?;
     Ok(Json(json!({ "data": { "restored": n } })))
 }
 
-pub async fn list_dsn(State(s): State<AppState>, u: AuthUser, Query(q): Query<PageQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_dsn(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<PageQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let page = s.services()?.bounces.list_dsn(q.p()).await?;
     Ok(Json(json!({
@@ -162,9 +235,16 @@ pub async fn list_dsn(State(s): State<AppState>, u: AuthUser, Query(q): Query<Pa
 }
 
 /// `/bounces` is the mail-records view filtered to bounce types.
-pub async fn list_bounces(State(s): State<AppState>, u: AuthUser, Query(q): Query<PageQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_bounces(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<PageQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let filter = iris_core::MailRecordFilter { kind: Some("Bounce".into()), ..Default::default() };
+    let filter = iris_core::MailRecordFilter {
+        kind: Some("Bounce".into()),
+        ..Default::default()
+    };
     let page = s.services()?.mail.list(filter, q.p()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
@@ -180,11 +260,16 @@ pub async fn list_bounces(State(s): State<AppState>, u: AuthUser, Query(q): Quer
 #[derive(Debug, Deserialize)]
 pub struct FeedbackLoopBody {
     pub domain: String,
-    #[serde(default)] pub endpoint: String,
-    #[serde(default)] pub require_verification: bool,
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub require_verification: bool,
 }
 
-pub async fn list_feedback_loops(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn list_feedback_loops(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let items = s.services()?.feedback.list_loops().await?;
     Ok(Json(json!({ "data": items.iter().map(|l| json!({
@@ -193,19 +278,39 @@ pub async fn list_feedback_loops(State(s): State<AppState>, u: AuthUser) -> Resu
     })).collect::<Vec<_>>() })))
 }
 
-pub async fn upsert_feedback_loop(State(s): State<AppState>, u: AuthUser, Json(b): Json<FeedbackLoopBody>) -> Result<Json<Value>, ApiError> {
+pub async fn upsert_feedback_loop(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<FeedbackLoopBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
-    let l = s.services()?.feedback.upsert_loop(&b.domain, &b.endpoint, b.require_verification).await?;
-    Ok(Json(json!({ "data": { "id": l.id, "domain": l.domain, "verified": l.verified } })))
+    let l = s
+        .services()?
+        .feedback
+        .upsert_loop(&b.domain, &b.endpoint, b.require_verification)
+        .await?;
+    Ok(Json(
+        json!({ "data": { "id": l.id, "domain": l.domain, "verified": l.verified } }),
+    ))
 }
 
-pub async fn verify_feedback_loop(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn verify_feedback_loop(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     let l = s.services()?.feedback.verify_loop(id(&pid)?).await?;
-    Ok(Json(json!({ "data": { "id": l.id, "verified": l.verified } })))
+    Ok(Json(
+        json!({ "data": { "id": l.id, "verified": l.verified } }),
+    ))
 }
 
-pub async fn list_feedback_reports(State(s): State<AppState>, u: AuthUser, Query(q): Query<PageQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_feedback_reports(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<PageQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let page = s.services()?.feedback.list_reports(q.p()).await?;
     Ok(Json(json!({
@@ -218,7 +323,11 @@ pub async fn list_feedback_reports(State(s): State<AppState>, u: AuthUser, Query
 }
 
 // ---------- DMARC ----------
-pub async fn list_dmarc_reports(State(s): State<AppState>, u: AuthUser, Query(q): Query<PageQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_dmarc_reports(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<PageQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let page = s.services()?.dmarc.list_reports(q.p()).await?;
     Ok(Json(json!({
@@ -234,8 +343,13 @@ pub async fn list_dmarc_reports(State(s): State<AppState>, u: AuthUser, Query(q)
     })))
 }
 
-pub async fn dmarc_domains(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn dmarc_domains(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let domains = s.services()?.dmarc.domains().await?;
-    Ok(Json(json!({ "data": domains.iter().map(|(d, n)| json!({ "domain": d, "reports": n })).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": domains.iter().map(|(d, n)| json!({ "domain": d, "reports": n })).collect::<Vec<_>>() }),
+    ))
 }

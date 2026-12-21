@@ -6,23 +6,23 @@ mod support;
 
 #[path = "contract/auth.rs"]
 mod auth;
-#[path = "contract/users.rs"]
-mod users;
-#[path = "contract/outbound.rs"]
-mod outbound;
-#[path = "contract/observe.rs"]
-mod observe;
 #[path = "contract/deliverability.rs"]
 mod deliverability;
 #[path = "contract/inbound.rs"]
 mod inbound;
-#[path = "contract/monitoring.rs"]
-mod monitoring;
-#[path = "contract/operations.rs"]
-mod operations;
 #[path = "contract/injection.rs"]
 mod injection;
-#[path = "contract/security_leak.rs"]
-mod security_leak;
+#[path = "contract/monitoring.rs"]
+mod monitoring;
 #[path = "contract/negative.rs"]
 mod negative;
+#[path = "contract/observe.rs"]
+mod observe;
+#[path = "contract/operations.rs"]
+mod operations;
+#[path = "contract/outbound.rs"]
+mod outbound;
+#[path = "contract/security_leak.rs"]
+mod security_leak;
+#[path = "contract/users.rs"]
+mod users;

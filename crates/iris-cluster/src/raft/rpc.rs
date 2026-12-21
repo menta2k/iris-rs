@@ -19,11 +19,13 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
-use openraft::error::{InstallSnapshotError, NetworkError, RPCError, RaftError, RemoteError, Unreachable};
-use openraft::network::{RaftNetwork, RaftNetworkFactory, RPCOption};
+use openraft::error::{
+    InstallSnapshotError, NetworkError, RPCError, RaftError, RemoteError, Unreachable,
+};
+use openraft::network::{RPCOption, RaftNetwork, RaftNetworkFactory};
 use openraft::raft::{
-    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse, VoteRequest,
-    VoteResponse,
+    AppendEntriesRequest, AppendEntriesResponse, InstallSnapshotRequest, InstallSnapshotResponse,
+    VoteRequest, VoteResponse,
 };
 use openraft::BasicNode;
 
@@ -114,8 +116,10 @@ impl RaftNetwork<TypeConfig> for NetworkClient {
         &mut self,
         rpc: InstallSnapshotRequest<TypeConfig>,
         _option: RPCOption,
-    ) -> Result<InstallSnapshotResponse<NodeId>, RPCError<NodeId, BasicNode, RaftError<NodeId, InstallSnapshotError>>>
-    {
+    ) -> Result<
+        InstallSnapshotResponse<NodeId>,
+        RPCError<NodeId, BasicNode, RaftError<NodeId, InstallSnapshotError>>,
+    > {
         self.send(PATH_SNAPSHOT, &rpc).await
     }
 }
@@ -192,7 +196,11 @@ pub fn router(server: Arc<RaftRpcServer>) -> Router {
 }
 
 /// Verify the HMAC tag, returning the raw body on success.
-fn verify<'a>(server: &RaftRpcServer, headers: &HeaderMap, body: &'a Bytes) -> Result<&'a [u8], Response> {
+fn verify<'a>(
+    server: &RaftRpcServer,
+    headers: &HeaderMap,
+    body: &'a Bytes,
+) -> Result<&'a [u8], Response> {
     let tag = headers
         .get(AUTH_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -217,7 +225,11 @@ where
             bytes,
         )
             .into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("encode response: {e}")).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("encode response: {e}"),
+        )
+            .into_response(),
     }
 }
 
@@ -237,7 +249,11 @@ async fn handle_append(
     json_outcome(server.raft.append_entries(req).await)
 }
 
-async fn handle_vote(State(server): State<Arc<RaftRpcServer>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn handle_vote(
+    State(server): State<Arc<RaftRpcServer>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let bytes = match verify(&server, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -249,7 +265,11 @@ async fn handle_vote(State(server): State<Arc<RaftRpcServer>>, headers: HeaderMa
     json_outcome(server.raft.vote(req).await)
 }
 
-async fn handle_snapshot(State(server): State<Arc<RaftRpcServer>>, headers: HeaderMap, body: Bytes) -> Response {
+async fn handle_snapshot(
+    State(server): State<Arc<RaftRpcServer>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let bytes = match verify(&server, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,

@@ -21,7 +21,10 @@ async fn suppression_cache_set_check_remove() {
     let addr = unique("user") + "@example.com";
 
     assert!(!cache.is_suppressed(&addr).await.unwrap());
-    cache.set_suppressed(&addr, "hard-bounce", None).await.unwrap();
+    cache
+        .set_suppressed(&addr, "hard-bounce", None)
+        .await
+        .unwrap();
     assert!(cache.is_suppressed(&addr).await.unwrap());
     cache.remove(&addr).await.unwrap();
     assert!(!cache.is_suppressed(&addr).await.unwrap());
@@ -29,25 +32,35 @@ async fn suppression_cache_set_check_remove() {
 
 #[tokio::test]
 async fn suppressor_trait_writes_through() {
-    let Some(conn) = redis_or_skip().await else { return };
+    let Some(conn) = redis_or_skip().await else {
+        return;
+    };
     let cache = SuppressionCache::new(conn);
     let addr = unique("supp") + "@example.com";
     // Via the Suppressor trait (how ingestors use it).
-    cache.suppress(&addr, "dsn:BadMailbox", Some(60)).await.unwrap();
+    cache
+        .suppress(&addr, "dsn:BadMailbox", Some(60))
+        .await
+        .unwrap();
     assert!(cache.is_suppressed(&addr).await.unwrap());
     cache.remove(&addr).await.unwrap();
 }
 
 #[tokio::test]
 async fn generic_cache_get_set_exists_del_with_ttl() {
-    let Some(conn) = redis_or_skip().await else { return };
+    let Some(conn) = redis_or_skip().await else {
+        return;
+    };
     let cache = Cache::new(conn, unique("test-cache"));
     let key = "k1";
 
     assert_eq!(cache.get(key).await.unwrap(), None);
     assert!(!cache.exists(key).await.unwrap());
 
-    cache.set(key, "v1", Some(Duration::from_secs(30))).await.unwrap();
+    cache
+        .set(key, "v1", Some(Duration::from_secs(30)))
+        .await
+        .unwrap();
     assert_eq!(cache.get(key).await.unwrap().as_deref(), Some("v1"));
     assert!(cache.exists(key).await.unwrap());
 

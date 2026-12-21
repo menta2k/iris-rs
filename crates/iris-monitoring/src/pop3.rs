@@ -31,7 +31,9 @@ struct Pop3Conn {
 impl Pop3Conn {
     async fn connect(creds: &MailboxCredentials) -> DomainResult<Self> {
         let stream = tls::connect(&creds.host, creds.port).await?;
-        let mut conn = Self { reader: BufReader::new(stream) };
+        let mut conn = Self {
+            reader: BufReader::new(stream),
+        };
         conn.read_status().await?; // greeting
         conn.command(&format!("USER {}", creds.username)).await?;
         conn.command(&format!("PASS {}", creds.password)).await?;
@@ -54,7 +56,10 @@ impl Pop3Conn {
         if line.starts_with("+OK") {
             Ok(line)
         } else {
-            Err(DomainError::internal(format!("pop3 rejected: {}", line.trim())))
+            Err(DomainError::internal(format!(
+                "pop3 rejected: {}",
+                line.trim()
+            )))
         }
     }
 

@@ -50,7 +50,10 @@ struct FakeSuppressor {
 #[async_trait]
 impl Suppressor for FakeSuppressor {
     async fn suppress(&self, address: &str, reason: &str, _ttl: Option<u64>) -> DomainResult<()> {
-        self.entries.lock().unwrap().insert(address.to_string(), reason.to_string());
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(address.to_string(), reason.to_string());
         Ok(())
     }
 }
@@ -74,7 +77,10 @@ async fn persists_idempotently_on_kumo_id() {
     let second = ing.ingest(&rec).await.unwrap(); // redelivery
 
     assert!(first.inserted);
-    assert!(!second.inserted, "second delivery of same kumo_id is a no-op");
+    assert!(
+        !second.inserted,
+        "second delivery of same kumo_id is a no-op"
+    );
     assert_eq!(*repo.count.lock().unwrap(), 1, "exactly one row persisted");
 }
 
@@ -89,7 +95,11 @@ async fn hard_bounce_creates_suppression() {
 
     assert!(out.suppressed);
     assert_eq!(
-        sup.entries.lock().unwrap().get("dead@bad.example").map(String::as_str),
+        sup.entries
+            .lock()
+            .unwrap()
+            .get("dead@bad.example")
+            .map(String::as_str),
         Some("hard-bounce"),
     );
 }
@@ -105,7 +115,10 @@ async fn duplicate_hard_bounce_suppresses_once() {
     let second = ing.ingest(&bounce).await.unwrap();
 
     assert!(first.suppressed);
-    assert!(!second.suppressed, "redelivered bounce does not re-suppress");
+    assert!(
+        !second.suppressed,
+        "redelivered bounce does not re-suppress"
+    );
 }
 
 /// A repository that always fails to persist — simulates Postgres unreachable.
@@ -150,7 +163,10 @@ async fn ingest_propagates_persist_failure_so_worker_leaves_entry_pending() {
 async fn auto_suppress_can_be_disabled() {
     let repo = Arc::new(FakeMailRepo::default());
     let sup = Arc::new(FakeSuppressor::default());
-    let settings = IngestSettings { auto_suppress_hard_bounces: false, suppression_ttl_secs: None };
+    let settings = IngestSettings {
+        auto_suppress_hard_bounces: false,
+        suppression_ttl_secs: None,
+    };
     let ing = ingestor(repo, sup.clone(), settings);
 
     let bounce = json!({ "type": "Bounce", "id": "b-3", "recipient": "x@y.z" });

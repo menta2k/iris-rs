@@ -36,7 +36,10 @@ impl FblIngestor {
         feedback: Arc<dyn FeedbackRepository>,
         suppressions: Arc<dyn SuppressionRepository>,
     ) -> Self {
-        Self { feedback, suppressions }
+        Self {
+            feedback,
+            suppressions,
+        }
     }
 
     /// Ingest a raw ARF message.
@@ -48,7 +51,10 @@ impl FblIngestor {
         let rcpt = arf.original_rcpt.clone();
 
         // Resolve the loop by the recipient's domain to apply its verification gate.
-        let domain = rcpt.as_deref().and_then(|r| r.split('@').nth(1)).unwrap_or("");
+        let domain = rcpt
+            .as_deref()
+            .and_then(|r| r.split('@').nth(1))
+            .unwrap_or("");
         let loops = self.feedback.list_loops().await?;
         let gate = loops.iter().find(|l| l.domain == domain);
         let verified = gate.is_none_or(|l| !l.require_verification || l.verified);
@@ -63,7 +69,10 @@ impl FblIngestor {
             )
             .await?;
 
-        let mut outcome = FblOutcome { original_rcpt: rcpt.clone(), ..Default::default() };
+        let mut outcome = FblOutcome {
+            original_rcpt: rcpt.clone(),
+            ..Default::default()
+        };
         if let Some(addr) = rcpt {
             if verified {
                 self.suppressions

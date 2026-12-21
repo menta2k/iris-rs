@@ -136,7 +136,10 @@ mod tests {
 
         assert_eq!(DomainError::not_found("x").kind(), ErrorKind::NotFound);
         assert_eq!(DomainError::conflict("x").kind(), ErrorKind::Conflict);
-        assert_eq!(DomainError::unauthenticated("x").kind(), ErrorKind::Unauthenticated);
+        assert_eq!(
+            DomainError::unauthenticated("x").kind(),
+            ErrorKind::Unauthenticated
+        );
         assert_eq!(DomainError::dependency("x").kind(), ErrorKind::Dependency);
         assert_eq!(DomainError::internal("x").kind(), ErrorKind::Internal);
     }

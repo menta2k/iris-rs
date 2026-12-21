@@ -41,16 +41,25 @@ fn status_json(enabled: bool, st: &LeadershipState) -> Value {
     })
 }
 
-pub async fn cluster_status(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn cluster_status(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::ClusterRead)?;
     let svc = s.services()?;
-    Ok(Json(status_json(svc.cluster_enabled, &svc.leadership.state())))
+    Ok(Json(status_json(
+        svc.cluster_enabled,
+        &svc.leadership.state(),
+    )))
 }
 
 /// Pending backlog above this is surfaced as active backpressure (T028, FR-007).
 const BACKPRESSURE_THRESHOLD: u64 = 10_000;
 
-pub async fn cluster_buffer(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn cluster_buffer(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::ClusterRead)?;
     let st = s.services()?.buffer_probe.status().await;
     Ok(Json(json!({

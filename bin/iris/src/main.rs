@@ -12,12 +12,13 @@ use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgConfigStateRepository, PgDkimRepository,
-    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository, PgDmarcRepository,
+    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
-    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository, PgMonitoringRepository,
-    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
-    PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
+    PgMonitoringRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
+    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
+    PgWorkerErrorRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
@@ -118,8 +119,10 @@ async fn main() -> anyhow::Result<()> {
     // Policy service (stub MTA until a live kumod adapter is wired in US7).
     let has_restart_hook =
         !cfg.kumomta.restart_command.is_empty() || !cfg.kumomta.restart_url.is_empty();
-    let mta: Arc<dyn iris_mta::MtaAdapter> =
-        Arc::new(StubMta::new(cfg.kumomta.config_path.clone(), has_restart_hook));
+    let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new(
+        cfg.kumomta.config_path.clone(),
+        has_restart_hook,
+    ));
     let policy = Arc::new(
         PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
             .with_deliverability(dkim.clone(), tls.clone())
@@ -257,9 +260,7 @@ impl MailEventSink for SseMailSink {
 /// * enabled ⇒ start the openraft [`RaftNode`], spawn its authenticated RPC
 ///   server on `cluster.bind`, bootstrap membership (idempotent), and return its
 ///   [`Leadership`] handle. The returned `RaftNode` must be kept alive.
-async fn build_leadership(
-    cfg: &Config,
-) -> anyhow::Result<(Arc<dyn Leadership>, Option<RaftNode>)> {
+async fn build_leadership(cfg: &Config) -> anyhow::Result<(Arc<dyn Leadership>, Option<RaftNode>)> {
     if !cfg.cluster.enabled {
         let node_id = if cfg.cluster.node_id.trim().is_empty() {
             "iris-1".to_string()
@@ -308,7 +309,10 @@ impl iris_api::BufferProbe for ClusterBufferProbe {
                 .unwrap_or(0),
             None => 0,
         };
-        iris_api::BufferStatus { pending_count, postgres_reachable }
+        iris_api::BufferStatus {
+            pending_count,
+            postgres_reachable,
+        }
     }
 }
 
@@ -373,13 +377,14 @@ async fn spawn_log_stream(
     } else {
         cfg.data.redis.consumer_name.clone()
     };
-    let consumer = match Consumer::connect(conn.clone(), "iris.mail.events", "iris", consumer_name).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("log-stream worker disabled: consumer group error ({e})");
-            return;
-        }
-    };
+    let consumer =
+        match Consumer::connect(conn.clone(), "iris.mail.events", "iris", consumer_name).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("log-stream worker disabled: consumer group error ({e})");
+                return;
+            }
+        };
     let suppressor = Arc::new(SuppressionCache::new(conn));
     let sink: Arc<dyn MailEventSink> = Arc::new(SseMailSink { events });
     let ingestor = LogIngestor::new(mail, suppressor, IngestSettings::default()).with_events(sink);

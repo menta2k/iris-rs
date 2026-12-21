@@ -49,7 +49,8 @@ pub async fn domain_check(
     let txt = resolver.txt_lookup(b.domain.clone()).await;
     let spf_ok = match &txt {
         Ok(lookup) => lookup.iter().any(|r| {
-            r.iter().any(|d| String::from_utf8_lossy(d).to_lowercase().contains("v=spf1"))
+            r.iter()
+                .any(|d| String::from_utf8_lossy(d).to_lowercase().contains("v=spf1"))
         }),
         Err(_) => false,
     };
@@ -59,7 +60,11 @@ pub async fn domain_check(
     let dkim = resolver.txt_lookup(dkim_name.clone()).await;
     let dkim_ok = match &dkim {
         Ok(lookup) => lookup.iter().any(|r| {
-            r.iter().any(|d| String::from_utf8_lossy(d).to_lowercase().contains("v=dkim1"))
+            r.iter().any(|d| {
+                String::from_utf8_lossy(d)
+                    .to_lowercase()
+                    .contains("v=dkim1")
+            })
         }),
         Err(_) => false,
     };

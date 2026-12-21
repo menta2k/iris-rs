@@ -42,10 +42,18 @@ pub struct ListenerBody {
     #[serde(default = "yes")]
     pub enabled: bool,
 }
-fn submission() -> String { "submission".into() }
-fn bind_all() -> String { "0.0.0.0".into() }
-fn opportunistic() -> String { "opportunistic".into() }
-fn yes() -> bool { true }
+fn submission() -> String {
+    "submission".into()
+}
+fn bind_all() -> String {
+    "0.0.0.0".into()
+}
+fn opportunistic() -> String {
+    "opportunistic".into()
+}
+fn yes() -> bool {
+    true
+}
 
 impl ListenerBody {
     fn into_new(self) -> NewListener {
@@ -69,22 +77,42 @@ fn listener_json(l: &Listener) -> Value {
     })
 }
 
-pub async fn list_listeners(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn list_listeners(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let items = s.services()?.outbound.list_listeners().await?;
-    Ok(Json(json!({ "data": items.iter().map(listener_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(listener_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_listener(State(s): State<AppState>, u: AuthUser, Json(b): Json<ListenerBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_listener(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<ListenerBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let l = svc.outbound.create_listener(b.into_new()).await?;
     audit(svc, &u, "listener.create", &l.id.to_string()).await;
-    Ok((StatusCode::CREATED, Json(json!({ "data": listener_json(&l) }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": listener_json(&l) })),
+    ))
 }
-pub async fn update_listener(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<ListenerBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_listener(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<ListenerBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
-    let l = svc.outbound.update_listener(id(&pid)?, b.into_new()).await?;
+    let l = svc
+        .outbound
+        .update_listener(id(&pid)?, b.into_new())
+        .await?;
     audit(svc, &u, "listener.update", &pid).await;
     Ok(Json(json!({ "data": listener_json(&l) })))
 }
@@ -104,7 +132,14 @@ pub struct VmtaBody {
 }
 impl VmtaBody {
     fn into_new(self) -> NewVmta {
-        NewVmta { name: self.name, ip_address: self.ip_address, ehlo_domain: self.ehlo_domain, tls_mode: self.tls_mode, egress_identity: self.egress_identity, enabled: self.enabled }
+        NewVmta {
+            name: self.name,
+            ip_address: self.ip_address,
+            ehlo_domain: self.ehlo_domain,
+            tls_mode: self.tls_mode,
+            egress_identity: self.egress_identity,
+            enabled: self.enabled,
+        }
     }
 }
 fn vmta_json(v: &Vmta) -> Value {
@@ -113,16 +148,27 @@ fn vmta_json(v: &Vmta) -> Value {
 pub async fn list_vmtas(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let items = s.services()?.outbound.list_vmtas().await?;
-    Ok(Json(json!({ "data": items.iter().map(vmta_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(vmta_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_vmta(State(s): State<AppState>, u: AuthUser, Json(b): Json<VmtaBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_vmta(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<VmtaBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let v = svc.outbound.create_vmta(b.into_new()).await?;
     audit(svc, &u, "vmta.create", &v.id.to_string()).await;
     Ok((StatusCode::CREATED, Json(json!({ "data": vmta_json(&v) }))))
 }
-pub async fn update_vmta(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<VmtaBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_vmta(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<VmtaBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let v = svc.outbound.update_vmta(id(&pid)?, b.into_new()).await?;
@@ -132,13 +178,21 @@ pub async fn update_vmta(State(s): State<AppState>, u: AuthUser, Path(pid): Path
 
 // ---------- VMTA groups ----------
 #[derive(Debug, Deserialize)]
-pub struct GroupMemberBody { pub vmta_id: String, #[serde(default = "one")] pub weight: i32 }
-fn one() -> i32 { 1 }
+pub struct GroupMemberBody {
+    pub vmta_id: String,
+    #[serde(default = "one")]
+    pub weight: i32,
+}
+fn one() -> i32 {
+    1
+}
 #[derive(Debug, Deserialize)]
 pub struct GroupBody {
     pub name: String,
-    #[serde(default = "yes")] pub enabled: bool,
-    #[serde(default)] pub members: Vec<GroupMemberBody>,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub members: Vec<GroupMemberBody>,
 }
 impl GroupBody {
     fn into_new(self) -> Result<NewVmtaGroup, DomainError> {
@@ -146,7 +200,11 @@ impl GroupBody {
         for m in self.members {
             members.push((id(&m.vmta_id)?, m.weight));
         }
-        Ok(NewVmtaGroup { name: self.name, enabled: self.enabled, members })
+        Ok(NewVmtaGroup {
+            name: self.name,
+            enabled: self.enabled,
+            members,
+        })
     }
 }
 fn group_json(g: &VmtaGroup) -> Value {
@@ -156,19 +214,33 @@ fn group_json(g: &VmtaGroup) -> Value {
 pub async fn list_groups(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let items = s.services()?.outbound.list_vmta_groups().await?;
-    Ok(Json(json!({ "data": items.iter().map(group_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(group_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_group(State(s): State<AppState>, u: AuthUser, Json(b): Json<GroupBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_group(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<GroupBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let g = svc.outbound.create_vmta_group(b.into_new()?).await?;
     audit(svc, &u, "vmta_group.create", &g.id.to_string()).await;
     Ok((StatusCode::CREATED, Json(json!({ "data": group_json(&g) }))))
 }
-pub async fn update_group(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<GroupBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_group(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<GroupBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
-    let g = svc.outbound.update_vmta_group(id(&pid)?, b.into_new()?).await?;
+    let g = svc
+        .outbound
+        .update_vmta_group(id(&pid)?, b.into_new()?)
+        .await?;
     audit(svc, &u, "vmta_group.update", &pid).await;
     Ok(Json(json!({ "data": group_json(&g) })))
 }
@@ -176,24 +248,44 @@ pub async fn update_group(State(s): State<AppState>, u: AuthUser, Path(pid): Pat
 // ---------- Routing rules ----------
 #[derive(Debug, Deserialize)]
 pub struct RoutingBody {
-    #[serde(default = "hundred")] pub priority: i32,
-    #[serde(default)] pub match_header: Option<String>,
-    #[serde(default)] pub match_conditions: Value,
-    #[serde(default)] pub match_recipient: Option<String>,
-    #[serde(default)] pub match_sender_ip: Option<String>,
-    #[serde(default = "default_class")] pub mailclass: String,
-    #[serde(default)] pub egress_pool: String,
-    #[serde(default = "yes")] pub enabled: bool,
+    #[serde(default = "hundred")]
+    pub priority: i32,
+    #[serde(default)]
+    pub match_header: Option<String>,
+    #[serde(default)]
+    pub match_conditions: Value,
+    #[serde(default)]
+    pub match_recipient: Option<String>,
+    #[serde(default)]
+    pub match_sender_ip: Option<String>,
+    #[serde(default = "default_class")]
+    pub mailclass: String,
+    #[serde(default)]
+    pub egress_pool: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
 }
-fn hundred() -> i32 { 100 }
-fn default_class() -> String { "default".into() }
+fn hundred() -> i32 {
+    100
+}
+fn default_class() -> String {
+    "default".into()
+}
 impl RoutingBody {
     fn into_new(self) -> NewRoutingRule {
         NewRoutingRule {
-            priority: self.priority, match_header: self.match_header,
-            match_conditions: if self.match_conditions.is_null() { json!({}) } else { self.match_conditions },
-            match_recipient: self.match_recipient, match_sender_ip: self.match_sender_ip,
-            mailclass: self.mailclass, egress_pool: self.egress_pool, enabled: self.enabled,
+            priority: self.priority,
+            match_header: self.match_header,
+            match_conditions: if self.match_conditions.is_null() {
+                json!({})
+            } else {
+                self.match_conditions
+            },
+            match_recipient: self.match_recipient,
+            match_sender_ip: self.match_sender_ip,
+            mailclass: self.mailclass,
+            egress_pool: self.egress_pool,
+            enabled: self.enabled,
         }
     }
 }
@@ -204,19 +296,36 @@ fn routing_json(r: &RoutingRule) -> Value {
 pub async fn list_routing(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::RoutingRead)?;
     let items = s.services()?.outbound.list_routing_rules().await?;
-    Ok(Json(json!({ "data": items.iter().map(routing_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(routing_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_routing(State(s): State<AppState>, u: AuthUser, Json(b): Json<RoutingBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_routing(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<RoutingBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::RoutingWrite)?;
     let svc = s.services()?;
     let r = svc.outbound.create_routing_rule(b.into_new()).await?;
     audit(svc, &u, "routing_rule.create", &r.id.to_string()).await;
-    Ok((StatusCode::CREATED, Json(json!({ "data": routing_json(&r) }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": routing_json(&r) })),
+    ))
 }
-pub async fn update_routing(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<RoutingBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_routing(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<RoutingBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::RoutingWrite)?;
     let svc = s.services()?;
-    let r = svc.outbound.update_routing_rule(id(&pid)?, b.into_new()).await?;
+    let r = svc
+        .outbound
+        .update_routing_rule(id(&pid)?, b.into_new())
+        .await?;
     audit(svc, &u, "routing_rule.update", &pid).await;
     Ok(Json(json!({ "data": routing_json(&r) })))
 }
@@ -224,17 +333,37 @@ pub async fn update_routing(State(s): State<AppState>, u: AuthUser, Path(pid): P
 // ---------- Warmup ----------
 #[derive(Debug, Deserialize)]
 pub struct WarmupBody {
-    #[serde(default)] pub vmta_id: Option<String>,
-    #[serde(default)] pub ip: Option<String>,
-    #[serde(default)] pub curve: Value,
-    #[serde(default = "active")] pub status: String,
-    #[serde(default)] pub stage: i32,
+    #[serde(default)]
+    pub vmta_id: Option<String>,
+    #[serde(default)]
+    pub ip: Option<String>,
+    #[serde(default)]
+    pub curve: Value,
+    #[serde(default = "active")]
+    pub status: String,
+    #[serde(default)]
+    pub stage: i32,
 }
-fn active() -> String { "active".into() }
+fn active() -> String {
+    "active".into()
+}
 impl WarmupBody {
     fn into_new(self) -> Result<NewWarmupSchedule, DomainError> {
-        let vmta_id = match self.vmta_id { Some(v) => Some(id(&v)?), None => None };
-        Ok(NewWarmupSchedule { vmta_id, ip: self.ip, curve: if self.curve.is_null() { json!({}) } else { self.curve }, status: self.status, stage: self.stage })
+        let vmta_id = match self.vmta_id {
+            Some(v) => Some(id(&v)?),
+            None => None,
+        };
+        Ok(NewWarmupSchedule {
+            vmta_id,
+            ip: self.ip,
+            curve: if self.curve.is_null() {
+                json!({})
+            } else {
+                self.curve
+            },
+            status: self.status,
+            stage: self.stage,
+        })
     }
 }
 fn warmup_json(w: &WarmupSchedule) -> Value {
@@ -243,30 +372,52 @@ fn warmup_json(w: &WarmupSchedule) -> Value {
 pub async fn list_warmup(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let items = s.services()?.outbound.list_warmup().await?;
-    Ok(Json(json!({ "data": items.iter().map(warmup_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(warmup_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_warmup(State(s): State<AppState>, u: AuthUser, Json(b): Json<WarmupBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_warmup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<WarmupBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let w = svc.outbound.create_warmup(b.into_new()?).await?;
     audit(svc, &u, "warmup.create", &w.id.to_string()).await;
-    Ok((StatusCode::CREATED, Json(json!({ "data": warmup_json(&w) }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": warmup_json(&w) })),
+    ))
 }
-pub async fn update_warmup(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<WarmupBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_warmup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<WarmupBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let w = svc.outbound.update_warmup(id(&pid)?, b.into_new()?).await?;
     audit(svc, &u, "warmup.update", &pid).await;
     Ok(Json(json!({ "data": warmup_json(&w) })))
 }
-pub async fn pause_warmup(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn pause_warmup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let w = svc.outbound.set_warmup_status(id(&pid)?, "paused").await?;
     audit(svc, &u, "warmup.pause", &pid).await;
     Ok(Json(json!({ "data": warmup_json(&w) })))
 }
-pub async fn resume_warmup(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn resume_warmup(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let w = svc.outbound.set_warmup_status(id(&pid)?, "active").await?;
@@ -277,7 +428,10 @@ pub async fn warmup_stats(State(s): State<AppState>, u: AuthUser) -> Result<Json
     u.require(Permission::VmtaRead)?;
     // Stats are derived from mail_records (US3); until then, per-schedule stage.
     let items = s.services()?.outbound.list_warmup().await?;
-    let stats: Vec<Value> = items.iter().map(|w| json!({ "id": w.id, "stage": w.stage, "status": w.status })).collect();
+    let stats: Vec<Value> = items
+        .iter()
+        .map(|w| json!({ "id": w.id, "stage": w.stage, "status": w.status }))
+        .collect();
     Ok(Json(json!({ "data": stats })))
 }
 
@@ -285,45 +439,91 @@ pub async fn warmup_stats(State(s): State<AppState>, u: AuthUser) -> Result<Json
 #[derive(Debug, Deserialize)]
 pub struct BlueprintBody {
     pub name: String,
-    #[serde(default)] pub content: Value,
-    #[serde(default = "draft")] pub status: String,
+    #[serde(default)]
+    pub content: Value,
+    #[serde(default = "draft")]
+    pub status: String,
 }
-fn draft() -> String { "draft".into() }
+fn draft() -> String {
+    "draft".into()
+}
 impl BlueprintBody {
     fn into_new(self) -> NewBlueprint {
-        NewBlueprint { name: self.name, content: if self.content.is_null() { json!({}) } else { self.content }, status: self.status }
+        NewBlueprint {
+            name: self.name,
+            content: if self.content.is_null() {
+                json!({})
+            } else {
+                self.content
+            },
+            status: self.status,
+        }
     }
 }
 fn blueprint_json(b: &DeliveryBlueprint) -> Value {
     json!({ "id": b.id, "name": b.name, "content": b.content, "status": b.status })
 }
-pub async fn list_blueprints(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn list_blueprints(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let items = s.services()?.outbound.list_blueprints().await?;
-    Ok(Json(json!({ "data": items.iter().map(blueprint_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(blueprint_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_blueprint(State(s): State<AppState>, u: AuthUser, Json(b): Json<BlueprintBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_blueprint(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<BlueprintBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let bp = svc.outbound.create_blueprint(b.into_new()).await?;
     audit(svc, &u, "blueprint.create", &bp.id.to_string()).await;
-    Ok((StatusCode::CREATED, Json(json!({ "data": blueprint_json(&bp) }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": blueprint_json(&bp) })),
+    ))
 }
-pub async fn update_blueprint(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<BlueprintBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_blueprint(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<BlueprintBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
-    let bp = svc.outbound.update_blueprint(id(&pid)?, b.into_new()).await?;
+    let bp = svc
+        .outbound
+        .update_blueprint(id(&pid)?, b.into_new())
+        .await?;
     audit(svc, &u, "blueprint.update", &pid).await;
     Ok(Json(json!({ "data": blueprint_json(&bp) })))
 }
-pub async fn seed_blueprints(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn seed_blueprints(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     // Idempotent built-in seeds (names unique → conflicts skipped).
-    let builtins = [("standard", json!({ "throttle": "default" })), ("aggressive", json!({ "throttle": "high" }))];
+    let builtins = [
+        ("standard", json!({ "throttle": "default" })),
+        ("aggressive", json!({ "throttle": "high" })),
+    ];
     let mut created = 0;
     for (name, content) in builtins {
-        match svc.outbound.create_blueprint(NewBlueprint { name: name.into(), content, status: "active".into() }).await {
+        match svc
+            .outbound
+            .create_blueprint(NewBlueprint {
+                name: name.into(),
+                content,
+                status: "active".into(),
+            })
+            .await
+        {
             Ok(_) => created += 1,
             Err(e) if e.kind() == iris_core::ErrorKind::Conflict => {}
             Err(e) => return Err(e.into()),
@@ -337,33 +537,63 @@ pub async fn seed_blueprints(State(s): State<AppState>, u: AuthUser) -> Result<J
 #[derive(Debug, Deserialize)]
 pub struct AutomationBody {
     pub name: String,
-    #[serde(default)] pub rule: Value,
-    #[serde(default = "active")] pub status: String,
+    #[serde(default)]
+    pub rule: Value,
+    #[serde(default = "active")]
+    pub status: String,
 }
 impl AutomationBody {
     fn into_new(self) -> NewAutomationRule {
-        NewAutomationRule { name: self.name, rule: if self.rule.is_null() { json!({}) } else { self.rule }, status: self.status }
+        NewAutomationRule {
+            name: self.name,
+            rule: if self.rule.is_null() {
+                json!({})
+            } else {
+                self.rule
+            },
+            status: self.status,
+        }
     }
 }
 fn automation_json(a: &AutomationRule) -> Value {
     json!({ "id": a.id, "name": a.name, "rule": a.rule, "status": a.status })
 }
-pub async fn list_automation(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn list_automation(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let items = s.services()?.outbound.list_automation().await?;
-    Ok(Json(json!({ "data": items.iter().map(automation_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(automation_json).collect::<Vec<_>>() }),
+    ))
 }
-pub async fn create_automation(State(s): State<AppState>, u: AuthUser, Json(b): Json<AutomationBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_automation(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<AutomationBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let a = svc.outbound.create_automation(b.into_new()).await?;
     audit(svc, &u, "automation.create", &a.id.to_string()).await;
-    Ok((StatusCode::CREATED, Json(json!({ "data": automation_json(&a) }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": automation_json(&a) })),
+    ))
 }
-pub async fn update_automation(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<AutomationBody>) -> Result<Json<Value>, ApiError> {
+pub async fn update_automation(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<AutomationBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
-    let a = svc.outbound.update_automation(id(&pid)?, b.into_new()).await?;
+    let a = svc
+        .outbound
+        .update_automation(id(&pid)?, b.into_new())
+        .await?;
     audit(svc, &u, "automation.update", &pid).await;
     Ok(Json(json!({ "data": automation_json(&a) })))
 }

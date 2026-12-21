@@ -31,7 +31,9 @@ pub struct DsnIngestor {
 
 impl std::fmt::Debug for DsnIngestor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DsnIngestor").field("auto_suppress", &self.auto_suppress).finish_non_exhaustive()
+        f.debug_struct("DsnIngestor")
+            .field("auto_suppress", &self.auto_suppress)
+            .finish_non_exhaustive()
     }
 }
 
@@ -42,7 +44,11 @@ impl DsnIngestor {
         suppressions: Arc<dyn SuppressionRepository>,
         auto_suppress: bool,
     ) -> Self {
-        Self { bounces, suppressions, auto_suppress }
+        Self {
+            bounces,
+            suppressions,
+            auto_suppress,
+        }
     }
 
     /// Ingest a raw DSN. `verp` is the envelope return-path (for recipient
@@ -55,7 +61,13 @@ impl DsnIngestor {
         let classification = classify_bounce(raw).to_string();
 
         self.bounces
-            .record_dsn(verp, recipient.as_deref(), Some(&classification), Some(raw), raw)
+            .record_dsn(
+                verp,
+                recipient.as_deref(),
+                Some(&classification),
+                Some(raw),
+                raw,
+            )
             .await?;
 
         let mut suppressed = false;
@@ -73,7 +85,11 @@ impl DsnIngestor {
                 suppressed = true;
             }
         }
-        Ok(DsnOutcome { recipient, classification, suppressed })
+        Ok(DsnOutcome {
+            recipient,
+            classification,
+            suppressed,
+        })
     }
 }
 
@@ -112,7 +128,9 @@ impl Worker for DsnWorker {
                 let raw = msg.fields.get("raw").map(String::as_str).unwrap_or("");
                 match self.ingestor.ingest(verp, raw).await {
                     Ok(_) => done.push(msg.id),
-                    Err(e) => tracing::warn!(id = %msg.id, "dsn ingest failed, leaving pending for retry: {e}"),
+                    Err(e) => {
+                        tracing::warn!(id = %msg.id, "dsn ingest failed, leaving pending for retry: {e}")
+                    }
                 }
             }
             if !done.is_empty() {

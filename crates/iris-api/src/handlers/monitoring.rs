@@ -49,25 +49,51 @@ pub struct AccountBody {
     #[serde(default = "yes")]
     pub enabled: bool,
 }
-fn imap() -> String { "imap".into() }
-fn imaps_port() -> i32 { 993 }
-fn yes() -> bool { true }
-
-pub async fn list_accounts(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::MonitoringRead)?;
-    let items = s.services()?.monitoring.list_accounts().await?;
-    Ok(Json(json!({ "data": items.iter().map(account_json).collect::<Vec<_>>() })))
+fn imap() -> String {
+    "imap".into()
+}
+fn imaps_port() -> i32 {
+    993
+}
+fn yes() -> bool {
+    true
 }
 
-pub async fn create_account(State(s): State<AppState>, u: AuthUser, Json(b): Json<AccountBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn list_accounts(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::MonitoringRead)?;
+    let items = s.services()?.monitoring.list_accounts().await?;
+    Ok(Json(
+        json!({ "data": items.iter().map(account_json).collect::<Vec<_>>() }),
+    ))
+}
+
+pub async fn create_account(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<AccountBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
     let password_enc = svc.auth.cipher().encrypt_str(&b.password)?;
-    let a = svc.monitoring.create_account(NewMonitoringAccount {
-        provider: b.provider, protocol: b.protocol, host: b.host, port: b.port,
-        username: b.username, password_enc, enabled: b.enabled,
-    }).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "data": account_json(&a) }))))
+    let a = svc
+        .monitoring
+        .create_account(NewMonitoringAccount {
+            provider: b.provider,
+            protocol: b.protocol,
+            host: b.host,
+            port: b.port,
+            username: b.username,
+            password_enc,
+            enabled: b.enabled,
+        })
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": account_json(&a) })),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,7 +101,12 @@ pub struct PasswordBody {
     pub password: String,
 }
 
-pub async fn set_password(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<PasswordBody>) -> Result<StatusCode, ApiError> {
+pub async fn set_password(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<PasswordBody>,
+) -> Result<StatusCode, ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
     let enc = svc.auth.cipher().encrypt_str(&b.password)?;
@@ -83,20 +114,30 @@ pub async fn set_password(State(s): State<AppState>, u: AuthUser, Path(pid): Pat
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn delete_account(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<StatusCode, ApiError> {
+pub async fn delete_account(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     u.require(Permission::MonitoringWrite)?;
     s.services()?.monitoring.delete_account(id(&pid)?).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn verify_account(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn verify_account(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
     let (account, enc) = svc.monitoring.account_credentials(id(&pid)?).await?;
     let password = svc.auth.cipher().decrypt_str(&enc)?;
     let creds = MailboxCredentials {
-        host: account.host, port: u16::try_from(account.port).unwrap_or(993),
-        username: account.username, password,
+        host: account.host,
+        port: u16::try_from(account.port).unwrap_or(993),
+        username: account.username,
+        password,
     };
     let ok = svc.mailbox_fetcher.verify(&creds).await.is_ok();
     Ok(Json(json!({ "data": { "verified": ok } })))
@@ -109,14 +150,28 @@ pub struct ProbeBody {
     pub subject: Option<String>,
 }
 
-pub async fn send_probe(State(s): State<AppState>, u: AuthUser, Json(b): Json<ProbeBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn send_probe(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<ProbeBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
     let token = format!("iris-{}", Uuid::new_v4().simple());
-    let subject = b.subject.unwrap_or_else(|| format!("iris inbox probe {token}"));
-    let probe = svc.monitoring.create_probe(id(&b.account_id)?, &subject, &token).await?;
-    svc.monitoring.record_event(probe.id, "sent", json!({ "token": token })).await?;
-    Ok((StatusCode::CREATED, Json(json!({ "data": probe_json(&probe) }))))
+    let subject = b
+        .subject
+        .unwrap_or_else(|| format!("iris inbox probe {token}"));
+    let probe = svc
+        .monitoring
+        .create_probe(id(&b.account_id)?, &subject, &token)
+        .await?;
+    svc.monitoring
+        .record_event(probe.id, "sent", json!({ "token": token }))
+        .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "data": probe_json(&probe) })),
+    ))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -126,28 +181,48 @@ pub struct ProbeQ {
     pub page_size: Option<u32>,
 }
 
-pub async fn list_probes(State(s): State<AppState>, u: AuthUser, Query(q): Query<ProbeQ>) -> Result<Json<Value>, ApiError> {
+pub async fn list_probes(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<ProbeQ>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MonitoringRead)?;
     let account_id = match q.account_id {
         Some(a) => Some(id(&a)?),
         None => None,
     };
-    let page = s.services()?.monitoring.list_probes(account_id, Pagination {
-        page: q.page.unwrap_or(1), page_size: q.page_size.unwrap_or(50),
-    }).await?;
+    let page = s
+        .services()?
+        .monitoring
+        .list_probes(
+            account_id,
+            Pagination {
+                page: q.page.unwrap_or(1),
+                page_size: q.page_size.unwrap_or(50),
+            },
+        )
+        .await?;
     Ok(Json(json!({
         "data": page.items.iter().map(probe_json).collect::<Vec<_>>(),
         "meta": { "total": page.total, "page": page.page, "page_size": page.page_size },
     })))
 }
 
-pub async fn probe_raw(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn probe_raw(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MonitoringRead)?;
     let raw = s.services()?.monitoring.probe_raw(id(&pid)?).await?;
     Ok(Json(json!({ "data": { "raw": raw } })))
 }
 
-pub async fn probe_events(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<Json<Value>, ApiError> {
+pub async fn probe_events(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MonitoringRead)?;
     let events = s.services()?.monitoring.list_events(id(&pid)?).await?;
     Ok(Json(json!({

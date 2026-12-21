@@ -17,15 +17,22 @@ fn decodes_verp_return_path() {
 fn classifies_common_bounces() {
     assert_eq!(classify_bounce("550 5.1.1 user unknown"), "BadMailbox");
     assert_eq!(classify_bounce("552 5.2.2 Mailbox full"), "QuotaIssues");
-    assert_eq!(classify_bounce("550 5.7.1 message blocked as spam"), "SpamBlock");
-    assert_eq!(classify_bounce("451 4.7.1 greylisted, try again"), "Transient");
+    assert_eq!(
+        classify_bounce("550 5.7.1 message blocked as spam"),
+        "SpamBlock"
+    );
+    assert_eq!(
+        classify_bounce("451 4.7.1 greylisted, try again"),
+        "Transient"
+    );
     assert!(classification_suppresses("BadMailbox"));
     assert!(!classification_suppresses("Transient"));
 }
 
 #[test]
 fn parses_arf_feedback() {
-    let raw = "Feedback-Type: abuse\nUser-Agent: SomeFBL/1.0\nOriginal-Rcpt-To: victim@example.com\n";
+    let raw =
+        "Feedback-Type: abuse\nUser-Agent: SomeFBL/1.0\nOriginal-Rcpt-To: victim@example.com\n";
     let r = parse_arf(raw);
     assert_eq!(r.feedback_type.as_deref(), Some("abuse"));
     assert_eq!(r.original_rcpt.as_deref(), Some("victim@example.com"));

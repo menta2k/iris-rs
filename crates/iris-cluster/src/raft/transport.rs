@@ -60,7 +60,8 @@ impl Signer {
     #[must_use]
     pub fn sign(&self, body: &[u8]) -> String {
         // `new_from_slice` accepts keys of any length and never errors for HMAC.
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
+        let mut mac =
+            <HmacSha256 as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
         mac.update(body);
         hex::encode(mac.finalize().into_bytes())
     }
@@ -71,7 +72,8 @@ impl Signer {
         let Ok(tag) = hex::decode(tag_hex) else {
             return false;
         };
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
+        let mut mac =
+            <HmacSha256 as Mac>::new_from_slice(&self.key).expect("HMAC accepts any key length");
         mac.update(body);
         mac.verify_slice(&tag).is_ok()
     }

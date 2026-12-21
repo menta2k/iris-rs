@@ -52,7 +52,15 @@ impl PolicyService {
         audit: Arc<dyn AuditRepository>,
         mta: Arc<dyn MtaAdapter>,
     ) -> Self {
-        Self { outbound, state, audit, mta, dkim: None, tls: None, inbound: None }
+        Self {
+            outbound,
+            state,
+            audit,
+            mta,
+            dkim: None,
+            tls: None,
+            inbound: None,
+        }
     }
 
     /// Attach deliverability repositories so DKIM signing + TLS policy render
@@ -99,7 +107,8 @@ impl PolicyService {
     pub async fn apply(&self, actor_email: &str) -> DomainResult<ApplyOutcome> {
         let rendered = self.preview().await?;
         if !rendered.is_valid() {
-            self.audit_apply(actor_email, false, &rendered, "lint failed").await;
+            self.audit_apply(actor_email, false, &rendered, "lint failed")
+                .await;
             return Err(DomainError::conflict(format!(
                 "policy failed lint; not applied ({} issue(s))",
                 rendered.lint_issues.len()
@@ -107,14 +116,21 @@ impl PolicyService {
         }
 
         let applied = self.state.get().await?;
-        let restart = applied.init_checksum.is_empty() || applied.init_checksum != rendered.init_checksum;
+        let restart =
+            applied.init_checksum.is_empty() || applied.init_checksum != rendered.init_checksum;
 
         let outcome = self.mta.apply_config(&rendered, restart).await?;
 
         self.state
-            .set(&rendered.content, &rendered.checksum, &rendered.init_checksum, actor_email)
+            .set(
+                &rendered.content,
+                &rendered.checksum,
+                &rendered.init_checksum,
+                actor_email,
+            )
             .await?;
-        self.audit_apply(actor_email, true, &rendered, &outcome.summary).await;
+        self.audit_apply(actor_email, true, &rendered, &outcome.summary)
+            .await;
         Ok(outcome)
     }
 
