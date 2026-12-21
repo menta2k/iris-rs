@@ -38,11 +38,17 @@ fn empty_snapshot_still_valid() {
 #[test]
 fn lint_rejects_broken_lua() {
     let issues = lint("kumo.on('init', function() return end"); // missing `end)`
-    assert!(!issues.is_empty(), "syntactically invalid Lua must produce issues");
+    assert!(
+        !issues.is_empty(),
+        "syntactically invalid Lua must produce issues"
+    );
 }
 
 #[test]
 fn lint_accepts_valid_lua() {
     let issues = lint("local x = 1\nreturn x\n");
-    assert!(issues.is_empty(), "valid Lua must lint clean, got {issues:?}");
+    assert!(
+        issues.is_empty(),
+        "valid Lua must lint clean, got {issues:?}"
+    );
 }

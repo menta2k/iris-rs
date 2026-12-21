@@ -44,7 +44,10 @@ pub fn generate() -> Result<GeneratedDkimKey, DomainError> {
         .map_err(|e| DomainError::internal(format!("dkim der: {e}")))?;
     let public_b64 = B64.encode(public_der.as_bytes());
 
-    Ok(GeneratedDkimKey { private_pem, public_b64 })
+    Ok(GeneratedDkimKey {
+        private_pem,
+        public_b64,
+    })
 }
 
 #[cfg(test)]
@@ -54,7 +57,11 @@ mod tests {
     #[test]
     fn generate_produces_pem_and_txt_record() {
         let key = generate().expect("generate dkim key");
-        assert!(key.private_pem.contains("PRIVATE KEY"), "pem: {}", key.private_pem);
+        assert!(
+            key.private_pem.contains("PRIVATE KEY"),
+            "pem: {}",
+            key.private_pem
+        );
         assert!(!key.public_b64.is_empty());
         let txt = key.txt_record();
         assert!(txt.contains("v=DKIM1"));

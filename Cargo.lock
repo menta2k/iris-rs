@@ -1563,6 +1563,7 @@ name = "iris"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "iris-acme",
  "iris-api",
@@ -1577,6 +1578,7 @@ dependencies = [
  "iris-redis",
  "iris-secrets",
  "iris-workers",
+ "sqlx",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -1602,6 +1604,7 @@ dependencies = [
  "hickory-resolver",
  "iris-acme",
  "iris-auth",
+ "iris-cluster",
  "iris-core",
  "iris-db",
  "iris-monitoring",
@@ -1642,6 +1645,7 @@ dependencies = [
 name = "iris-cluster"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "hex",
  "hmac",
@@ -1690,6 +1694,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "iris-auth",
+ "iris-cluster",
  "iris-core",
  "iris-redis",
  "iris-secrets",

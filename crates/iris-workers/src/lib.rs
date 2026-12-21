@@ -10,23 +10,23 @@ use async_trait::async_trait;
 use iris_core::DomainResult;
 use tokio::task::JoinHandle;
 
+pub mod acme;
 pub mod dmarc;
 pub mod dsn;
 pub mod errlog;
 pub mod fbl;
-pub mod acme;
 pub mod log_stream;
 pub mod monitoring;
 pub mod periodic;
 pub mod rspamd;
 pub mod service_control;
 
+pub use acme::{AcmeRenewer, AcmeRenewerWorker};
 pub use dmarc::{DmarcIngestor, DmarcWorker};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;
 pub use fbl::{FblIngestor, FblOutcome};
 pub use log_stream::{IngestSettings, Ingested, LogIngestor, LogStreamWorker, MailEventSink};
-pub use acme::{AcmeRenewer, AcmeRenewerWorker};
 pub use monitoring::{MonitoringReconciler, MonitoringWorker};
 pub use periodic::{PeriodicWorker, RetentionRunner};
 pub use rspamd::{RspamdIngestor, RspamdWorker};

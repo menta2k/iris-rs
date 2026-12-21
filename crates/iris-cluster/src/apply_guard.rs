@@ -10,6 +10,8 @@
 //! `config_state.epoch` column in production (task T033) and by an in-memory
 //! cell in unit tests — so the gate logic is testable without a database.
 
+use async_trait::async_trait;
+
 use crate::state::{Leadership, Term};
 use iris_core::DomainError;
 
@@ -17,20 +19,21 @@ use iris_core::DomainError;
 /// it does not move the stored epoch backwards (i.e. `new_epoch >= current`),
 /// persisting the maximum, and MUST report a rejection as `Ok(false)` — never an
 /// error — so the caller can distinguish "fenced" from "store failure".
-pub trait EpochStore {
+#[async_trait]
+pub trait EpochStore: Send + Sync {
     /// Compare-and-set: persist `new_epoch` iff it is `>= current`, keeping the
     /// maximum. Returns `Ok(true)` when accepted, `Ok(false)` when rejected as
     /// stale, `Err` on a store failure.
     ///
     /// # Errors
     /// Returns a dependency error if the underlying store cannot be read/written.
-    fn compare_and_set(&self, new_epoch: u64) -> Result<bool, DomainError>;
+    async fn compare_and_set(&self, new_epoch: u64) -> Result<bool, DomainError>;
 
     /// The currently stored epoch.
     ///
     /// # Errors
     /// Returns a dependency error if the store cannot be read.
-    fn current(&self) -> Result<u64, DomainError>;
+    async fn current(&self) -> Result<u64, DomainError>;
 }
 
 /// Outcome of a fenced apply attempt.
@@ -52,7 +55,7 @@ pub enum ApplyGate {
 /// # Errors
 /// Returns a dependency error only if the [`EpochStore`] itself fails; a stale
 /// token is reported as [`ApplyGate::Fenced`], not an error.
-pub fn gate_apply<L: Leadership + ?Sized, S: EpochStore + ?Sized>(
+pub async fn gate_apply<L: Leadership + ?Sized, S: EpochStore + ?Sized>(
     leadership: &L,
     store: &S,
 ) -> Result<ApplyGate, DomainError> {
@@ -61,7 +64,7 @@ pub fn gate_apply<L: Leadership + ?Sized, S: EpochStore + ?Sized>(
         return Ok(ApplyGate::NotLeader);
     }
     let token = st.term;
-    if store.compare_and_set(token.get())? {
+    if store.compare_and_set(token.get()).await? {
         Ok(ApplyGate::Granted(token))
     } else {
         Ok(ApplyGate::Fenced)

@@ -30,7 +30,10 @@ impl RedisInjectionAuthCache {
 
 #[async_trait]
 impl InjectionAuthCache for RedisInjectionAuthCache {
-    async fn get_by_username(&self, username: &str) -> Result<Option<CachedInjectionAuth>, DomainError> {
+    async fn get_by_username(
+        &self,
+        username: &str,
+    ) -> Result<Option<CachedInjectionAuth>, DomainError> {
         match self.cache.get(&format!("u:{username}")).await? {
             Some(s) => serde_json::from_str(&s)
                 .map(Some)
@@ -47,8 +50,12 @@ impl InjectionAuthCache for RedisInjectionAuthCache {
         let json = serde_json::to_string(entry)
             .map_err(|e| DomainError::dependency(format!("injauth encode: {e}")))?;
         // No TTL: the entry must outlast a Postgres outage; invalidation is explicit.
-        self.cache.set(&format!("u:{}", entry.username), &json, None).await?;
-        self.cache.set(&format!("i:{}", entry.id), &entry.username, None).await?;
+        self.cache
+            .set(&format!("u:{}", entry.username), &json, None)
+            .await?;
+        self.cache
+            .set(&format!("i:{}", entry.id), &entry.username, None)
+            .await?;
         Ok(())
     }
 

@@ -15,7 +15,11 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
         .map(|i| Listener {
             id: Uuid::nil(),
             name: format!("listener-{i:02}"),
-            kind: if i % 2 == 0 { "submission".into() } else { "inbound-mx".into() },
+            kind: if i % 2 == 0 {
+                "submission".into()
+            } else {
+                "inbound-mx".into()
+            },
             bind: "0.0.0.0".into(),
             port: 2500 + i,
             relay_allowlist: vec!["10.0.0.0/8".into()],
@@ -43,7 +47,10 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
         })
         .collect();
     let mut tls: Vec<TlsPolicyEntry> = (0..5)
-        .map(|i| TlsPolicyEntry { domain: format!("t{i}.example.com"), mode: "require".into() })
+        .map(|i| TlsPolicyEntry {
+            domain: format!("t{i}.example.com"),
+            mode: "require".into(),
+        })
         .collect();
     let mut inbound: Vec<InboundRouteEntry> = (0..4)
         .map(|i| InboundRouteEntry {
@@ -63,14 +70,20 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
     }
 
     ConfigSnapshot {
-        global: ResolvedGlobalSettings { bounce_domain: "bounce.example.com".into() },
+        global: ResolvedGlobalSettings {
+            bounce_domain: "bounce.example.com".into(),
+        },
         listeners,
         vmtas,
         vmta_groups: vec![VmtaGroup {
             id: Uuid::nil(),
             name: "pool-a".into(),
             enabled: true,
-            members: vec![VmtaGroupMember { vmta_id: Uuid::nil(), vmta_name: "vmta-00".into(), weight: 10 }],
+            members: vec![VmtaGroupMember {
+                vmta_id: Uuid::nil(),
+                vmta_name: "vmta-00".into(),
+                weight: 10,
+            }],
         }],
         routing_rules: vec![RoutingRule {
             id: Uuid::nil(),
@@ -95,10 +108,20 @@ fn rendering_is_order_independent_and_stable() {
     let a = render(&big_snapshot(false)).expect("render a");
     let b = render(&big_snapshot(true)).expect("render b");
 
-    assert_eq!(a.content, b.content, "reordered inputs must render byte-identically");
+    assert_eq!(
+        a.content, b.content,
+        "reordered inputs must render byte-identically"
+    );
     assert_eq!(a.checksum, b.checksum, "full checksums must match");
-    assert_eq!(a.init_checksum, b.init_checksum, "init-block checksums must match");
-    assert!(a.lint_issues.is_empty(), "golden snapshot must lint clean: {:?}", a.lint_issues);
+    assert_eq!(
+        a.init_checksum, b.init_checksum,
+        "init-block checksums must match"
+    );
+    assert!(
+        a.lint_issues.is_empty(),
+        "golden snapshot must lint clean: {:?}",
+        a.lint_issues
+    );
 
     // Stability: a second render of the same snapshot is identical.
     let c = render(&big_snapshot(false)).expect("render c");

@@ -48,8 +48,14 @@ fn input_order_does_not_change_output() {
     // Two snapshots with the same entities in different input order.
     let v1 = vmta("alpha");
     let v2 = vmta("bravo");
-    let snap_1 = ConfigSnapshot { vmtas: vec![v1.clone(), v2.clone()], ..Default::default() };
-    let snap_2 = ConfigSnapshot { vmtas: vec![v2, v1], ..Default::default() };
+    let snap_1 = ConfigSnapshot {
+        vmtas: vec![v1.clone(), v2.clone()],
+        ..Default::default()
+    };
+    let snap_2 = ConfigSnapshot {
+        vmtas: vec![v2, v1],
+        ..Default::default()
+    };
     assert_eq!(
         render(&snap_1).unwrap().checksum,
         render(&snap_2).unwrap().checksum,
@@ -61,8 +67,14 @@ fn input_order_does_not_change_output() {
 fn equal_priority_rules_render_stably() {
     let r1 = rule(100, "classA");
     let r2 = rule(100, "classB");
-    let snap_1 = ConfigSnapshot { routing_rules: vec![r1.clone(), r2.clone()], ..Default::default() };
-    let snap_2 = ConfigSnapshot { routing_rules: vec![r2, r1], ..Default::default() };
+    let snap_1 = ConfigSnapshot {
+        routing_rules: vec![r1.clone(), r2.clone()],
+        ..Default::default()
+    };
+    let snap_2 = ConfigSnapshot {
+        routing_rules: vec![r2, r1],
+        ..Default::default()
+    };
     assert_eq!(
         render(&snap_1).unwrap().checksum,
         render(&snap_2).unwrap().checksum,
@@ -74,7 +86,10 @@ fn equal_priority_rules_render_stably() {
 fn init_checksum_isolates_listener_changes() {
     use iris_core::entity::Listener;
     let base = ConfigSnapshot::default();
-    let with_vmta = ConfigSnapshot { vmtas: vec![vmta("x")], ..Default::default() };
+    let with_vmta = ConfigSnapshot {
+        vmtas: vec![vmta("x")],
+        ..Default::default()
+    };
     let with_listener = ConfigSnapshot {
         listeners: vec![Listener {
             id: Uuid::new_v4(),
@@ -96,10 +111,16 @@ fn init_checksum_isolates_listener_changes() {
 
     // A VMTA-only change alters the full checksum but NOT the init block.
     assert_ne!(base_r.checksum, vmta_r.checksum);
-    assert_eq!(base_r.init_checksum, vmta_r.init_checksum, "vmta change → reload, not restart");
+    assert_eq!(
+        base_r.init_checksum, vmta_r.init_checksum,
+        "vmta change → reload, not restart"
+    );
 
     // A listener change alters the init block (→ restart).
-    assert_ne!(base_r.init_checksum, listener_r.init_checksum, "listener change → restart");
+    assert_ne!(
+        base_r.init_checksum, listener_r.init_checksum,
+        "listener change → restart"
+    );
 }
 
 #[test]
@@ -115,8 +136,16 @@ fn group_member_order_is_stable() {
         }],
         ..Default::default()
     };
-    let m1 = VmtaGroupMember { vmta_id: vid1, vmta_name: "a".into(), weight: 1 };
-    let m2 = VmtaGroupMember { vmta_id: vid2, vmta_name: "b".into(), weight: 2 };
+    let m1 = VmtaGroupMember {
+        vmta_id: vid1,
+        vmta_name: "a".into(),
+        weight: 1,
+    };
+    let m2 = VmtaGroupMember {
+        vmta_id: vid2,
+        vmta_name: "b".into(),
+        weight: 2,
+    };
     assert_eq!(
         render(&mk(vec![m1.clone(), m2.clone()])).unwrap().checksum,
         render(&mk(vec![m2, m1])).unwrap().checksum,

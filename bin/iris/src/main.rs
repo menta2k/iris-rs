@@ -12,12 +12,13 @@ use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgConfigStateRepository, PgDkimRepository,
-    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository, PgDmarcRepository,
+    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
-    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository, PgMonitoringRepository,
-    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
-    PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
+    PgMonitoringRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
+    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
+    PgWorkerErrorRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
@@ -118,8 +119,10 @@ async fn main() -> anyhow::Result<()> {
     // Policy service (stub MTA until a live kumod adapter is wired in US7).
     let has_restart_hook =
         !cfg.kumomta.restart_command.is_empty() || !cfg.kumomta.restart_url.is_empty();
-    let mta: Arc<dyn iris_mta::MtaAdapter> =
-        Arc::new(StubMta::new(cfg.kumomta.config_path.clone(), has_restart_hook));
+    let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new(
+        cfg.kumomta.config_path.clone(),
+        has_restart_hook,
+    ));
     let policy = Arc::new(
         PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
             .with_deliverability(dkim.clone(), tls.clone())
@@ -209,6 +212,13 @@ async fn main() -> anyhow::Result<()> {
         cert_manager,
         notifier,
         injection,
+        leadership: leadership.clone(),
+        config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
+        buffer_probe: Arc::new(ClusterBufferProbe {
+            conn: redis_connect(&cfg).await.ok(),
+            pool: pool.clone(),
+        }),
+        cluster_enabled: cfg.cluster.enabled,
     };
     let state = AppState::with_services(
         cfg.auth.session_token_secret.clone(),
@@ -250,9 +260,7 @@ impl MailEventSink for SseMailSink {
 /// * enabled ⇒ start the openraft [`RaftNode`], spawn its authenticated RPC
 ///   server on `cluster.bind`, bootstrap membership (idempotent), and return its
 ///   [`Leadership`] handle. The returned `RaftNode` must be kept alive.
-async fn build_leadership(
-    cfg: &Config,
-) -> anyhow::Result<(Arc<dyn Leadership>, Option<RaftNode>)> {
+async fn build_leadership(cfg: &Config) -> anyhow::Result<(Arc<dyn Leadership>, Option<RaftNode>)> {
     if !cfg.cluster.enabled {
         let node_id = if cfg.cluster.node_id.trim().is_empty() {
             "iris-1".to_string()
@@ -284,6 +292,30 @@ async fn build_leadership(
 }
 
 /// Build a Redis connection URL from the configured address/password/db.
+/// Event-buffer probe (T028): Postgres liveness + the primary ingest stream's
+/// pending (unacked) depth. Best-effort — any failure reads as unreachable/zero.
+struct ClusterBufferProbe {
+    conn: Option<iris_redis::IrisConn>,
+    pool: sqlx::PgPool,
+}
+
+#[async_trait::async_trait]
+impl iris_api::BufferProbe for ClusterBufferProbe {
+    async fn status(&self) -> iris_api::BufferStatus {
+        let postgres_reachable = sqlx::query("SELECT 1").execute(&self.pool).await.is_ok();
+        let pending_count = match &self.conn {
+            Some(c) => iris_redis::streams::pending_count(c, "iris.mail.events", "iris")
+                .await
+                .unwrap_or(0),
+            None => 0,
+        };
+        iris_api::BufferStatus {
+            pending_count,
+            postgres_reachable,
+        }
+    }
+}
+
 fn redis_url(cfg: &Config) -> String {
     let r = &cfg.data.redis;
     if !cfg.kumomta.log_stream_redis_url.is_empty() {
@@ -345,13 +377,14 @@ async fn spawn_log_stream(
     } else {
         cfg.data.redis.consumer_name.clone()
     };
-    let consumer = match Consumer::connect(conn.clone(), "iris.mail.events", "iris", consumer_name).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("log-stream worker disabled: consumer group error ({e})");
-            return;
-        }
-    };
+    let consumer =
+        match Consumer::connect(conn.clone(), "iris.mail.events", "iris", consumer_name).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("log-stream worker disabled: consumer group error ({e})");
+                return;
+            }
+        };
     let suppressor = Arc::new(SuppressionCache::new(conn));
     let sink: Arc<dyn MailEventSink> = Arc::new(SseMailSink { events });
     let ingestor = LogIngestor::new(mail, suppressor, IngestSettings::default()).with_events(sink);

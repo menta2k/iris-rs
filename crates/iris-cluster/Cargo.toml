@@ -10,6 +10,7 @@ edition = "2021"
 [dependencies]
 iris-core = { workspace = true }
 iris-config = { workspace = true }
+async-trait = "0.1"
 
 # Raft node dependencies — only compiled with the `raft` feature.
 openraft = { workspace = true, optional = true }

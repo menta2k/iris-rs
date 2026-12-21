@@ -37,7 +37,9 @@ fn parse_timestamp(v: &Value) -> Option<DateTime<Utc>> {
         Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
             .ok()
             .map(|dt| dt.with_timezone(&Utc)),
-        Some(Value::Number(n)) => n.as_i64().and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
         _ => None,
     }
 }
@@ -70,11 +72,14 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
             str_field(v, "recipient").and_then(|r| r.split('@').nth(1).map(str::to_string))
         }),
         mailclass: str_field(v, "mailclass").or_else(|| str_field(v, "queue")),
-        classification: str_field(v, "bounce_classification").or_else(|| str_field(v, "classification")),
+        classification: str_field(v, "bounce_classification")
+            .or_else(|| str_field(v, "classification")),
         egress_source: str_field(v, "egress_source"),
         diagnostic: str_field(v, "diagnostic").or_else(|| str_field(v, "diag")),
         response: response_text(v),
-        next_attempt: v.get("next_attempt").and_then(|_| parse_at(v, "next_attempt")),
+        next_attempt: v
+            .get("next_attempt")
+            .and_then(|_| parse_at(v, "next_attempt")),
         occurred_at: parse_timestamp(v).unwrap_or_else(Utc::now),
     })
 }
@@ -84,7 +89,9 @@ fn parse_at(v: &Value, key: &str) -> Option<DateTime<Utc>> {
         Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
             .ok()
             .map(|dt| dt.with_timezone(&Utc)),
-        Some(Value::Number(n)) => n.as_i64().and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .and_then(|secs| Utc.timestamp_opt(secs, 0).single()),
         _ => None,
     }
 }

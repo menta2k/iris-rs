@@ -35,9 +35,17 @@ impl ServiceController {
     /// # Errors
     /// Validation error for an unknown command; propagates MTA + audit errors.
     pub async fn handle(&self, value: &Value) -> DomainResult<String> {
-        let command = value.get("command").and_then(Value::as_str)
+        let command = value
+            .get("command")
+            .and_then(Value::as_str)
             .ok_or_else(|| DomainError::validation("missing command"))?;
-        let queue = || value.get("queue").and_then(Value::as_str).unwrap_or_default().to_string();
+        let queue = || {
+            value
+                .get("queue")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
         let cmd = match command {
             "suspend_queue" => MtaCommand::SuspendQueue(queue()),
             "resume_queue" => MtaCommand::ResumeQueue(queue()),
@@ -46,16 +54,24 @@ impl ServiceController {
             other => return Err(DomainError::validation(format!("unknown command: {other}"))),
         };
         let summary = self.mta.execute(cmd).await?;
-        self.audit.record(NewAuditEntry {
-            actor_user_id: None,
-            actor_email: value.get("actor").and_then(Value::as_str).map(str::to_string),
-            action: format!("service-control:{command}"),
-            target_type: Some("queue".to_string()),
-            target_id: value.get("queue").and_then(Value::as_str).map(str::to_string),
-            success: true,
-            detail: serde_json::json!({ "summary": summary }),
-            request_id: None,
-        }).await?;
+        self.audit
+            .record(NewAuditEntry {
+                actor_user_id: None,
+                actor_email: value
+                    .get("actor")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                action: format!("service-control:{command}"),
+                target_type: Some("queue".to_string()),
+                target_id: value
+                    .get("queue")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                success: true,
+                detail: serde_json::json!({ "summary": summary }),
+                request_id: None,
+            })
+            .await?;
         Ok(summary)
     }
 }
@@ -68,14 +84,18 @@ pub struct ServiceControlWorker {
 
 impl std::fmt::Debug for ServiceControlWorker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServiceControlWorker").finish_non_exhaustive()
+        f.debug_struct("ServiceControlWorker")
+            .finish_non_exhaustive()
     }
 }
 
 impl ServiceControlWorker {
     #[must_use]
     pub fn new(consumer: Consumer, controller: ServiceController) -> Self {
-        Self { consumer, controller }
+        Self {
+            consumer,
+            controller,
+        }
     }
 }
 

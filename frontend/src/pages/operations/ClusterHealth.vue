@@ -1,0 +1,165 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { apiFetch, ApiError } from '../../services/http'
+import PageHeader from '../../components/PageHeader.vue'
+
+interface ClusterNode {
+  node_id: string
+  role: string
+  membership_status: string
+  healthy: boolean
+}
+interface ClusterStatus {
+  enabled: boolean
+  leader_id: string | null
+  term: number
+  has_quorum: boolean
+  nodes: ClusterNode[]
+}
+interface BufferBacklog {
+  pending_count: number
+  oldest_pending_age_seconds: number | null
+  draining: boolean
+  postgres_reachable: boolean
+  backpressure_active: boolean
+}
+
+const status = ref<ClusterStatus | null>(null)
+const buffer = ref<BufferBacklog | null>(null)
+const error = ref('')
+
+function messageOf(e: unknown): string {
+  if (e instanceof ApiError) return e.message
+  return e instanceof Error ? e.message : 'Unexpected error'
+}
+
+async function load(): Promise<void> {
+  error.value = ''
+  try {
+    const [s, b] = await Promise.all([
+      apiFetch<{ data: ClusterStatus }>('/cluster/status'),
+      apiFetch<{ data: BufferBacklog }>('/cluster/buffer'),
+    ])
+    status.value = s.data
+    buffer.value = b.data
+  } catch (e: unknown) {
+    error.value = messageOf(e)
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <section>
+    <PageHeader
+      title="Cluster Health"
+      description="Leadership, quorum and the event-sync backlog across the cluster. In single-node mode this node is its own permanent leader."
+    />
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <template v-if="status">
+      <p v-if="!status.enabled" class="banner banner-ok">
+        Single-node mode — clustering is disabled; this node is the permanent leader.
+      </p>
+
+      <div class="grid">
+        <div class="card stat">
+          <span class="label">Leader</span>
+          <span class="value mono">{{ status.leader_id ?? '—' }}</span>
+        </div>
+        <div class="card stat">
+          <span class="label">Term</span>
+          <span class="value mono">{{ status.term }}</span>
+        </div>
+        <div class="card stat">
+          <span class="label">Quorum</span>
+          <span :class="['badge', status.has_quorum ? 'badge-ok' : 'badge-bad']">
+            {{ status.has_quorum ? 'present' : 'lost' }}
+          </span>
+        </div>
+      </div>
+
+      <h3 class="section">Nodes</h3>
+      <div class="card table-card">
+        <table>
+          <thead>
+            <tr>
+              <th>Node</th>
+              <th>Role</th>
+              <th>Membership</th>
+              <th>Health</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="n in status.nodes" :key="n.node_id">
+              <td class="mono">{{ n.node_id }}</td>
+              <td>
+                <span :class="['badge', n.role === 'leader' ? 'badge-ok' : 'badge-off']">{{ n.role }}</span>
+              </td>
+              <td>{{ n.membership_status }}</td>
+              <td>
+                <span :class="['badge', n.healthy ? 'badge-ok' : 'badge-bad']">{{ n.healthy ? 'healthy' : 'down' }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3 class="section">Event buffer</h3>
+      <div v-if="buffer" class="grid">
+        <div class="card stat">
+          <span class="label">Pending events</span>
+          <span class="value mono">{{ buffer.pending_count.toLocaleString() }}</span>
+        </div>
+        <div class="card stat">
+          <span class="label">Database</span>
+          <span :class="['badge', buffer.postgres_reachable ? 'badge-ok' : 'badge-bad']">
+            {{ buffer.postgres_reachable ? 'reachable' : 'unreachable' }}
+          </span>
+        </div>
+        <div class="card stat">
+          <span class="label">State</span>
+          <span
+            :class="['badge', buffer.backpressure_active ? 'badge-warn' : buffer.draining ? 'badge-ok' : 'badge-off']"
+          >
+            {{ buffer.backpressure_active ? 'backpressure' : buffer.draining ? 'draining' : 'idle' }}
+          </span>
+        </div>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+.stat {
+  display: grid;
+  gap: 0.4rem;
+}
+.label {
+  color: var(--color-ink-soft);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.section {
+  margin: 1.75rem 0 0.9rem;
+}
+.table-card {
+  padding: 0;
+  overflow: hidden;
+}
+.table-card :deep(th),
+.table-card :deep(td) {
+  padding-left: 1.25rem;
+}
+</style>

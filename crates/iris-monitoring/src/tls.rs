@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use iris_core::{DomainError, DomainResult};
 use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
-use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 
 /// Open a validated TLS connection to `host:port`.

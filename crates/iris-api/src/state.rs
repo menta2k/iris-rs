@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use iris_auth::AuthService;
 use iris_core::{
-    AuditRepository, BounceRuleRepository, DkimRepository, DmarcRepository, DomainError,
-    AcmeRepository, ClassificationRepository, DashboardRepository, EventProcessorRepository,
+    AcmeRepository, AuditRepository, BounceRuleRepository, ClassificationRepository,
+    DashboardRepository, DkimRepository, DmarcRepository, DomainError, EventProcessorRepository,
     FeedbackRepository, GlobalSettingsRepository, InboundRepository, InjectionRepository,
     MailRecordRepository, MonitorRepository, MonitoringRepository, Notifier, OutboundRepository,
     RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,
@@ -49,6 +49,14 @@ pub struct Services {
     pub notifier: Arc<dyn Notifier>,
     // US8 injection
     pub injection: Arc<dyn InjectionRepository>,
+    // 002-cluster-ha: leadership view (config-apply gate + cluster health).
+    pub leadership: Arc<dyn iris_cluster::Leadership>,
+    /// Fenced config-apply epoch (compare-and-set; research D4).
+    pub config_epoch: Arc<dyn iris_cluster::EpochStore>,
+    /// Event-buffer + Postgres-liveness probe for /cluster/buffer (T028).
+    pub buffer_probe: Arc<dyn crate::buffer::BufferProbe>,
+    /// Whether clustering is enabled (false ⇒ single-node permanent-leader shim).
+    pub cluster_enabled: bool,
 }
 
 impl std::fmt::Debug for Services {

@@ -15,7 +15,8 @@ fn environment() -> Environment<'static> {
     // `lstrip_blocks`/`trim_blocks` keep the output stable and readable.
     env.set_lstrip_blocks(true);
     env.set_trim_blocks(true);
-    env.add_template("policy", TEMPLATE).expect("policy template compiles");
+    env.add_template("policy", TEMPLATE)
+        .expect("policy template compiles");
     env
 }
 

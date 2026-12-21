@@ -25,7 +25,8 @@ pub struct CachingInjectionRepository {
 
 impl std::fmt::Debug for CachingInjectionRepository {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CachingInjectionRepository").finish_non_exhaustive()
+        f.debug_struct("CachingInjectionRepository")
+            .finish_non_exhaustive()
     }
 }
 

@@ -39,7 +39,6 @@ pub struct RaftNode {
     signer: Signer,
     /// u64 id → member (self + peers), for id↔name mapping and initialization.
     members: Arc<BTreeMap<RaftNodeId, Member>>,
-    this_id: RaftNodeId,
     this_name: String,
     store: RedbStore,
 }
@@ -65,20 +64,26 @@ fn base_url(addr: &str) -> String {
 
 /// Parse `cluster.peers` (`name@addr`) plus this node into the member map.
 /// If this node's id is absent from `peers`, it is added using `bind`'s address.
-fn build_members(cfg: &ClusterConfig) -> Result<(RaftNodeId, String, BTreeMap<RaftNodeId, Member>), DomainError> {
+fn build_members(
+    cfg: &ClusterConfig,
+) -> Result<(RaftNodeId, String, BTreeMap<RaftNodeId, Member>), DomainError> {
     let this_name = cfg.node_id.trim().to_string();
     if this_name.is_empty() {
-        return Err(DomainError::validation("cluster.node_id is required for the Raft node"));
+        return Err(DomainError::validation(
+            "cluster.node_id is required for the Raft node",
+        ));
     }
     let mut members = BTreeMap::new();
     for peer in &cfg.peers {
-        let (name, addr) = peer
-            .split_once('@')
-            .ok_or_else(|| DomainError::validation(format!("cluster peer '{peer}' must be 'node_id@host:port'")))?;
+        let (name, addr) = peer.split_once('@').ok_or_else(|| {
+            DomainError::validation(format!("cluster peer '{peer}' must be 'node_id@host:port'"))
+        })?;
         let name = name.trim();
         let addr = addr.trim();
         if name.is_empty() || addr.is_empty() {
-            return Err(DomainError::validation(format!("cluster peer '{peer}' has an empty id or address")));
+            return Err(DomainError::validation(format!(
+                "cluster peer '{peer}' has an empty id or address"
+            )));
         }
         members.insert(
             node_key(name),
@@ -132,11 +137,37 @@ impl RaftNode {
         .await
         .map_err(|e| DomainError::dependency(format!("raft startup failed: {e}")))?;
 
+        // Observe leadership changes (US3 T036 / observability): emit a
+        // structured log on every leader or term transition. Detached task,
+        // lives for the process; stops when the metrics channel closes.
+        {
+            let mut rx = raft.metrics();
+            let name = this_name.clone();
+            tokio::spawn(async move {
+                let mut last: (Option<RaftNodeId>, u64) = (None, 0);
+                loop {
+                    let (leader, term, state) = {
+                        let m = rx.borrow_and_update();
+                        (m.current_leader, m.current_term, m.state)
+                    };
+                    if (leader, term) != last {
+                        tracing::info!(
+                            node = %name, term, ?leader, ?state,
+                            "cluster leadership changed"
+                        );
+                        last = (leader, term);
+                    }
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
         Ok(Self {
             raft,
             signer,
             members: Arc::new(members),
-            this_id,
             this_name,
             store,
         })
@@ -183,7 +214,6 @@ impl RaftNode {
         Arc::new(RaftLeadership {
             raft: self.raft.clone(),
             members: self.members.clone(),
-            this_id: self.this_id,
             this_name: self.this_name.clone(),
         })
     }
@@ -218,21 +248,23 @@ impl RaftNode {
 pub struct RaftLeadership {
     raft: Raft<TypeConfig>,
     members: Arc<BTreeMap<RaftNodeId, Member>>,
-    this_id: RaftNodeId,
     this_name: String,
 }
 
 impl std::fmt::Debug for RaftLeadership {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RaftLeadership").field("this", &self.this_name).finish_non_exhaustive()
+        f.debug_struct("RaftLeadership")
+            .field("this", &self.this_name)
+            .finish_non_exhaustive()
     }
 }
 
 impl RaftLeadership {
     fn name_of(&self, id: RaftNodeId) -> NodeId {
-        self.members
-            .get(&id)
-            .map_or_else(|| NodeId::new(id.to_string()), |m| NodeId::new(m.name.clone()))
+        self.members.get(&id).map_or_else(
+            || NodeId::new(id.to_string()),
+            |m| NodeId::new(m.name.clone()),
+        )
     }
 }
 
@@ -246,11 +278,14 @@ impl Leadership for RaftLeadership {
             _ => Role::Follower,
         };
         let leader_id = m.current_leader.map(|id| self.name_of(id));
-        // A node is the quorum-backed leader iff openraft reports it as Leader and
-        // names itself the current leader. openraft steps a leader down once it can
-        // no longer reach a quorum, so this is a safe split-brain guard; the epoch
-        // CAS in `apply_guard` is the authoritative fence on top.
-        let has_quorum = role == Role::Leader && m.current_leader == Some(self.this_id);
+        // Quorum = the cluster currently has a leader. openraft only reports a
+        // current_leader while a majority is reachable (it steps a leader down
+        // once it can't reach quorum), so this is true on every node of a healthy
+        // cluster — including followers — and false during an election or on the
+        // minority side of a partition. `is_leader()` additionally requires
+        // role==Leader, and the epoch CAS in `apply_guard` is the authoritative
+        // fence on top, so widening quorum here does not weaken the apply gate.
+        let has_quorum = m.current_leader.is_some();
         LeadershipState {
             node_id: NodeId::new(self.this_name.clone()),
             role,

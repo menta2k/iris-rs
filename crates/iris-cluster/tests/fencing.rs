@@ -2,31 +2,39 @@
 //! only the quorum-backed leader applies, and that a stale (older-term) leader
 //! is fenced by the epoch compare-and-set.
 
-use std::cell::Cell;
+use std::sync::Mutex;
 
-use iris_cluster::{gate_apply, ApplyGate, EpochStore, Leadership, LeadershipState, NodeId, Role, Term};
+use async_trait::async_trait;
+use iris_cluster::{
+    gate_apply, ApplyGate, EpochStore, Leadership, LeadershipState, NodeId, Role, Term,
+};
 use iris_core::DomainError;
 
 /// In-memory stand-in for the `config_state.epoch` fenced commit point.
+/// `Mutex` (not `Cell`) so it is `Sync` for the async trait's `Send` futures.
 struct MemEpoch {
-    cur: Cell<u64>,
+    cur: Mutex<u64>,
 }
 impl MemEpoch {
     fn new(start: u64) -> Self {
-        Self { cur: Cell::new(start) }
+        Self {
+            cur: Mutex::new(start),
+        }
     }
 }
+#[async_trait]
 impl EpochStore for MemEpoch {
-    fn compare_and_set(&self, new_epoch: u64) -> Result<bool, DomainError> {
-        if new_epoch >= self.cur.get() {
-            self.cur.set(new_epoch);
+    async fn compare_and_set(&self, new_epoch: u64) -> Result<bool, DomainError> {
+        let mut cur = self.cur.lock().unwrap();
+        if new_epoch >= *cur {
+            *cur = new_epoch;
             Ok(true)
         } else {
             Ok(false)
         }
     }
-    fn current(&self) -> Result<u64, DomainError> {
-        Ok(self.cur.get())
+    async fn current(&self) -> Result<u64, DomainError> {
+        Ok(*self.cur.lock().unwrap())
     }
 }
 
@@ -48,42 +56,82 @@ impl Leadership for FakeLeader {
     }
 }
 
-#[test]
-fn quorum_leader_is_granted_and_advances_epoch() {
+#[tokio::test]
+async fn quorum_leader_is_granted_and_advances_epoch() {
     let store = MemEpoch::new(0);
-    let lead = FakeLeader { role: Role::Leader, term: Term::new(5), has_quorum: true };
-    assert_eq!(gate_apply(&lead, &store).unwrap(), ApplyGate::Granted(Term::new(5)));
-    assert_eq!(store.current().unwrap(), 5);
+    let lead = FakeLeader {
+        role: Role::Leader,
+        term: Term::new(5),
+        has_quorum: true,
+    };
+    assert_eq!(
+        gate_apply(&lead, &store).await.unwrap(),
+        ApplyGate::Granted(Term::new(5))
+    );
+    assert_eq!(store.current().await.unwrap(), 5);
 }
 
-#[test]
-fn non_leader_is_refused() {
+#[tokio::test]
+async fn non_leader_is_refused() {
     let store = MemEpoch::new(0);
-    let follower = FakeLeader { role: Role::Follower, term: Term::new(5), has_quorum: true };
-    assert_eq!(gate_apply(&follower, &store).unwrap(), ApplyGate::NotLeader);
-    assert_eq!(store.current().unwrap(), 0, "a refused apply must not touch the epoch");
+    let follower = FakeLeader {
+        role: Role::Follower,
+        term: Term::new(5),
+        has_quorum: true,
+    };
+    assert_eq!(
+        gate_apply(&follower, &store).await.unwrap(),
+        ApplyGate::NotLeader
+    );
+    assert_eq!(
+        store.current().await.unwrap(),
+        0,
+        "a refused apply must not touch the epoch"
+    );
 }
 
-#[test]
-fn leader_without_quorum_is_refused() {
+#[tokio::test]
+async fn leader_without_quorum_is_refused() {
     let store = MemEpoch::new(0);
-    let lead = FakeLeader { role: Role::Leader, term: Term::new(5), has_quorum: false };
-    assert_eq!(gate_apply(&lead, &store).unwrap(), ApplyGate::NotLeader);
+    let lead = FakeLeader {
+        role: Role::Leader,
+        term: Term::new(5),
+        has_quorum: false,
+    };
+    assert_eq!(
+        gate_apply(&lead, &store).await.unwrap(),
+        ApplyGate::NotLeader
+    );
 }
 
-#[test]
-fn stale_leader_is_fenced() {
+#[tokio::test]
+async fn stale_leader_is_fenced() {
     // The cluster has advanced to term 5 (store at 5). A deposed leader still
     // running at term 3 must be fenced.
     let store = MemEpoch::new(5);
-    let stale = FakeLeader { role: Role::Leader, term: Term::new(3), has_quorum: true };
-    assert_eq!(gate_apply(&stale, &store).unwrap(), ApplyGate::Fenced);
-    assert_eq!(store.current().unwrap(), 5, "a fenced apply must not move the epoch back");
+    let stale = FakeLeader {
+        role: Role::Leader,
+        term: Term::new(3),
+        has_quorum: true,
+    };
+    assert_eq!(gate_apply(&stale, &store).await.unwrap(), ApplyGate::Fenced);
+    assert_eq!(
+        store.current().await.unwrap(),
+        5,
+        "a fenced apply must not move the epoch back"
+    );
 }
 
-#[test]
-fn same_term_reapply_is_allowed() {
+#[tokio::test]
+async fn same_term_reapply_is_allowed() {
     let store = MemEpoch::new(5);
-    let lead = FakeLeader { role: Role::Leader, term: Term::new(5), has_quorum: true };
-    assert_eq!(gate_apply(&lead, &store).unwrap(), ApplyGate::Granted(Term::new(5)));
+    let lead = FakeLeader {
+        role: Role::Leader,
+        term: Term::new(5),
+        has_quorum: true,
+    };
+    assert_eq!(
+        gate_apply(&lead, &store).await.unwrap(),
+        ApplyGate::Granted(Term::new(5))
+    );
 }

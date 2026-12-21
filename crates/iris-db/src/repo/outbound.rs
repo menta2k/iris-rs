@@ -124,9 +124,18 @@ impl OutboundRepository for PgOutboundRepository {
             "UPDATE listeners SET name=$2, kind=$3, bind=$4, port=$5, relay_allowlist=$6,
              role=$7, tls_mode=$8, enabled=$9, updated_at=now() WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(&n.name).bind(&n.kind).bind(&n.bind).bind(n.port)
-        .bind(&n.relay_allowlist).bind(&n.role).bind(&n.tls_mode).bind(n.enabled)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(&n.name)
+        .bind(&n.kind)
+        .bind(&n.bind)
+        .bind(n.port)
+        .bind(&n.relay_allowlist)
+        .bind(&n.role)
+        .bind(&n.tls_mode)
+        .bind(n.enabled)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("listener not found"))?;
         Ok(row_to_listener(&r))
     }
@@ -134,7 +143,9 @@ impl OutboundRepository for PgOutboundRepository {
     // ---- VMTAs ----
     async fn list_vmtas(&self) -> DomainResult<Vec<Vmta>> {
         let rows = sqlx::query("SELECT * FROM vmtas ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_vmta).collect())
     }
 
@@ -143,9 +154,15 @@ impl OutboundRepository for PgOutboundRepository {
             "INSERT INTO vmtas (name, ip_address, ehlo_domain, tls_mode, egress_identity, enabled)
              VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
         )
-        .bind(&n.name).bind(&n.ip_address).bind(&n.ehlo_domain).bind(&n.tls_mode)
-        .bind(&n.egress_identity).bind(n.enabled)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(&n.name)
+        .bind(&n.ip_address)
+        .bind(&n.ehlo_domain)
+        .bind(&n.tls_mode)
+        .bind(&n.egress_identity)
+        .bind(n.enabled)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_vmta(&r))
     }
 
@@ -154,9 +171,16 @@ impl OutboundRepository for PgOutboundRepository {
             "UPDATE vmtas SET name=$2, ip_address=$3, ehlo_domain=$4, tls_mode=$5,
              egress_identity=$6, enabled=$7, updated_at=now() WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(&n.name).bind(&n.ip_address).bind(&n.ehlo_domain).bind(&n.tls_mode)
-        .bind(&n.egress_identity).bind(n.enabled)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(&n.name)
+        .bind(&n.ip_address)
+        .bind(&n.ehlo_domain)
+        .bind(&n.tls_mode)
+        .bind(&n.egress_identity)
+        .bind(n.enabled)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("vmta not found"))?;
         Ok(row_to_vmta(&r))
     }
@@ -164,7 +188,9 @@ impl OutboundRepository for PgOutboundRepository {
     // ---- VMTA groups ----
     async fn list_vmta_groups(&self) -> DomainResult<Vec<VmtaGroup>> {
         let groups = sqlx::query("SELECT * FROM vmta_groups ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         let mut out = Vec::with_capacity(groups.len());
         for g in &groups {
             let id: Uuid = g.get("id");
@@ -173,16 +199,22 @@ impl OutboundRepository for PgOutboundRepository {
                  FROM vmta_group_members m JOIN vmtas v ON v.id = m.vmta_id
                  WHERE m.group_id = $1 ORDER BY v.name",
             )
-            .bind(id).fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
             out.push(VmtaGroup {
                 id,
                 name: g.get("name"),
                 enabled: g.get("enabled"),
-                members: members.iter().map(|m| VmtaGroupMember {
-                    vmta_id: m.get("vmta_id"),
-                    vmta_name: m.get("vmta_name"),
-                    weight: m.get("weight"),
-                }).collect(),
+                members: members
+                    .iter()
+                    .map(|m| VmtaGroupMember {
+                        vmta_id: m.get("vmta_id"),
+                        vmta_name: m.get("vmta_name"),
+                        weight: m.get("weight"),
+                    })
+                    .collect(),
             });
         }
         Ok(out)
@@ -190,14 +222,24 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn create_vmta_group(&self, n: NewVmtaGroup) -> DomainResult<VmtaGroup> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        let row = sqlx::query("INSERT INTO vmta_groups (name, enabled) VALUES ($1,$2) RETURNING id")
-            .bind(&n.name).bind(n.enabled)
-            .fetch_one(&mut *tx).await.map_err(map_sqlx)?;
+        let row =
+            sqlx::query("INSERT INTO vmta_groups (name, enabled) VALUES ($1,$2) RETURNING id")
+                .bind(&n.name)
+                .bind(n.enabled)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(map_sqlx)?;
         let id: Uuid = row.get("id");
         for (vmta_id, weight) in &n.members {
-            sqlx::query("INSERT INTO vmta_group_members (group_id, vmta_id, weight) VALUES ($1,$2,$3)")
-                .bind(id).bind(vmta_id).bind(weight)
-                .execute(&mut *tx).await.map_err(map_sqlx)?;
+            sqlx::query(
+                "INSERT INTO vmta_group_members (group_id, vmta_id, weight) VALUES ($1,$2,$3)",
+            )
+            .bind(id)
+            .bind(vmta_id)
+            .bind(weight)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx)?;
         }
         tx.commit().await.map_err(map_sqlx)?;
         self.get_group(id).await
@@ -205,18 +247,32 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn update_vmta_group(&self, id: Uuid, n: NewVmtaGroup) -> DomainResult<VmtaGroup> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        let res = sqlx::query("UPDATE vmta_groups SET name=$2, enabled=$3, updated_at=now() WHERE id=$1")
-            .bind(id).bind(&n.name).bind(n.enabled)
-            .execute(&mut *tx).await.map_err(map_sqlx)?;
+        let res =
+            sqlx::query("UPDATE vmta_groups SET name=$2, enabled=$3, updated_at=now() WHERE id=$1")
+                .bind(id)
+                .bind(&n.name)
+                .bind(n.enabled)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx)?;
         if res.rows_affected() == 0 {
             return Err(DomainError::not_found("vmta group not found"));
         }
         sqlx::query("DELETE FROM vmta_group_members WHERE group_id=$1")
-            .bind(id).execute(&mut *tx).await.map_err(map_sqlx)?;
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx)?;
         for (vmta_id, weight) in &n.members {
-            sqlx::query("INSERT INTO vmta_group_members (group_id, vmta_id, weight) VALUES ($1,$2,$3)")
-                .bind(id).bind(vmta_id).bind(weight)
-                .execute(&mut *tx).await.map_err(map_sqlx)?;
+            sqlx::query(
+                "INSERT INTO vmta_group_members (group_id, vmta_id, weight) VALUES ($1,$2,$3)",
+            )
+            .bind(id)
+            .bind(vmta_id)
+            .bind(weight)
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx)?;
         }
         tx.commit().await.map_err(map_sqlx)?;
         self.get_group(id).await
@@ -225,7 +281,9 @@ impl OutboundRepository for PgOutboundRepository {
     // ---- Routing rules ----
     async fn list_routing_rules(&self) -> DomainResult<Vec<RoutingRule>> {
         let rows = sqlx::query("SELECT * FROM routing_rules ORDER BY priority, id")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_routing).collect())
     }
 
@@ -235,9 +293,17 @@ impl OutboundRepository for PgOutboundRepository {
              match_sender_ip, mailclass, egress_pool, enabled)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
         )
-        .bind(n.priority).bind(&n.match_header).bind(&n.match_conditions).bind(&n.match_recipient)
-        .bind(&n.match_sender_ip).bind(&n.mailclass).bind(&n.egress_pool).bind(n.enabled)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(n.priority)
+        .bind(&n.match_header)
+        .bind(&n.match_conditions)
+        .bind(&n.match_recipient)
+        .bind(&n.match_sender_ip)
+        .bind(&n.mailclass)
+        .bind(&n.egress_pool)
+        .bind(n.enabled)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_routing(&r))
     }
 
@@ -247,9 +313,18 @@ impl OutboundRepository for PgOutboundRepository {
              match_recipient=$5, match_sender_ip=$6, mailclass=$7, egress_pool=$8, enabled=$9,
              updated_at=now() WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(n.priority).bind(&n.match_header).bind(&n.match_conditions)
-        .bind(&n.match_recipient).bind(&n.match_sender_ip).bind(&n.mailclass).bind(&n.egress_pool).bind(n.enabled)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(n.priority)
+        .bind(&n.match_header)
+        .bind(&n.match_conditions)
+        .bind(&n.match_recipient)
+        .bind(&n.match_sender_ip)
+        .bind(&n.mailclass)
+        .bind(&n.egress_pool)
+        .bind(n.enabled)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("routing rule not found"))?;
         Ok(row_to_routing(&r))
     }
@@ -257,7 +332,9 @@ impl OutboundRepository for PgOutboundRepository {
     // ---- Warmup ----
     async fn list_warmup(&self) -> DomainResult<Vec<WarmupSchedule>> {
         let rows = sqlx::query("SELECT * FROM warmup_schedules ORDER BY created_at")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_warmup).collect())
     }
 
@@ -266,8 +343,14 @@ impl OutboundRepository for PgOutboundRepository {
             "INSERT INTO warmup_schedules (vmta_id, ip, curve, status, stage)
              VALUES ($1,$2,$3,$4,$5) RETURNING *",
         )
-        .bind(n.vmta_id).bind(&n.ip).bind(&n.curve).bind(&n.status).bind(n.stage)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(n.vmta_id)
+        .bind(&n.ip)
+        .bind(&n.curve)
+        .bind(&n.status)
+        .bind(n.stage)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_warmup(&r))
     }
 
@@ -276,8 +359,15 @@ impl OutboundRepository for PgOutboundRepository {
             "UPDATE warmup_schedules SET vmta_id=$2, ip=$3, curve=$4, status=$5, stage=$6,
              updated_at=now() WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(n.vmta_id).bind(&n.ip).bind(&n.curve).bind(&n.status).bind(n.stage)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(n.vmta_id)
+        .bind(&n.ip)
+        .bind(&n.curve)
+        .bind(&n.status)
+        .bind(n.stage)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("warmup schedule not found"))?;
         Ok(row_to_warmup(&r))
     }
@@ -286,8 +376,11 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "UPDATE warmup_schedules SET status=$2, updated_at=now() WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(status)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(status)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("warmup schedule not found"))?;
         Ok(row_to_warmup(&r))
     }
@@ -295,7 +388,9 @@ impl OutboundRepository for PgOutboundRepository {
     // ---- Blueprints ----
     async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>> {
         let rows = sqlx::query("SELECT * FROM delivery_blueprints ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_blueprint).collect())
     }
 
@@ -303,8 +398,12 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "INSERT INTO delivery_blueprints (name, content, status) VALUES ($1,$2,$3) RETURNING *",
         )
-        .bind(&n.name).bind(&n.content).bind(&n.status)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(&n.name)
+        .bind(&n.content)
+        .bind(&n.status)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_blueprint(&r))
     }
 
@@ -313,8 +412,13 @@ impl OutboundRepository for PgOutboundRepository {
             "UPDATE delivery_blueprints SET name=$2, content=$3, status=$4, updated_at=now()
              WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(&n.name).bind(&n.content).bind(&n.status)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(&n.name)
+        .bind(&n.content)
+        .bind(&n.status)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("blueprint not found"))?;
         Ok(row_to_blueprint(&r))
     }
@@ -322,7 +426,9 @@ impl OutboundRepository for PgOutboundRepository {
     // ---- Automation ----
     async fn list_automation(&self) -> DomainResult<Vec<AutomationRule>> {
         let rows = sqlx::query("SELECT * FROM automation_rules ORDER BY name")
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
         Ok(rows.iter().map(row_to_automation).collect())
     }
 
@@ -330,18 +436,31 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "INSERT INTO automation_rules (name, rule, status) VALUES ($1,$2,$3) RETURNING *",
         )
-        .bind(&n.name).bind(&n.rule).bind(&n.status)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(&n.name)
+        .bind(&n.rule)
+        .bind(&n.status)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_automation(&r))
     }
 
-    async fn update_automation(&self, id: Uuid, n: NewAutomationRule) -> DomainResult<AutomationRule> {
+    async fn update_automation(
+        &self,
+        id: Uuid,
+        n: NewAutomationRule,
+    ) -> DomainResult<AutomationRule> {
         let r = sqlx::query(
             "UPDATE automation_rules SET name=$2, rule=$3, status=$4, updated_at=now()
              WHERE id=$1 RETURNING *",
         )
-        .bind(id).bind(&n.name).bind(&n.rule).bind(&n.status)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
+        .bind(id)
+        .bind(&n.name)
+        .bind(&n.rule)
+        .bind(&n.status)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("automation rule not found"))?;
         Ok(row_to_automation(&r))
     }

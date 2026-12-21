@@ -26,11 +26,19 @@ pub fn decode_verp(return_path: &str) -> Option<String> {
 #[must_use]
 pub fn classify_bounce(text: &str) -> &'static str {
     let t = text.to_ascii_lowercase();
-    if t.contains("5.1.1") || t.contains("user unknown") || t.contains("no such user") || t.contains("does not exist") {
+    if t.contains("5.1.1")
+        || t.contains("user unknown")
+        || t.contains("no such user")
+        || t.contains("does not exist")
+    {
         "BadMailbox"
     } else if t.contains("5.2.2") || t.contains("quota") || t.contains("mailbox full") {
         "QuotaIssues"
-    } else if t.contains("spam") || t.contains("blocked") || t.contains("blacklist") || t.contains("5.7.1") {
+    } else if t.contains("spam")
+        || t.contains("blocked")
+        || t.contains("blacklist")
+        || t.contains("5.7.1")
+    {
         "SpamBlock"
     } else if t.contains("4.") || t.contains("timed out") || t.contains("temporar") {
         "Transient"
@@ -133,7 +141,11 @@ pub fn parse_dmarc_xml(xml: &str) -> Result<DmarcReport, crate::error::DomainErr
                 apply_dmarc_field(&path, &text, &mut report, cur_record.as_mut());
             }
             Ok(Event::Eof) => break,
-            Err(e) => return Err(crate::error::DomainError::validation(format!("dmarc xml: {e}"))),
+            Err(e) => {
+                return Err(crate::error::DomainError::validation(format!(
+                    "dmarc xml: {e}"
+                )))
+            }
             _ => {}
         }
         buf.clear();

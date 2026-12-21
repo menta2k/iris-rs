@@ -22,7 +22,11 @@ struct RecordingMta {
 }
 #[async_trait]
 impl MtaAdapter for RecordingMta {
-    async fn apply_config(&self, _: &iris_core::RenderedPolicy, _: bool) -> DomainResult<ApplyOutcome> {
+    async fn apply_config(
+        &self,
+        _: &iris_core::RenderedPolicy,
+        _: bool,
+    ) -> DomainResult<ApplyOutcome> {
         Err(DomainError::internal("unused"))
     }
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
@@ -41,7 +45,10 @@ impl AuditRepository for RecordingAudit {
         self.entries.lock().unwrap().push(entry.action);
         Ok(())
     }
-    async fn list(&self, _: iris_core::Pagination) -> DomainResult<iris_core::Page<iris_core::AuditRecord>> {
+    async fn list(
+        &self,
+        _: iris_core::Pagination,
+    ) -> DomainResult<iris_core::Page<iris_core::AuditRecord>> {
         Err(DomainError::internal("unused"))
     }
 }
@@ -52,14 +59,25 @@ async fn service_controller_executes_and_audits() {
     let audit = Arc::new(RecordingAudit::default());
     let controller = ServiceController::new(mta.clone(), audit.clone());
 
-    controller.handle(&serde_json::json!({ "command": "suspend_queue", "queue": "q1" })).await.unwrap();
-    controller.handle(&serde_json::json!({ "command": "restart_service" })).await.unwrap();
-    assert!(controller.handle(&serde_json::json!({ "command": "nope" })).await.is_err());
+    controller
+        .handle(&serde_json::json!({ "command": "suspend_queue", "queue": "q1" }))
+        .await
+        .unwrap();
+    controller
+        .handle(&serde_json::json!({ "command": "restart_service" }))
+        .await
+        .unwrap();
+    assert!(controller
+        .handle(&serde_json::json!({ "command": "nope" }))
+        .await
+        .is_err());
 
     assert_eq!(mta.commands.lock().unwrap().len(), 2);
     let actions = audit.entries.lock().unwrap();
     assert!(actions.iter().any(|a| a == "service-control:suspend_queue"));
-    assert!(actions.iter().any(|a| a == "service-control:restart_service"));
+    assert!(actions
+        .iter()
+        .any(|a| a == "service-control:restart_service"));
 }
 
 // ---- acme-renewer ----
@@ -70,10 +88,20 @@ struct FakeAcme {
 }
 #[async_trait]
 impl AcmeRepository for FakeAcme {
-    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>> { Ok(self.certs.lock().unwrap().clone()) }
-    async fn request(&self, _: &str) -> DomainResult<AcmeCertificate> { Err(DomainError::internal("x")) }
-    async fn delete(&self, _: Uuid) -> DomainResult<()> { Ok(()) }
-    async fn record_issued(&self, domain: &str, expires_at: chrono::DateTime<Utc>) -> DomainResult<()> {
+    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>> {
+        Ok(self.certs.lock().unwrap().clone())
+    }
+    async fn request(&self, _: &str) -> DomainResult<AcmeCertificate> {
+        Err(DomainError::internal("x"))
+    }
+    async fn delete(&self, _: Uuid) -> DomainResult<()> {
+        Ok(())
+    }
+    async fn record_issued(
+        &self,
+        domain: &str,
+        expires_at: chrono::DateTime<Utc>,
+    ) -> DomainResult<()> {
         self.issued.lock().unwrap().push(domain.to_string());
         let mut certs = self.certs.lock().unwrap();
         if let Some(c) = certs.iter_mut().find(|c| c.domain == domain) {
@@ -82,10 +110,18 @@ impl AcmeRepository for FakeAcme {
         }
         Ok(())
     }
-    async fn expiring_before(&self, before: chrono::DateTime<Utc>) -> DomainResult<Vec<AcmeCertificate>> {
-        Ok(self.certs.lock().unwrap().iter()
+    async fn expiring_before(
+        &self,
+        before: chrono::DateTime<Utc>,
+    ) -> DomainResult<Vec<AcmeCertificate>> {
+        Ok(self
+            .certs
+            .lock()
+            .unwrap()
+            .iter()
             .filter(|c| c.status == "active" && c.expires_at.is_some_and(|e| e < before))
-            .cloned().collect())
+            .cloned()
+            .collect())
     }
 }
 
@@ -95,14 +131,27 @@ async fn acme_renewer_renews_expiring() {
     let later = Utc::now() + Duration::days(60);
     let repo = Arc::new(FakeAcme {
         certs: Mutex::new(vec![
-            AcmeCertificate { id: Uuid::new_v4(), domain: "a.example".into(), status: "active".into(), expires_at: Some(soon) },
-            AcmeCertificate { id: Uuid::new_v4(), domain: "b.example".into(), status: "active".into(), expires_at: Some(later) },
+            AcmeCertificate {
+                id: Uuid::new_v4(),
+                domain: "a.example".into(),
+                status: "active".into(),
+                expires_at: Some(soon),
+            },
+            AcmeCertificate {
+                id: Uuid::new_v4(),
+                domain: "b.example".into(),
+                status: "active".into(),
+                expires_at: Some(later),
+            },
         ]),
         issued: Mutex::new(vec![]),
     });
     let renewer = AcmeRenewer::new(repo.clone(), Arc::new(StubCertManager::default()), 30);
     let renewed = renewer.renew_due().await.unwrap();
-    assert_eq!(renewed, 1, "only the cert expiring within 30 days is renewed");
+    assert_eq!(
+        renewed, 1,
+        "only the cert expiring within 30 days is renewed"
+    );
     assert_eq!(repo.issued.lock().unwrap().as_slice(), ["a.example"]);
 }
 
@@ -119,16 +168,22 @@ struct FakeRetention {
 }
 #[async_trait]
 impl RetentionRepository for FakeRetention {
-    async fn list(&self) -> DomainResult<Vec<RetentionPolicy>> { Ok(self.policies.clone()) }
-    async fn upsert(&self, _: &str, _: i32, _: i32) -> DomainResult<RetentionPolicy> { Err(DomainError::internal("x")) }
+    async fn list(&self) -> DomainResult<Vec<RetentionPolicy>> {
+        Ok(self.policies.clone())
+    }
+    async fn upsert(&self, _: &str, _: i32, _: i32) -> DomainResult<RetentionPolicy> {
+        Err(DomainError::internal("x"))
+    }
 }
 
 #[tokio::test]
 async fn retention_runner_plans_statements() {
     let repo = Arc::new(FakeRetention {
         policies: vec![RetentionPolicy {
-            id: Uuid::new_v4(), table_name: "mail_records".into(),
-            compress_after_days: 7, drop_after_days: 90,
+            id: Uuid::new_v4(),
+            table_name: "mail_records".into(),
+            compress_after_days: 7,
+            drop_after_days: 90,
         }],
     });
     let stmts = RetentionRunner::new(repo).plan().await.unwrap();

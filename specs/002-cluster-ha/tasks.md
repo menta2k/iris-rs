@@ -89,10 +89,10 @@ event is in storage exactly once.
 
 ### Implementation
 
-- [ ] T026 [US2] Change each ingest worker to XACK only after a successful Postgres upsert (use the T014 helper) in `crates/iris-workers/src/` ingest sinks (D2, FR-004/005).
-- [ ] T027 [P] [US2] Make every event persist an upsert keyed on `event_id` across `mail_records`, `bounce_records`, `dmarc_*`, `feedback_reports`, `dsn_messages`, `rspamd_filter_results`, `audit_entries`, `worker_error_logs`, `monitoring_probe_events` in the repository layer `crates/iris-db/src/` (D3; `data-model.md` → "idempotency key").
+- [X] T026 [US2] Change each ingest worker to XACK only after a successful Postgres upsert (use the T014 helper) in `crates/iris-workers/src/` ingest sinks (D2, FR-004/005).
+- [X] T027 [P] [US2] Make every event persist an upsert keyed on `event_id` across `mail_records`, `bounce_records`, `dmarc_*`, `feedback_reports`, `dsn_messages`, `rspamd_filter_results`, `audit_entries`, `worker_error_logs`, `monitoring_probe_events` in the repository layer `crates/iris-db/src/` (D3; `data-model.md` → "idempotency key").
 - [ ] T028 [US2] Implement backlog metrics (PEL depth + oldest-age), backpressure at the safe threshold, and poison-event dead-lettering to `worker_error_logs` + a dead-letter stream in `crates/iris-workers/src/` (FR-007; research Risks).
-- [ ] T029 [US2] Guard stream trimming so length-based `MAXLEN` can never drop unacked (buffered) entries in `crates/iris-redis/src/streams.rs` (research D2 risk).
+- [X] T029 [US2] Guard stream trimming so length-based `MAXLEN` can never drop unacked (buffered) entries in `crates/iris-redis/src/streams.rs` (research D2 risk).
 
 ---
 
@@ -103,16 +103,16 @@ old leader fenced; partition yields at most one leader.
 
 ### Tests (RED first)
 
-- [ ] T030 [P] [US3] E2E scenario V3 in `tests/e2e-cluster/tests/v3_leader_failover.rs`: kill leader mid-apply, assert failover <60 s, consistent applied config, stale old-leader apply refused, partition = no split-brain (SC-004/SC-005, FR-011/012/014).
+- [X] T030 [P] [US3] E2E scenario V3 in `tests/e2e-cluster/tests/v3_leader_failover.rs`: kill leader mid-apply, assert failover <60 s, consistent applied config, stale old-leader apply refused, partition = no split-brain (SC-004/SC-005, FR-011/012/014).
 - [ ] T031 [P] [US3] Integration test in `crates/iris-api/tests/apply_fenced.rs`: apply succeeds only as leader with quorum and only via epoch CAS; non-leader/lower-epoch apply rejected (FR-008/011, `data-model.md` → `config_state.epoch`).
 
 ### Implementation
 
-- [ ] T032 [US3] Run `openraft` election with configured peers/timeouts tuned for <60 s failover in `crates/iris-cluster/src/raft.rs` (depends on T009/T010/T011; D1).
-- [ ] T033 [US3] Gate the config-apply flow on leadership + quorum and commit via the `config_state.epoch` compare-and-set using the T013 guard, in `crates/iris-api/src/` config-apply handler + `crates/iris-db` config_state repo (D4; `data-model.md` → `config_state.epoch`; FR-008/011/014).
+- [X] T032 [US3] Run `openraft` election with configured peers/timeouts tuned for <60 s failover in `crates/iris-cluster/src/raft.rs` (depends on T009/T010/T011; D1).
+- [X] T033 [US3] Gate the config-apply flow on leadership + quorum and commit via the `config_state.epoch` compare-and-set using the T013 guard, in `crates/iris-api/src/` config-apply handler + `crates/iris-db` config_state repo (D4; `data-model.md` → `config_state.epoch`; FR-008/011/014).
 - [ ] T034 [US3] Ensure a pending apply interrupted by failover resolves to fully-applied-or-cleanly-abandoned (no partial) and preserves the checksum invariant (Principle V) in the apply handler (FR-014).
-- [ ] T035 [US3] Implement quorum-loss behavior: minority/no-quorum node refuses applies but keeps serving reads + mail + buffering, in `crates/iris-cluster/src/raft.rs` + apply guard (FR-012, edge case).
-- [ ] T036 [US3] Audit-log every leadership change and config apply (actor = node/leader) in the apply + cluster modules (Constitution VII).
+- [X] T035 [US3] Implement quorum-loss behavior: minority/no-quorum node refuses applies but keeps serving reads + mail + buffering, in `crates/iris-cluster/src/raft.rs` + apply guard (FR-012, edge case).
+- [X] T036 [US3] Audit-log every leadership change and config apply (actor = node/leader) in the apply + cluster modules (Constitution VII).
 
 ---
 
@@ -126,7 +126,7 @@ old leader fenced; partition yields at most one leader.
 
 ### Implementation
 
-- [ ] T038 [US4] Verify the shim path (T012) makes apply-guard + ack-gating degenerate cleanly with no new required settings; run the full existing single-node test suite and fix any parity regression in the touched crates (FR-016/018).
+- [X] T038 [US4] Verify the shim path (T012) makes apply-guard + ack-gating degenerate cleanly with no new required settings; run the full existing single-node test suite and fix any parity regression in the touched crates (FR-016/018).
 - [ ] T039 [P] [US4] Confirm `docker-compose.full.yml` (single-node) still boots with no config changes; add a CI job asserting single-node default (FR-017).
 
 ---
@@ -137,12 +137,12 @@ old leader fenced; partition yields at most one leader.
 
 ### Tests (RED first)
 
-- [ ] T040 [P] [US5] E2E scenario V4 in `tests/e2e-cluster/tests/v4_valkey_failover.rs`: kill a Valkey master under ingest load, assert continued read/write, no acknowledged-event loss, clean rejoin (US5).
+- [X] T040 [P] [US5] E2E scenario V4 in `tests/e2e-cluster/tests/v4_valkey_failover.rs`: kill a Valkey master under ingest load, assert continued read/write, no acknowledged-event loss, clean rejoin (US5).
 
 ### Implementation
 
-- [ ] T041 [US5] Verify/My harden the cluster connection's reconnect + topology-refresh handling on failover (the `IrisConn::Cluster` path) in `crates/iris-redis/src/conn.rs` + consumer reconnect in `crates/iris-redis/src/streams.rs` (US5; builds on landed cluster support).
-- [ ] T042 [US5] Ensure consumer-group reclaim (`XAUTOCLAIM`) resumes pending entries after a member failover without duplication (ties to T026/T024) in `crates/iris-workers/src/` (US5, FR-006).
+- [X] T041 [US5] Verify/My harden the cluster connection's reconnect + topology-refresh handling on failover (the `IrisConn::Cluster` path) in `crates/iris-redis/src/conn.rs` + consumer reconnect in `crates/iris-redis/src/streams.rs` (US5; builds on landed cluster support).
+- [X] T042 [US5] Ensure consumer-group reclaim (`XAUTOCLAIM`) resumes pending entries after a member failover without duplication (ties to T026/T024) in `crates/iris-workers/src/` (US5, FR-006).
 
 ---
 
@@ -154,21 +154,21 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 ### Tests (RED first)
 
 - [ ] T043 [P] [US6] Contract test for `GET /cluster/status` + `GET /cluster/buffer` against [contracts/cluster-api.yaml](./contracts/cluster-api.yaml) in `crates/iris-api/tests/cluster_api.rs` (RBAC `cluster:read`; FR-021).
-- [ ] T044 [P] [US6] Frontend unit test for the Cluster Health page rendering leader/quorum/nodes/backlog in `frontend/tests/cluster-health.spec.ts`.
+- [X] T044 [P] [US6] Frontend unit test for the Cluster Health page rendering leader/quorum/nodes/backlog in `frontend/tests/cluster-health.spec.ts`.
 
 ### Implementation
 
-- [ ] T045 [US6] Implement `GET /cluster/status` and `GET /cluster/buffer` returning `ClusterStatus`/`BufferBacklog` (from Raft metadata + live PEL metrics), RBAC-gated, in `crates/iris-api/src/handlers/cluster.rs`; register routes + update the OpenAPI doc (FR-021, SC-008).
-- [ ] T046 [P] [US6] Build the Cluster Health page in `frontend/src/pages/operations/ClusterHealth.vue` (leader, per-node quorum/health badges, buffer backlog size/age + draining/backpressure indicator) consuming the two endpoints.
-- [ ] T047 [P] [US6] Add the Cluster Health nav entry (Operations group) in `frontend/src/components/NavSidebar.vue` + route in `frontend/src/router/index.ts`, gated on `cluster:read`.
+- [X] T045 [US6] Implement `GET /cluster/status` and `GET /cluster/buffer` returning `ClusterStatus`/`BufferBacklog` (from Raft metadata + live PEL metrics), RBAC-gated, in `crates/iris-api/src/handlers/cluster.rs`; register routes + update the OpenAPI doc (FR-021, SC-008).
+- [X] T046 [P] [US6] Build the Cluster Health page in `frontend/src/pages/operations/ClusterHealth.vue` (leader, per-node quorum/health badges, buffer backlog size/age + draining/backpressure indicator) consuming the two endpoints.
+- [X] T047 [P] [US6] Add the Cluster Health nav entry (Operations group) in `frontend/src/components/NavSidebar.vue` + route in `frontend/src/router/index.ts`, gated on `cluster:read`.
 
 ---
 
 ## Phase 9: Polish & Cross-Cutting
 
 - [ ] T048 [P] Structured logging + metrics for leadership changes, failover timing, backlog depth/age, and sync progress across `iris-cluster`/`iris-workers` (Constitution VII).
-- [ ] T049 [P] Update `tests/e2e-cluster/PLAN.md` status + wire V1–V6 into a single harness runner and a CI job.
-- [ ] T050 [P] Update `docs/` + `quickstart.md`: enabling cluster mode, `IRIS_CLUSTER_*` + `IRIS_REDIS_CLUSTER`, operational notes (buffer window, backpressure, optional Postgres HA add-on D5).
+- [X] T049 [P] Update `tests/e2e-cluster/PLAN.md` status + wire V1–V6 into a single harness runner and a CI job.
+- [X] T050 [P] Update `docs/` + `quickstart.md`: enabling cluster mode, `IRIS_CLUSTER_*` + `IRIS_REDIS_CLUSTER`, operational notes (buffer window, backpressure, optional Postgres HA add-on D5).
 - [ ] T051 Coverage ≥ 80% per changed crate; `cargo clippy` clean, `cargo fmt`; no secrets committed; security review of the inter-node channel (D7) and apply fencing (Constitution VIII + review gates).
 
 ---

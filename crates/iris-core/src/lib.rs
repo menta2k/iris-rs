@@ -12,16 +12,16 @@ pub mod permission;
 pub mod repo;
 pub mod snapshot;
 
-pub use entity::{
-    AcmeCertificate, AutomationRule, BounceRule, DeliveryBlueprint, DkimDomain, DmarcRecord,
-    DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings,
-    InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount, MonitoringProbe,
-    ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult, SubjectClassification, SuppressionEntry,
-    TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember, WarmupSchedule, WorkerError,
-};
 pub use deliverability::{
     classification_suppresses, classify_bounce, decode_verp, decompress_report, parse_arf,
     parse_dmarc_xml, ArfReport,
+};
+pub use entity::{
+    AcmeCertificate, AutomationRule, BounceRule, DeliveryBlueprint, DkimDomain, DmarcRecord,
+    DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings,
+    InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
+    MonitoringProbe, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult, SubjectClassification,
+    SuppressionEntry, TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember, WarmupSchedule, WorkerError,
 };
 pub use error::{DomainError, DomainResult, ErrorKind};
 pub use logrecord::{is_hard_bounce, parse_record};
@@ -32,13 +32,13 @@ pub use repo::{
     AcmeRepository, AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository,
     ClassificationRepository, ConfigStateRepository, DashboardRepository, DashboardSummary,
     DkimRepository, DmarcRepository, EventProcessorRepository, FeedbackRepository,
-    GlobalSettingsRepository, InboundRepository, MailRecordFilter, MailRecordRepository,
-    InjectionRepository, MonitorRepository, MonitoringRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
-    NewDkimDomain, NewInboundRoute, NewListener, NewMailRecord, NewMonitoringAccount,
-    NewInjectionCredential, NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup, NewWarmupSchedule,
-    OutboundRepository, RetentionRepository, RoleRecord, RoleRepository, RspamdRepository,
-    SuppressionRepository, Suppressor, TlsPolicyRepository, UserCredentials, UserRecord,
-    UserRepository, UserUpdate, WorkerErrorRepository,
+    GlobalSettingsRepository, InboundRepository, InjectionRepository, MailRecordFilter,
+    MailRecordRepository, MonitorRepository, MonitoringRepository, NewAuditEntry,
+    NewAutomationRule, NewBlueprint, NewDkimDomain, NewInboundRoute, NewInjectionCredential,
+    NewListener, NewMailRecord, NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser,
+    NewVmta, NewVmtaGroup, NewWarmupSchedule, OutboundRepository, RetentionRepository, RoleRecord,
+    RoleRepository, RspamdRepository, SuppressionRepository, Suppressor, TlsPolicyRepository,
+    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
 };
 pub use snapshot::{
     ConfigSnapshot, DkimSigner, InboundRouteEntry, RenderedPolicy, ResolvedGlobalSettings,

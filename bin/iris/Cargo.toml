@@ -21,6 +21,8 @@ iris-workers = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-acme = { workspace = true }
 axum = { workspace = true }
+sqlx = { workspace = true }
+async-trait = "0.1"
 tokio = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

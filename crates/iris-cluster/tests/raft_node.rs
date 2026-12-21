@@ -17,7 +17,10 @@ fn unique_data_dir(tag: &str) -> std::path::PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    std::env::temp_dir().join(format!("iris-cluster-test-{tag}-{}-{nanos}", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "iris-cluster-test-{tag}-{}-{nanos}",
+        std::process::id()
+    ))
 }
 
 fn single_node_config(data_dir: &std::path::Path) -> ClusterConfig {
@@ -48,7 +51,10 @@ async fn single_node_elects_itself_and_reports_leadership() {
         if lead.is_leader() {
             break;
         }
-        assert!(Instant::now() < deadline, "node did not become leader within 15s");
+        assert!(
+            Instant::now() < deadline,
+            "node did not become leader within 15s"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
@@ -84,7 +90,9 @@ async fn store_reopens_after_restart() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     // Reopen the same data dir: the embedded store survives the restart.
-    let node2 = RaftNode::start(&cfg).await.expect("node restarts on existing store");
+    let node2 = RaftNode::start(&cfg)
+        .await
+        .expect("node restarts on existing store");
     assert!(node2.store().log_len().is_ok());
     node2.shutdown().await.expect("graceful shutdown");
 

@@ -29,10 +29,15 @@ fn cred_json(c: &iris_core::InjectionCredential) -> Value {
 
 // ---- Admin CRUD ----
 
-pub async fn list_credentials(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+pub async fn list_credentials(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::InjectionRead)?;
     let items = s.services()?.injection.list().await?;
-    Ok(Json(json!({ "data": items.iter().map(cred_json).collect::<Vec<_>>() })))
+    Ok(Json(
+        json!({ "data": items.iter().map(cred_json).collect::<Vec<_>>() }),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,15 +48,27 @@ pub struct CredentialBody {
     #[serde(default = "default_max")]
     pub max_recipients: i32,
 }
-fn default_max() -> i32 { 1000 }
+fn default_max() -> i32 {
+    1000
+}
 
-pub async fn create_credential(State(s): State<AppState>, u: AuthUser, Json(b): Json<CredentialBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn create_credential(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<CredentialBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::InjectionWrite)?;
     let svc = s.services()?;
     let password_enc = svc.auth.cipher().encrypt_str(&b.password)?;
-    let c = svc.injection.create(NewInjectionCredential {
-        name: b.name, username: b.username, password_enc, max_recipients: b.max_recipients,
-    }).await?;
+    let c = svc
+        .injection
+        .create(NewInjectionCredential {
+            name: b.name,
+            username: b.username,
+            password_enc,
+            max_recipients: b.max_recipients,
+        })
+        .await?;
     Ok((StatusCode::CREATED, Json(json!({ "data": cred_json(&c) }))))
 }
 
@@ -60,7 +77,12 @@ pub struct PasswordBody {
     pub password: String,
 }
 
-pub async fn set_password(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<PasswordBody>) -> Result<StatusCode, ApiError> {
+pub async fn set_password(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<PasswordBody>,
+) -> Result<StatusCode, ApiError> {
     u.require(Permission::InjectionWrite)?;
     let svc = s.services()?;
     let enc = svc.auth.cipher().encrypt_str(&b.password)?;
@@ -73,13 +95,26 @@ pub struct EnabledBody {
     pub enabled: bool,
 }
 
-pub async fn set_enabled(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>, Json(b): Json<EnabledBody>) -> Result<Json<Value>, ApiError> {
+pub async fn set_enabled(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+    Json(b): Json<EnabledBody>,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::InjectionWrite)?;
-    let c = s.services()?.injection.set_enabled(id(&pid)?, b.enabled).await?;
+    let c = s
+        .services()?
+        .injection
+        .set_enabled(id(&pid)?, b.enabled)
+        .await?;
     Ok(Json(json!({ "data": cred_json(&c) })))
 }
 
-pub async fn delete_credential(State(s): State<AppState>, u: AuthUser, Path(pid): Path<String>) -> Result<StatusCode, ApiError> {
+pub async fn delete_credential(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(pid): Path<String>,
+) -> Result<StatusCode, ApiError> {
     u.require(Permission::InjectionWrite)?;
     s.services()?.injection.delete(id(&pid)?).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -102,9 +137,15 @@ pub struct InjectBody {
 /// Authenticate a managed credential and enqueue the message. This endpoint is
 /// NOT behind the RBAC session — it authenticates the injection credential
 /// itself (spec FR-044). Invalid/disabled credentials are rejected 401.
-pub async fn inject(State(s): State<AppState>, Json(b): Json<InjectBody>) -> Result<(StatusCode, Json<Value>), ApiError> {
+pub async fn inject(
+    State(s): State<AppState>,
+    Json(b): Json<InjectBody>,
+) -> Result<(StatusCode, Json<Value>), ApiError> {
     let svc = s.services()?;
-    let material = svc.injection.auth_material(&b.username).await?
+    let material = svc
+        .injection
+        .auth_material(&b.username)
+        .await?
         .ok_or_else(|| DomainError::unauthenticated("invalid credentials"))?;
     if !material.credential.enabled {
         return Err(DomainError::unauthenticated("credential disabled").into());
@@ -123,7 +164,10 @@ pub async fn inject(State(s): State<AppState>, Json(b): Json<InjectBody>) -> Res
         recipients = b.recipients.len(),
         "injection accepted"
     );
-    Ok((StatusCode::ACCEPTED, Json(json!({
-        "data": { "accepted": true, "recipients": b.recipients.len() }
-    }))))
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "data": { "accepted": true, "recipients": b.recipients.len() }
+        })),
+    ))
 }

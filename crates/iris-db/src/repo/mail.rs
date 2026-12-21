@@ -73,7 +73,11 @@ impl MailRecordRepository for PgMailRepository {
         Ok(res.rows_affected() > 0)
     }
 
-    async fn list(&self, filter: MailRecordFilter, page: Pagination) -> DomainResult<Page<MailRecord>> {
+    async fn list(
+        &self,
+        filter: MailRecordFilter,
+        page: Pagination,
+    ) -> DomainResult<Page<MailRecord>> {
         let p = page.clamped();
         // Null-coalesced filter binds keep the query static and injection-safe.
         const WHERE: &str = "WHERE ($1::text IS NULL OR type = $1)

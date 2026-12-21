@@ -21,6 +21,35 @@ fn map_err(e: redis::RedisError) -> DomainError {
     DomainError::dependency(format!("redis stream: {e}"))
 }
 
+/// Total pending (unacked) entries for a consumer group on a stream — the depth
+/// of the durable event buffer (spec 002-cluster-ha US2/US6, T028). Uses the
+/// XPENDING summary. A not-yet-created group (`NOGROUP`) means nothing pending,
+/// so it returns 0; other Redis errors propagate.
+///
+/// # Errors
+/// Returns a dependency error if the XPENDING command fails for any reason other
+/// than the group not existing yet.
+pub async fn pending_count(conn: &IrisConn, stream: &str, group: &str) -> Result<u64, DomainError> {
+    // XPENDING <stream> <group> summary: (count, min-id, max-id, [[consumer,count]]).
+    type XPendingSummary = (
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<Vec<(String, i64)>>,
+    );
+    let mut c = conn.clone();
+    let out: redis::RedisResult<XPendingSummary> = redis::cmd("XPENDING")
+        .arg(stream)
+        .arg(group)
+        .query_async(&mut c)
+        .await;
+    match out {
+        Ok((count, ..)) => Ok(u64::try_from(count).unwrap_or(0)),
+        Err(e) if e.code() == Some("NOGROUP") => Ok(0),
+        Err(e) => Err(map_err(e)),
+    }
+}
+
 /// Produces entries onto a stream.
 #[derive(Clone)]
 pub struct StreamProducer {

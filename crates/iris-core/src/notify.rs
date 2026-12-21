@@ -38,7 +38,10 @@ impl Notifier for StubNotifier {
         if to.is_empty() {
             return Err(crate::DomainError::validation("recipient required"));
         }
-        self.sent.lock().expect("notifier mutex").push((to.to_string(), subject.to_string()));
+        self.sent
+            .lock()
+            .expect("notifier mutex")
+            .push((to.to_string(), subject.to_string()));
         Ok(format!("stub: queued test notification to {to}"))
     }
 }
@@ -50,9 +53,15 @@ mod tests {
     #[tokio::test]
     async fn stub_records_sends_and_rejects_empty_recipient() {
         let n = StubNotifier::new();
-        let summary = n.send_test("ops@example.com", "subject", "body").await.unwrap();
+        let summary = n
+            .send_test("ops@example.com", "subject", "body")
+            .await
+            .unwrap();
         assert!(summary.contains("ops@example.com"));
-        assert_eq!(n.sent(), vec![("ops@example.com".to_string(), "subject".to_string())]);
+        assert_eq!(
+            n.sent(),
+            vec![("ops@example.com".to_string(), "subject".to_string())]
+        );
         assert!(n.send_test("", "s", "b").await.is_err());
     }
 }

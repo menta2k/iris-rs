@@ -38,9 +38,17 @@ impl RspamdIngestor {
             .and_then(Value::as_str)
             .ok_or_else(|| DomainError::validation("rspamd result missing message_id"))?;
         let score = value.get("score").and_then(Value::as_f64).unwrap_or(0.0);
-        let action = value.get("action").and_then(Value::as_str).unwrap_or("no action");
-        let symbols = value.get("symbols").cloned().unwrap_or_else(|| serde_json::json!({}));
-        self.results.record(message_id, score, action, symbols).await
+        let action = value
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("no action");
+        let symbols = value
+            .get("symbols")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        self.results
+            .record(message_id, score, action, symbols)
+            .await
     }
 }
 
@@ -71,21 +79,29 @@ impl Worker for RspamdWorker {
     async fn run(&self) -> DomainResult<()> {
         loop {
             let batch = self.consumer.read(64, 5_000).await?;
+            // Ack-gating (US2 / research D2): ack on success or on unparseable
+            // "poison"; a transient failure (e.g. Postgres down) stays pending.
             let mut done = Vec::with_capacity(batch.len());
             for msg in batch {
-                if let Some(raw) = msg.fields.get("result") {
-                    match serde_json::from_str::<Value>(raw) {
-                        Ok(v) => {
-                            if let Err(e) = self.ingestor.ingest(&v).await {
-                                tracing::warn!(id = %msg.id, "rspamd ingest failed: {e}");
+                match msg.fields.get("result") {
+                    Some(raw) => match serde_json::from_str::<Value>(raw) {
+                        Ok(v) => match self.ingestor.ingest(&v).await {
+                            Ok(()) => done.push(msg.id),
+                            Err(e) => {
+                                tracing::warn!(id = %msg.id, "rspamd ingest failed, leaving pending for retry: {e}")
                             }
+                        },
+                        Err(e) => {
+                            tracing::warn!(id = %msg.id, "bad rspamd json, acking as poison: {e}");
+                            done.push(msg.id);
                         }
-                        Err(e) => tracing::warn!(id = %msg.id, "bad rspamd json: {e}"),
-                    }
+                    },
+                    None => done.push(msg.id),
                 }
-                done.push(msg.id);
             }
-            self.consumer.ack(&done).await?;
+            if !done.is_empty() {
+                self.consumer.ack(&done).await?;
+            }
         }
     }
 }
