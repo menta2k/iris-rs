@@ -92,7 +92,7 @@ event is in storage exactly once.
 - [X] T026 [US2] Change each ingest worker to XACK only after a successful Postgres upsert (use the T014 helper) in `crates/iris-workers/src/` ingest sinks (D2, FR-004/005).
 - [X] T027 [P] [US2] Make every event persist an upsert keyed on `event_id` across `mail_records`, `bounce_records`, `dmarc_*`, `feedback_reports`, `dsn_messages`, `rspamd_filter_results`, `audit_entries`, `worker_error_logs`, `monitoring_probe_events` in the repository layer `crates/iris-db/src/` (D3; `data-model.md` → "idempotency key").
 - [ ] T028 [US2] Implement backlog metrics (PEL depth + oldest-age), backpressure at the safe threshold, and poison-event dead-lettering to `worker_error_logs` + a dead-letter stream in `crates/iris-workers/src/` (FR-007; research Risks).
-- [ ] T029 [US2] Guard stream trimming so length-based `MAXLEN` can never drop unacked (buffered) entries in `crates/iris-redis/src/streams.rs` (research D2 risk).
+- [X] T029 [US2] Guard stream trimming so length-based `MAXLEN` can never drop unacked (buffered) entries in `crates/iris-redis/src/streams.rs` (research D2 risk).
 
 ---
 
@@ -108,7 +108,7 @@ old leader fenced; partition yields at most one leader.
 
 ### Implementation
 
-- [ ] T032 [US3] Run `openraft` election with configured peers/timeouts tuned for <60 s failover in `crates/iris-cluster/src/raft.rs` (depends on T009/T010/T011; D1).
+- [X] T032 [US3] Run `openraft` election with configured peers/timeouts tuned for <60 s failover in `crates/iris-cluster/src/raft.rs` (depends on T009/T010/T011; D1).
 - [X] T033 [US3] Gate the config-apply flow on leadership + quorum and commit via the `config_state.epoch` compare-and-set using the T013 guard, in `crates/iris-api/src/` config-apply handler + `crates/iris-db` config_state repo (D4; `data-model.md` → `config_state.epoch`; FR-008/011/014).
 - [ ] T034 [US3] Ensure a pending apply interrupted by failover resolves to fully-applied-or-cleanly-abandoned (no partial) and preserves the checksum invariant (Principle V) in the apply handler (FR-014).
 - [X] T035 [US3] Implement quorum-loss behavior: minority/no-quorum node refuses applies but keeps serving reads + mail + buffering, in `crates/iris-cluster/src/raft.rs` + apply guard (FR-012, edge case).
@@ -141,8 +141,8 @@ old leader fenced; partition yields at most one leader.
 
 ### Implementation
 
-- [ ] T041 [US5] Verify/My harden the cluster connection's reconnect + topology-refresh handling on failover (the `IrisConn::Cluster` path) in `crates/iris-redis/src/conn.rs` + consumer reconnect in `crates/iris-redis/src/streams.rs` (US5; builds on landed cluster support).
-- [ ] T042 [US5] Ensure consumer-group reclaim (`XAUTOCLAIM`) resumes pending entries after a member failover without duplication (ties to T026/T024) in `crates/iris-workers/src/` (US5, FR-006).
+- [X] T041 [US5] Verify/My harden the cluster connection's reconnect + topology-refresh handling on failover (the `IrisConn::Cluster` path) in `crates/iris-redis/src/conn.rs` + consumer reconnect in `crates/iris-redis/src/streams.rs` (US5; builds on landed cluster support).
+- [X] T042 [US5] Ensure consumer-group reclaim (`XAUTOCLAIM`) resumes pending entries after a member failover without duplication (ties to T026/T024) in `crates/iris-workers/src/` (US5, FR-006).
 
 ---
 
