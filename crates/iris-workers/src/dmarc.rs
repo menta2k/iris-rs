@@ -80,16 +80,21 @@ impl Worker for DmarcWorker {
     async fn run(&self) -> DomainResult<()> {
         loop {
             let batch = self.consumer.read(16, 5_000).await?;
+            // Ack-gating (US2 / research D2): ack only on success; a transient
+            // failure (e.g. Postgres down) stays pending for redelivery.
             let mut done = Vec::with_capacity(batch.len());
             for msg in batch {
-                if let Some(b64) = msg.fields.get("report_b64") {
-                    if let Err(e) = self.ingestor.ingest_b64(b64).await {
-                        tracing::warn!(id = %msg.id, "dmarc ingest failed: {e}");
-                    }
+                match msg.fields.get("report_b64") {
+                    Some(b64) => match self.ingestor.ingest_b64(b64).await {
+                        Ok(_) => done.push(msg.id),
+                        Err(e) => tracing::warn!(id = %msg.id, "dmarc ingest failed, leaving pending for retry: {e}"),
+                    },
+                    None => done.push(msg.id), // no payload ⇒ nothing to persist
                 }
-                done.push(msg.id);
             }
-            self.consumer.ack(&done).await?;
+            if !done.is_empty() {
+                self.consumer.ack(&done).await?;
+            }
         }
     }
 }

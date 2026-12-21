@@ -104,16 +104,20 @@ impl Worker for DsnWorker {
     async fn run(&self) -> DomainResult<()> {
         loop {
             let batch = self.consumer.read(64, 5_000).await?;
+            // Ack-gating (US2 / research D2): ack only on success; a transient
+            // failure (e.g. Postgres down) stays pending for redelivery.
             let mut done = Vec::with_capacity(batch.len());
             for msg in batch {
                 let verp = msg.fields.get("verp").map(String::as_str);
                 let raw = msg.fields.get("raw").map(String::as_str).unwrap_or("");
-                if let Err(e) = self.ingestor.ingest(verp, raw).await {
-                    tracing::warn!(id = %msg.id, "dsn ingest failed: {e}");
+                match self.ingestor.ingest(verp, raw).await {
+                    Ok(_) => done.push(msg.id),
+                    Err(e) => tracing::warn!(id = %msg.id, "dsn ingest failed, leaving pending for retry: {e}"),
                 }
-                done.push(msg.id);
             }
-            self.consumer.ack(&done).await?;
+            if !done.is_empty() {
+                self.consumer.ack(&done).await?;
+            }
         }
     }
 }

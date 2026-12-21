@@ -159,5 +159,5 @@ async fn fbl_suppresses_only_when_verified() {
     assert!(out2.withheld_unverified);
     assert!(sup2.entries.lock().unwrap().is_empty());
     // but the report is still captured (unverified)
-    assert_eq!(fb2.reports.lock().unwrap()[0].1, false);
+    assert!(!fb2.reports.lock().unwrap()[0].1);
 }

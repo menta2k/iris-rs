@@ -26,7 +26,7 @@ use iris_workers::{
 };
 use serde_json::{json, Value};
 
-async fn redis_or_skip() -> Option<redis::aio::ConnectionManager> {
+async fn redis_or_skip() -> Option<iris_redis::IrisConn> {
     connect(&test_redis_url()).await.ok()
 }
 
