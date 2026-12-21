@@ -112,7 +112,7 @@ pub struct LogConfig {
 /// Cluster HA settings (spec `002-cluster-ha`). Disabled by default — a plain
 /// single-node deployment sets none of these and runs exactly as before (the
 /// permanent-leader shim in `iris-cluster`, research D8).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct ClusterConfig {
     /// Opt into clustering. Default false (single-node).
@@ -130,6 +130,21 @@ pub struct ClusterConfig {
     /// D1). Empty ⇒ a sensible per-node default derived from `node_id` at
     /// startup (`./data/cluster/<node_id>`). Never holds secrets or event data.
     pub data_dir: String,
+}
+
+impl std::fmt::Debug for ClusterConfig {
+    /// Redacts `secret` so it can never reach a log line or panic message
+    /// (security review MEDIUM-2).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClusterConfig")
+            .field("enabled", &self.enabled)
+            .field("node_id", &self.node_id)
+            .field("peers", &self.peers)
+            .field("bind", &self.bind)
+            .field("secret", &"<redacted>")
+            .field("data_dir", &self.data_dir)
+            .finish()
+    }
 }
 
 impl ClusterConfig {
@@ -346,9 +361,17 @@ impl Config {
                     "cluster.peers (or IRIS_CLUSTER_PEERS) must list at least one peer when cluster.enabled",
                 ));
             }
-            if self.cluster.secret.trim().is_empty() && !self.auth.dev_bypass {
+            if self.cluster.bind.trim().is_empty() {
                 return Err(DomainError::validation(
-                    "cluster.secret (or IRIS_CLUSTER_SECRET) is required when cluster.enabled",
+                    "cluster.bind (or IRIS_CLUSTER_BIND) is required when cluster.enabled; set it to a private interface",
+                ));
+            }
+            // A short secret is weak key material for the inter-node HMAC
+            // (security review MEDIUM-1). dev_bypass still allows a weak/empty
+            // value for local testing, but Signer::new rejects empty outright.
+            if !self.auth.dev_bypass && self.cluster.secret.trim().len() < 32 {
+                return Err(DomainError::validation(
+                    "cluster.secret (or IRIS_CLUSTER_SECRET) must be at least 32 characters when cluster.enabled",
                 ));
             }
         }

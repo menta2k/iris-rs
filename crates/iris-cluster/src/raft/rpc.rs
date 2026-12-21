@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -188,10 +188,16 @@ impl RaftRpcServer {
 /// The axum router exposing the node-to-node Raft RPC endpoints. Mount it on the
 /// cluster bind listener (or the main server) alongside the app routes.
 pub fn router(server: Arc<RaftRpcServer>) -> Router {
+    // Explicit, bounded body limit so an unauthenticated peer cannot force an
+    // arbitrary allocation before the HMAC is even checked (security review
+    // HIGH-2). 16 MiB comfortably covers install-snapshot (the store holds only
+    // small config state); append/vote are tiny.
+    const MAX_RPC_BODY: usize = 16 * 1024 * 1024;
     Router::new()
         .route(PATH_APPEND, post(handle_append))
         .route(PATH_VOTE, post(handle_vote))
         .route(PATH_SNAPSHOT, post(handle_snapshot))
+        .layer(DefaultBodyLimit::max(MAX_RPC_BODY))
         .with_state(server)
 }
 

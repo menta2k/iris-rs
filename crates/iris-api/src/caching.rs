@@ -36,6 +36,15 @@ impl CachingInjectionRepository {
         Self { inner, cache }
     }
 
+    /// Log a best-effort cache mutation that failed, so a missed invalidation
+    /// (which could otherwise let a stale entry keep authenticating until its
+    /// TTL) is at least visible (security review MEDIUM-3).
+    fn log_cache_err(op: &str, res: DomainResult<()>) {
+        if let Err(e) = res {
+            tracing::warn!(target: "iris::injauth", op, error = %e, "injection-auth cache update failed");
+        }
+    }
+
     fn entry_of(c: &InjectionCredential, password_enc: String) -> CachedInjectionAuth {
         CachedInjectionAuth {
             id: c.id,
@@ -57,34 +66,33 @@ impl InjectionRepository for CachingInjectionRepository {
     async fn create(&self, new: NewInjectionCredential) -> DomainResult<InjectionCredential> {
         let password_enc = new.password_enc.clone();
         let c = self.inner.create(new).await?;
-        let _ = self.cache.put(&Self::entry_of(&c, password_enc)).await;
+        Self::log_cache_err(
+            "create",
+            self.cache.put(&Self::entry_of(&c, password_enc)).await,
+        );
         Ok(c)
     }
 
     async fn set_password(&self, id: Uuid, password_enc: &str) -> DomainResult<()> {
         self.inner.set_password(id, password_enc).await?;
-        // Refresh the cached ciphertext in place (we only have the id here).
-        if let Ok(Some(username)) = self.cache.username_for_id(id).await {
-            if let Ok(Some(mut entry)) = self.cache.get_by_username(&username).await {
-                entry.password_enc = password_enc.to_string();
-                let _ = self.cache.put(&entry).await;
-            }
-        }
+        // Invalidate rather than mutate in place: the next auth cold-reads the
+        // new ciphertext from Postgres and re-populates. This fails safe — a
+        // dropped entry falls back to the source of truth, a stale one would not.
+        Self::log_cache_err("set_password", self.cache.invalidate_by_id(id).await);
         Ok(())
     }
 
     async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<InjectionCredential> {
         let c = self.inner.set_enabled(id, enabled).await?;
-        if let Ok(Some(mut entry)) = self.cache.get_by_username(&c.username).await {
-            entry.enabled = c.enabled;
-            let _ = self.cache.put(&entry).await;
-        }
+        // Invalidate so a disable can never be defeated by a stale `enabled=true`
+        // cache entry; the next auth reads the authoritative row from Postgres.
+        Self::log_cache_err("set_enabled", self.cache.invalidate_by_id(id).await);
         Ok(c)
     }
 
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
         self.inner.delete(id).await?;
-        let _ = self.cache.invalidate_by_id(id).await;
+        Self::log_cache_err("delete", self.cache.invalidate_by_id(id).await);
         Ok(())
     }
 
@@ -106,10 +114,12 @@ impl InjectionRepository for CachingInjectionRepository {
         // Cold path: read Postgres, then populate the cache for next time.
         let material = self.inner.auth_material(username).await?;
         if let Some(m) = &material {
-            let _ = self
-                .cache
-                .put(&Self::entry_of(&m.credential, m.password_enc.clone()))
-                .await;
+            Self::log_cache_err(
+                "populate",
+                self.cache
+                    .put(&Self::entry_of(&m.credential, m.password_enc.clone()))
+                    .await,
+            );
         }
         Ok(material)
     }

@@ -33,7 +33,10 @@ impl PgEpochStore {
 #[async_trait]
 impl EpochStore for PgEpochStore {
     async fn compare_and_set(&self, new_epoch: u64) -> Result<bool, DomainError> {
-        let n = i64::try_from(new_epoch).unwrap_or(i64::MAX);
+        // A term that overflows i64 would otherwise clamp to i64::MAX and fence
+        // every later apply forever; fail loudly instead (security review LOW-1).
+        let n = i64::try_from(new_epoch)
+            .map_err(|_| DomainError::dependency(format!("epoch {new_epoch} exceeds i64")))?;
         // Accept only a non-decreasing epoch; a stale (older-term) leader's
         // WHERE clause matches no row, so it is fenced (rows_affected == 0).
         let res = sqlx::query("UPDATE config_state SET epoch = $1 WHERE id = 1 AND epoch <= $1")
@@ -49,6 +52,7 @@ impl EpochStore for PgEpochStore {
             .fetch_one(&self.pool)
             .await
             .map_err(map_sqlx)?;
-        Ok(u64::try_from(row.0).unwrap_or(0))
+        u64::try_from(row.0)
+            .map_err(|_| DomainError::dependency(format!("negative stored epoch {}", row.0)))
     }
 }

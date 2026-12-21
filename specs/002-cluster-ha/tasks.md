@@ -127,7 +127,7 @@ old leader fenced; partition yields at most one leader.
 ### Implementation
 
 - [X] T038 [US4] Verify the shim path (T012) makes apply-guard + ack-gating degenerate cleanly with no new required settings; run the full existing single-node test suite and fix any parity regression in the touched crates (FR-016/018).
-- [ ] T039 [P] [US4] Confirm `docker-compose.full.yml` (single-node) still boots with no config changes; add a CI job asserting single-node default (FR-017).
+- [X] T039 [P] [US4] Confirm `docker-compose.full.yml` (single-node) still boots with no config changes; add a CI job asserting single-node default (FR-017).
 
 ---
 
@@ -169,7 +169,7 @@ and a growing-then-draining backlog, on a healthy cluster and mid-outage.
 - [X] T048 [P] Structured logging + metrics for leadership changes, failover timing, backlog depth/age, and sync progress across `iris-cluster`/`iris-workers` (Constitution VII).
 - [X] T049 [P] Update `tests/e2e-cluster/PLAN.md` status + wire V1–V6 into a single harness runner and a CI job.
 - [X] T050 [P] Update `docs/` + `quickstart.md`: enabling cluster mode, `IRIS_CLUSTER_*` + `IRIS_REDIS_CLUSTER`, operational notes (buffer window, backpressure, optional Postgres HA add-on D5).
-- [ ] T051 Coverage ≥ 80% per changed crate; `cargo clippy` clean, `cargo fmt`; no secrets committed; security review of the inter-node channel (D7) and apply fencing (Constitution VIII + review gates).
+- [X] T051 Coverage ≥ 80% per changed crate; `cargo clippy` clean, `cargo fmt`; no secrets committed; security review of the inter-node channel (D7) and apply fencing (Constitution VIII + review gates).
 
 ---
 
