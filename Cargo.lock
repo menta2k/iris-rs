@@ -1582,6 +1582,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -1601,6 +1602,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "chrono",
  "hickory-resolver",
  "iris-acme",
  "iris-auth",
@@ -1764,11 +1766,13 @@ name = "iris-redis"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures",
  "iris-core",
  "iris-testkit",
  "redis",
  "serde_json",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -1813,9 +1817,11 @@ dependencies = [
  "flate2",
  "futures",
  "iris-acme",
+ "iris-cluster",
  "iris-core",
  "iris-monitoring",
  "iris-mta",
+ "iris-policy",
  "iris-redis",
  "iris-secrets",
  "iris-testkit",

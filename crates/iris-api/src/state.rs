@@ -57,6 +57,12 @@ pub struct Services {
     pub buffer_probe: Arc<dyn crate::buffer::BufferProbe>,
     /// Whether clustering is enabled (false ⇒ single-node permanent-leader shim).
     pub cluster_enabled: bool,
+    /// Per-node registry (identity + adopted config epoch) for /cluster/status
+    /// drift visibility (003 US1/US2). `None` in single-node mode.
+    pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
+    /// Best-effort cluster kick on config publish (003 US1). `None` in single-node
+    /// mode or when Valkey is unavailable; the periodic reconcile still converges.
+    pub config_kick: Option<Arc<dyn crate::buffer::ConfigKicker>>,
 }
 
 impl std::fmt::Debug for Services {

@@ -106,6 +106,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
         dkim_signers: dkim,
         tls_policies: tls,
         inbound_routes: inbound,
+        ..Default::default()
     }
     .sorted()
 }

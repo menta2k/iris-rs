@@ -496,7 +496,8 @@ impl PgConfigStateRepository {
 impl ConfigStateRepository for PgConfigStateRepository {
     async fn get(&self) -> DomainResult<AppliedConfig> {
         let r = sqlx::query(
-            "SELECT content, checksum, init_checksum, applied_at, applied_by
+            "SELECT content, checksum, init_checksum, snapshot::text AS snapshot,
+                    epoch, policy_format, applied_at, applied_by
              FROM config_state WHERE id = 1",
         )
         .fetch_one(&self.pool)
@@ -506,6 +507,9 @@ impl ConfigStateRepository for PgConfigStateRepository {
             content: r.get("content"),
             checksum: r.get("checksum"),
             init_checksum: r.get("init_checksum"),
+            snapshot: r.get("snapshot"),
+            epoch: r.get("epoch"),
+            policy_format: r.get("policy_format"),
             applied_at: r.get("applied_at"),
             applied_by: r.get("applied_by"),
         })
@@ -526,6 +530,26 @@ impl ConfigStateRepository for PgConfigStateRepository {
         .bind(checksum)
         .bind(init_checksum)
         .bind(applied_by)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(())
+    }
+
+    async fn publish(&self, p: &iris_core::PublishedConfig<'_>) -> DomainResult<()> {
+        sqlx::query(
+            "UPDATE config_state
+             SET snapshot = $1::jsonb, content = $2, checksum = $3, init_checksum = $4,
+                 policy_format = $5, epoch = $6, applied_at = now(), applied_by = $7
+             WHERE id = 1",
+        )
+        .bind(p.snapshot_json)
+        .bind(p.content)
+        .bind(p.checksum)
+        .bind(p.init_checksum)
+        .bind(p.policy_format)
+        .bind(p.epoch)
+        .bind(p.applied_by)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

@@ -16,16 +16,17 @@ use iris_db::{
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
-    PgMonitoringRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
-    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
-    PgWorkerErrorRepository,
+    PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository, PgRetentionRepository,
+    PgRoleRepository, PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository,
+    PgUserRepository, PgWorkerErrorRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_redis::{Consumer, SuppressionCache};
 use iris_secrets::Cipher;
 use iris_workers::{
-    DbErrorSink, IngestSettings, LogIngestor, LogStreamWorker, MailEventSink, Supervisor,
+    ConfigReconciler, DbErrorSink, IngestSettings, LogIngestor, LogStreamWorker, MailEventSink,
+    Supervisor,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -33,6 +34,10 @@ use tracing_subscriber::EnvFilter;
 /// real key is configured — never in production (config validation requires a
 /// real key otherwise).
 const DEV_SECRET_KEY_HEX: &str = "00000000000000000000000000000000000000000000000000000000000000de";
+
+/// How often the cluster config-reconcile worker polls `config_state` for a new
+/// published epoch (the correctness backstop; a Valkey kick triggers sooner).
+const CONFIG_RECONCILE_INTERVAL_SECS: u64 = 5;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -140,15 +145,20 @@ async fn main() -> anyhow::Result<()> {
         ))
     };
     let policy = Arc::new(
-        PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
-            .with_deliverability(dkim.clone(), tls.clone())
-            .with_inbound(inbound.clone())
-            .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
-            .with_rspamd_url(if cfg.rspamd.stub {
-                String::new()
-            } else {
-                cfg.rspamd.base_url.clone()
-            }),
+        PolicyService::new(
+            outbound.clone(),
+            config_state.clone(),
+            audit.clone(),
+            mta.clone(),
+        )
+        .with_deliverability(dkim.clone(), tls.clone())
+        .with_inbound(inbound.clone())
+        .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
+        .with_rspamd_url(if cfg.rspamd.stub {
+            String::new()
+        } else {
+            cfg.rspamd.base_url.clone()
+        }),
     );
 
     // US1/FR-001: kumod delivers from the applied on-disk policy, independent of
@@ -197,6 +207,37 @@ async fn main() -> anyhow::Result<()> {
         auth.ensure_bootstrap_owner(&email, &password).await?;
     }
 
+    // Kept for the cluster reconcile worker, which installs rendered policy via
+    // the same MTA adapter the API uses (clone before `mta` moves into Services).
+    let mta_for_reconcile = mta.clone();
+    // DKIM repo + a cipher for the reconcile worker's secret materializer (clone
+    // before `dkim` moves into Services). The cipher is rebuilt from the same
+    // configured key; it only ever decrypts to a local 0600 file (003 US3).
+    let dkim_for_reconcile = dkim.clone();
+    let cipher_for_reconcile = build_cipher(&cfg)?;
+
+    // Node registry (003): per-node identity + adopted config epoch. Shared by the
+    // /cluster/status drift view and the reconcile worker. Only surfaced to the API
+    // in cluster mode; single-node has no peers to track.
+    let node_registry = Arc::new(PgNodeRegistryRepository::new(pool.clone()));
+
+    // Config-kick publisher (003 US1): announces a new published epoch so peers
+    // reconcile promptly. Cluster-only and best-effort — absent/failed, nodes
+    // still converge on the periodic reconcile tick.
+    let config_kick: Option<Arc<dyn iris_api::ConfigKicker>> = if cfg.cluster.enabled {
+        match redis_connect(&cfg).await {
+            Ok(conn) => {
+                Some(Arc::new(RedisConfigKicker { conn }) as Arc<dyn iris_api::ConfigKicker>)
+            }
+            Err(e) => {
+                tracing::warn!("config kick disabled: redis unavailable ({e})");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     // Worker supervisor: failures persist to the worker_error_logs hypertable.
     let supervisor = Supervisor::new(
         Arc::new(DbErrorSink::new(worker_errors.clone())),
@@ -241,6 +282,12 @@ async fn main() -> anyhow::Result<()> {
             pool: pool.clone(),
         }),
         cluster_enabled: cfg.cluster.enabled,
+        node_registry: if cfg.cluster.enabled {
+            Some(node_registry.clone() as Arc<dyn iris_core::NodeRegistryRepository>)
+        } else {
+            None
+        },
+        config_kick,
     };
     let state = AppState::with_services(
         cfg.auth.session_token_secret.clone(),
@@ -251,6 +298,92 @@ async fn main() -> anyhow::Result<()> {
     // Log-stream worker: ingest KumoMTA logs from Redis → mail_records + live SSE.
     // Best-effort: if Redis is unavailable the control plane still serves.
     spawn_log_stream(&cfg, &supervisor, mail, state.events.clone()).await;
+
+    // Config-propagation reconcile worker (spec 003 US1). Cluster-only: with
+    // clustering disabled the leader applies inline and there is nothing to
+    // reconcile, so single-node behaviour is unchanged. When enabled, every node
+    // (leader included) adopts the published config epoch by rendering its own
+    // policy from the shared snapshot + its registered node identity.
+    if cfg.cluster.enabled {
+        let node_id = leadership.state().node_id.as_str().to_string();
+
+        // Self-registration (003 US2, T024, FR-011/012): record this node's
+        // self-declared identity so every node can render node-relative egress and
+        // the health page can show it. Postgres is the shared source of truth and
+        // serializes the per-node upsert (each node owns its own row), so we write
+        // directly rather than discovering and POSTing to the leader's HTTP
+        // endpoint; the conflict check (globally-unique egress IPs) runs the same
+        // either way. Retried with backoff so a momentarily-unreachable PG at boot
+        // does not leave the node unregistered.
+        {
+            let reg = build_node_registration(&cfg, &node_id);
+            let registry = node_registry.clone();
+            tokio::spawn(async move {
+                let mut backoff = Duration::from_secs(1);
+                loop {
+                    match iris_cluster::validate_and_register(&*registry, &reg).await {
+                        Ok(iris_cluster::RegisterOutcome::Registered) => {
+                            tracing::info!(node = %reg.node_id, "node identity registered");
+                            break;
+                        }
+                        Ok(iris_cluster::RegisterOutcome::Conflict { ip, owner }) => {
+                            tracing::error!(node = %reg.node_id, ip, owner,
+                                "node identity CONFLICT: egress IP already owned; flagged conflict in registry");
+                            break;
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, backoff_secs = backoff.as_secs(),
+                                "node self-registration failed (will retry)");
+                            tokio::time::sleep(backoff).await;
+                            backoff = (backoff * 2).min(Duration::from_secs(30));
+                        }
+                    }
+                }
+            });
+        }
+
+        let reconciler = ConfigReconciler::new(
+            config_state.clone(),
+            node_registry.clone(),
+            mta_for_reconcile,
+            node_id.clone(),
+            i32::try_from(iris_core::CURRENT_POLICY_FORMAT).unwrap_or(i32::MAX),
+        )
+        .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
+            dkim_for_reconcile,
+            cipher_for_reconcile,
+        )));
+        let interval = Duration::from_secs(CONFIG_RECONCILE_INTERVAL_SECS);
+        // The sender is leaked so the loop never sees a shutdown; the detached
+        // task runs until the process exits.
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        std::mem::forget(tx);
+
+        // Kick-driven prompt convergence: a subscriber task wakes the reconciler
+        // on each Valkey kick. Single-node Valkey only (Cluster pub/sub falls back
+        // to the periodic tick). The subscriber self-heals by re-subscribing if the
+        // connection drops.
+        let wake = Arc::new(tokio::sync::Notify::new());
+        if !cfg.data.redis.cluster {
+            let url = redis_url(&cfg);
+            let wake_sub = wake.clone();
+            tokio::spawn(async move {
+                loop {
+                    if let Err(e) = iris_redis::subscribe_config_kick(&url, wake_sub.clone()).await
+                    {
+                        tracing::warn!(error = %e, "config kick subscriber dropped; retrying in 5s");
+                    }
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            });
+        }
+
+        tokio::spawn(async move {
+            tracing::info!(node = %node_id, interval_secs = CONFIG_RECONCILE_INTERVAL_SECS,
+                "config reconcile worker started");
+            reconciler.run(interval, wake, rx).await;
+        });
+    }
 
     let app = build_router(state);
 
@@ -335,6 +468,71 @@ impl iris_api::BufferProbe for ClusterBufferProbe {
             pending_count: backlog.pending,
             oldest_pending_age_seconds: backlog.oldest_age_secs,
             postgres_reachable,
+        }
+    }
+}
+
+/// Build this node's registration from local config (003 US2, T024, FR-011).
+/// Facts only — no operator intent. Listeners get a stable generated id.
+fn build_node_registration(cfg: &Config, node_id: &str) -> iris_core::NodeRegistration {
+    let id = &cfg.cluster.identity;
+    let listeners = id
+        .listeners
+        .iter()
+        .map(|l| iris_core::entity::Listener {
+            id: uuid::Uuid::new_v4(),
+            name: if l.name.is_empty() {
+                format!("{}:{}", l.bind, l.port)
+            } else {
+                l.name.clone()
+            },
+            kind: if l.kind.is_empty() {
+                "inbound-mx".into()
+            } else {
+                l.kind.clone()
+            },
+            bind: l.bind.clone(),
+            port: i32::from(l.port),
+            relay_allowlist: l.relay_allowlist.clone(),
+            role: l.role.clone(),
+            tls_mode: if l.tls_mode.is_empty() {
+                "opportunistic".into()
+            } else {
+                l.tls_mode.clone()
+            },
+            enabled: l.enabled,
+        })
+        .collect();
+    iris_core::NodeRegistration {
+        node_id: node_id.to_string(),
+        listeners,
+        hostname: id.hostname.clone(),
+        spool_data_path: id.spool_data_path.clone(),
+        spool_meta_path: id.spool_meta_path.clone(),
+        owned_egress_ips: id.owned_egress_ips.clone(),
+        proxy_endpoint: if id.proxy_endpoint.is_empty() {
+            None
+        } else {
+            Some(id.proxy_endpoint.clone())
+        },
+        policy_format_supported: i32::try_from(iris_core::CURRENT_POLICY_FORMAT)
+            .unwrap_or(i32::MAX),
+    }
+}
+
+/// Valkey-backed config-kick publisher (003 US1). Best-effort: a publish failure
+/// is logged and swallowed, since the periodic reconcile is the backstop.
+#[derive(Debug)]
+struct RedisConfigKicker {
+    conn: iris_redis::IrisConn,
+}
+
+#[async_trait::async_trait]
+impl iris_api::ConfigKicker for RedisConfigKicker {
+    async fn kick(&self, epoch: i64) {
+        let mut conn = self.conn.clone();
+        if let Err(e) = iris_redis::publish_config_kick(&mut conn, epoch).await {
+            tracing::warn!(epoch, error = %e, "config kick publish failed; peers will reconcile on the next tick");
         }
     }
 }

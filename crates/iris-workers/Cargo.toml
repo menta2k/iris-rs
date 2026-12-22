@@ -13,6 +13,8 @@ iris-secrets = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-mta = { workspace = true }
 iris-acme = { workspace = true }
+iris-cluster = { workspace = true }
+iris-policy = { workspace = true }
 futures = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

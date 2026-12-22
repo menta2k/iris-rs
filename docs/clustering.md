@@ -51,12 +51,48 @@ Per node (env overrides; YAML keys under `cluster:` also work):
   Postgres is down (mail flow and event capture continue). Replicated/HA Postgres
   (e.g. Patroni) is an optional, orthogonal operator add-on.
 
+## Configuration propagation (spec 003)
+
+A config change applied on the leader reaches every node's kumod. The model is
+`rendered(node) = render(shared_desired_state ⊕ node_identity)` across three
+planes — shared desired state, per-node identity (listeners, owned egress IPs,
+proxy endpoint), and secret material (DKIM keys). The full design rationale is in
+[cluster-config-propagation-eval.md](./cluster-config-propagation-eval.md); the
+node-relative egress mechanism (owned IP binds directly, others hop the owner's
+SOCKS5 proxy) is in [cluster-egress-kumo-proxy.md](./cluster-egress-kumo-proxy.md).
+
+**Apply is a publish (behavior change in cluster mode).** With clustering enabled,
+`POST /kumo-config/apply` on the leader no longer installs to the leader's kumod
+inline. It renders, lint-gates, commits a monotonic epoch (= Raft term), and
+**writes the shared snapshot to Postgres `config_state`** — the single source of
+truth. The response is `{"status":"published","epoch":N}`. Every node (the leader
+included) then converges via its reconcile loop: on a Valkey "kick" (channel
+`iris.config.kick`) or a periodic tick, it reads `config_state`, and if the epoch
+advanced it materializes its DKIM key files locally (`0600`), renders its own
+policy from the shared snapshot + its registered identity, and installs it
+(reload if only content changed; a restart if its listener/init block changed).
+Restart-class installs roll out one node at a time, health-checked, halting if a
+node fails to return healthy. **Single-node (clustering off) is unchanged:** apply
+still renders, records, and installs inline — no publish, reconcile, registry, or
+rollout.
+
+Config changes are **refused while Postgres is offline** (503): the `config_state`
+write is the precondition and gates any kumod mutation, so a refused apply touches
+nothing and mail keeps flowing from the on-disk policy.
+
+Each node self-registers its identity (listeners, hostname, spool paths, owned
+egress IPs, proxy endpoint) via `POST /api/v1/cluster/nodes/register` (leader-only;
+`cluster:write`); the leader rejects two nodes claiming the same egress IP.
+
 ## Operator visibility
 
 `GET /api/v1/cluster/status` (permission `cluster:read`) reports the leader,
-term, quorum, and per-node health; `GET /api/v1/cluster/buffer` reports the
-event-sync backlog. The **Cluster Health** page in the UI (Operations) surfaces
-both.
+term, quorum, and per-node health. In cluster mode it also reports the published
+epoch/policy format, each node's adopted epoch + checksum and derived config state
+(`in_sync` / `catching_up` / `incompatible` / `conflict`), and the rollout view
+(which node is restarting, whether a rollout is halted). `GET /api/v1/cluster/buffer`
+reports the event-sync backlog. The **Cluster Health** page in the UI (Operations)
+surfaces these.
 
 ## Validating locally
 
@@ -70,6 +106,7 @@ bash tests/e2e-cluster/smoke.sh v1         # kill the Postgres node, injection k
 bash tests/e2e-cluster/v2_buffer_sync.sh   # buffer-and-sync, exactly once
 bash tests/e2e-cluster/v3_leader_failover.sh
 bash tests/e2e-cluster/v4_valkey_failover.sh
+bash tests/e2e-cluster/v5_config_propagation.sh  # spec 003: propagation, egress, DKIM, rolling restart, PG-outage refusal
 ```
 
 See `tests/e2e-cluster/PLAN.md` for the scenario matrix.

@@ -281,9 +281,10 @@ pub trait OutboundRepository: Send + Sync {
 /// Persistence for the singleton applied-policy state (`config_state`).
 #[async_trait]
 pub trait ConfigStateRepository: Send + Sync {
-    /// Current applied content + checksums, or empty strings if never applied.
+    /// Current applied content + checksums + shared snapshot, or defaults if
+    /// never applied.
     async fn get(&self) -> DomainResult<AppliedConfig>;
-    /// Record a successful apply.
+    /// Record a successful apply (single-node / legacy path: content + checksums).
     async fn set(
         &self,
         content: &str,
@@ -291,6 +292,12 @@ pub trait ConfigStateRepository: Send + Sync {
         init_checksum: &str,
         applied_by: &str,
     ) -> DomainResult<()>;
+    /// Publish the cluster-shared desired-state snapshot at `epoch` (spec 003,
+    /// research D1/D4). This is the propagation source of truth that every node
+    /// reconciles from. Writing it is the precondition that gates any kumod
+    /// mutation; a failure here (e.g. Postgres down) MUST abort the apply with
+    /// nothing changed (FR-006/007).
+    async fn publish(&self, published: &PublishedConfig<'_>) -> DomainResult<()>;
 }
 
 /// The last applied policy snapshot (from `config_state`).
@@ -299,8 +306,54 @@ pub struct AppliedConfig {
     pub content: String,
     pub checksum: String,
     pub init_checksum: String,
+    /// Serialized shared `ConfigSnapshot` (spec 003). Empty before first publish.
+    pub snapshot: String,
+    /// Config epoch (== leader term at publish). Monotonic non-decreasing.
+    pub epoch: i64,
+    /// Minimum renderer format required to render `snapshot` (FR-026).
+    pub policy_format: i32,
     pub applied_at: Option<chrono::DateTime<chrono::Utc>>,
     pub applied_by: Option<String>,
+}
+
+/// Arguments for [`ConfigStateRepository::publish`] (borrowed; spec 003).
+#[derive(Debug, Clone, Copy)]
+pub struct PublishedConfig<'a> {
+    pub snapshot_json: &'a str,
+    pub content: &'a str,
+    pub checksum: &'a str,
+    pub init_checksum: &'a str,
+    pub policy_format: i32,
+    pub epoch: i64,
+    pub applied_by: &'a str,
+}
+
+/// Persistence for the cluster node registry (`cluster_nodes`, spec 003 plane ②).
+/// Facts are written via leader-validated [`NodeRegistryRepository::upsert_identity`];
+/// convergence state via [`NodeRegistryRepository::set_adopted`]/`set_status`.
+#[async_trait]
+pub trait NodeRegistryRepository: Send + Sync {
+    /// Upsert a node's self-declared identity facts (leader-validated). Does NOT
+    /// touch operator intent and does NOT change `adopted_*` (FR-012/016).
+    async fn upsert_identity(&self, reg: &crate::entity::NodeRegistration) -> DomainResult<()>;
+    /// All registered nodes (shared state; drives the egress owner map + status).
+    async fn list(&self) -> DomainResult<Vec<crate::entity::ClusterNode>>;
+    /// One node by id, if present.
+    async fn get(&self, node_id: &str) -> DomainResult<Option<crate::entity::ClusterNode>>;
+    /// Record a node's reconcile result: adopted epoch + checksum + status.
+    async fn set_adopted(
+        &self,
+        node_id: &str,
+        epoch: i64,
+        checksum: &str,
+        status: &str,
+    ) -> DomainResult<()>;
+    /// Update only a node's status (e.g. `conflict`, `down`).
+    async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()>;
+    /// The node id currently owning `ip` (if any), for egress-IP conflict
+    /// detection and the egress owner map (FR-014/015). Excludes `exclude` (the
+    /// node re-registering its own IPs).
+    async fn owner_of_ip(&self, ip: &str, exclude: &str) -> DomainResult<Option<String>>;
 }
 
 // ---- US3: observation repositories ----

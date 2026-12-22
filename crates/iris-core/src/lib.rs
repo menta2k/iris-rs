@@ -17,11 +17,12 @@ pub use deliverability::{
     parse_dmarc_xml, ArfReport,
 };
 pub use entity::{
-    AcmeCertificate, AutomationRule, BounceRule, DeliveryBlueprint, DkimDomain, DmarcRecord,
-    DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings,
-    InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
-    MonitoringProbe, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult, SubjectClassification,
-    SuppressionEntry, TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember, WarmupSchedule, WorkerError,
+    AcmeCertificate, AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain,
+    DmarcRecord, DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport,
+    GlobalSettings, InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings,
+    MonitoringAccount, MonitoringProbe, NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule,
+    RspamdResult, SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup,
+    VmtaGroupMember, WarmupSchedule, WorkerError,
 };
 pub use error::{DomainError, DomainResult, ErrorKind};
 pub use logrecord::{is_hard_bounce, parse_record};
@@ -36,11 +37,12 @@ pub use repo::{
     MailRecordRepository, MonitorRepository, MonitoringRepository, NewAuditEntry,
     NewAutomationRule, NewBlueprint, NewDkimDomain, NewInboundRoute, NewInjectionCredential,
     NewListener, NewMailRecord, NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser,
-    NewVmta, NewVmtaGroup, NewWarmupSchedule, OutboundRepository, RetentionRepository, RoleRecord,
-    RoleRepository, RspamdRepository, SuppressionRepository, Suppressor, TlsPolicyRepository,
-    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
+    NewVmta, NewVmtaGroup, NewWarmupSchedule, NodeRegistryRepository, OutboundRepository,
+    PublishedConfig, RetentionRepository, RoleRecord, RoleRepository, RspamdRepository,
+    SuppressionRepository, Suppressor, TlsPolicyRepository, UserCredentials, UserRecord,
+    UserRepository, UserUpdate, WorkerErrorRepository,
 };
 pub use snapshot::{
-    ConfigSnapshot, DkimSigner, InboundRouteEntry, RenderedPolicy, ResolvedGlobalSettings,
-    TlsPolicyEntry,
+    ConfigSnapshot, DkimSigner, InboundRouteEntry, NodeIdentity, RenderedPolicy,
+    ResolvedGlobalSettings, TlsPolicyEntry, CURRENT_POLICY_FORMAT,
 };

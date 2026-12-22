@@ -17,7 +17,7 @@ use axum::Router;
 use tower_http::trace::TraceLayer;
 
 pub use auth::AuthUser;
-pub use buffer::{BufferProbe, BufferStatus};
+pub use buffer::{BufferProbe, BufferStatus, ConfigKicker};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
@@ -307,6 +307,11 @@ pub fn build_router(state: AppState) -> Router {
         // 002-cluster-ha US6: operator-facing cluster health (read-only).
         .route("/cluster/status", get(handlers::cluster::cluster_status))
         .route("/cluster/buffer", get(handlers::cluster::cluster_buffer))
+        // 003 US2: node self-registration (leader-only; RBAC cluster:write).
+        .route(
+            "/cluster/nodes/register",
+            post(handlers::cluster::register_node),
+        )
         .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));

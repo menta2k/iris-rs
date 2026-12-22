@@ -4,13 +4,97 @@
 
 use axum::extract::State;
 use axum::Json;
-use iris_cluster::{LeadershipState, Role};
+use iris_cluster::{LeadershipState, RegisterOutcome, Role};
+use iris_core::entity::{Listener, NodeRegistration};
 use iris_core::Permission;
+use serde::Deserialize;
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
+
+/// Node-identity registration request (003 US2, contracts/node-registration.md).
+/// Facts only — operator intent (pool/routing) is deliberately absent from the
+/// schema, so a re-registration can never rewrite it (FR-016); any such extra
+/// field in the JSON is ignored.
+#[derive(Debug, Deserialize)]
+pub struct RegisterNodeRequest {
+    pub node_id: String,
+    #[serde(default)]
+    pub listeners: Vec<ListenerSpec>,
+    #[serde(default)]
+    pub hostname: String,
+    #[serde(default)]
+    pub spool_paths: SpoolPaths,
+    #[serde(default)]
+    pub owned_egress_ips: Vec<String>,
+    #[serde(default)]
+    pub proxy_endpoint: Option<String>,
+    #[serde(default = "default_policy_format")]
+    pub policy_format_supported: i32,
+}
+
+fn default_policy_format() -> i32 {
+    1
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SpoolPaths {
+    #[serde(default)]
+    pub data: String,
+    #[serde(default)]
+    pub meta: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListenerSpec {
+    pub bind: String,
+    pub port: i32,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_listener_kind")]
+    pub kind: String,
+    #[serde(default = "default_tls_mode")]
+    pub tls_mode: String,
+    #[serde(default)]
+    pub relay_allowlist: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_listener_kind() -> String {
+    "inbound-mx".into()
+}
+fn default_tls_mode() -> String {
+    "opportunistic".into()
+}
+fn default_true() -> bool {
+    true
+}
+
+impl ListenerSpec {
+    fn into_listener(self) -> Listener {
+        Listener {
+            id: Uuid::new_v4(),
+            name: if self.name.is_empty() {
+                format!("{}:{}", self.bind, self.port)
+            } else {
+                self.name
+            },
+            kind: self.kind,
+            bind: self.bind,
+            port: self.port,
+            relay_allowlist: self.relay_allowlist,
+            role: self.role,
+            tls_mode: self.tls_mode,
+            enabled: self.enabled,
+        }
+    }
+}
 
 fn role_str(role: Role) -> &'static str {
     match role {
@@ -47,10 +131,136 @@ pub async fn cluster_status(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::ClusterRead)?;
     let svc = s.services()?;
-    Ok(Json(status_json(
-        svc.cluster_enabled,
-        &svc.leadership.state(),
-    )))
+    let mut body = status_json(svc.cluster_enabled, &svc.leadership.state());
+
+    // 003 T019/T041/FR-024: surface each registered node's adopted config epoch +
+    // checksum and a derived cluster-config state so drift is visible. Best-effort:
+    // if a read fails we still return leadership/quorum rather than erroring.
+    if let Some(registry) = &svc.node_registry {
+        if let Ok(nodes) = registry.list().await {
+            // The currently published epoch + policy format every node converges to.
+            let (cur_epoch, cur_format) = match svc.policy.applied().await {
+                Ok(a) => (a.epoch, a.policy_format),
+                Err(_) => (0, 1),
+            };
+            // Rollout view (003 T045/FR-023): which node holds the restart slot
+            // and whether the rollout is halted by a down node.
+            let restarting_node = nodes
+                .iter()
+                .find(|n| n.status == "restarting")
+                .map(|n| n.node_id.clone());
+            let halted = nodes.iter().any(|n| n.status == "down");
+
+            let rows: Vec<Value> = nodes
+                .into_iter()
+                .map(|n| {
+                    json!({
+                        "node_id": n.node_id,
+                        "status": n.status,
+                        "hostname": n.hostname,
+                        "owned_egress_ips": n.owned_egress_ips,
+                        "adopted_epoch": n.adopted_epoch,
+                        "adopted_checksum": n.adopted_checksum,
+                        "policy_format_supported": n.policy_format_supported,
+                        "config_state": derive_config_state(&n, cur_epoch, cur_format),
+                    })
+                })
+                .collect();
+            body["data"]["config_nodes"] = Value::Array(rows);
+            body["data"]["published_epoch"] = json!(cur_epoch);
+            body["data"]["policy_format"] = json!(cur_format);
+            body["data"]["rollout"] = json!({
+                "restarting_node": restarting_node,
+                "halted": halted,
+            });
+        }
+    }
+    Ok(Json(body))
+}
+
+/// Register (or re-register) this node's self-declared identity (003 US2, T023,
+/// FR-011/015/016). Leader-only: a follower returns 409 with a leader hint, like
+/// config apply. The leader validates egress-IP global uniqueness and persists
+/// facts only, then returns the epoch the node must converge to.
+pub async fn register_node(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(req): Json<RegisterNodeRequest>,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::ClusterWrite)?;
+    let svc = s.services()?;
+    let Some(registry) = &svc.node_registry else {
+        return Err(iris_core::DomainError::conflict(
+            "clustering is not enabled on this node; node registration is unavailable",
+        )
+        .into());
+    };
+
+    // Leader-only write (parity with config apply, FR-015).
+    let st = svc.leadership.state();
+    if st.role != Role::Leader {
+        let hint = st
+            .leader_id
+            .as_ref()
+            .map(|n| format!(" (current leader: {})", n.as_str()))
+            .unwrap_or_default();
+        return Err(iris_core::DomainError::conflict(format!(
+            "this node is not the cluster leader; register on the leader node{hint}"
+        ))
+        .into());
+    }
+
+    let reg = NodeRegistration {
+        node_id: req.node_id,
+        listeners: req
+            .listeners
+            .into_iter()
+            .map(ListenerSpec::into_listener)
+            .collect(),
+        hostname: req.hostname,
+        spool_data_path: req.spool_paths.data,
+        spool_meta_path: req.spool_paths.meta,
+        owned_egress_ips: req.owned_egress_ips,
+        proxy_endpoint: req.proxy_endpoint.filter(|p| !p.is_empty()),
+        policy_format_supported: req.policy_format_supported,
+    };
+
+    match iris_cluster::validate_and_register(&**registry, &reg).await? {
+        RegisterOutcome::Conflict { ip, owner } => {
+            return Err(iris_core::DomainError::conflict(format!(
+                "egress IP {ip} is already owned by node {owner}; node flagged conflict"
+            ))
+            .into());
+        }
+        RegisterOutcome::Registered => {}
+    }
+
+    // Tell the node what to converge to: the currently published epoch + format.
+    let applied = svc.policy.applied().await?;
+    Ok(Json(json!({
+        "accepted": true,
+        "target_epoch": applied.epoch,
+        "policy_format": applied.policy_format,
+    })))
+}
+
+/// Derive a node's cluster-config state for the health view (003 T041, FR-024):
+/// `conflict` (egress-IP clash) > `incompatible` (binary too old to render the
+/// published format) > `in_sync` (at the published epoch) > `catching_up`.
+fn derive_config_state(
+    n: &iris_core::entity::ClusterNode,
+    published_epoch: i64,
+    published_format: i32,
+) -> &'static str {
+    if n.status == "conflict" {
+        "conflict"
+    } else if n.policy_format_supported < published_format {
+        "incompatible"
+    } else if n.adopted_epoch >= published_epoch {
+        "in_sync"
+    } else {
+        "catching_up"
+    }
 }
 
 /// Pending backlog above this is surfaced as active backpressure (T028, FR-007).
@@ -153,5 +363,42 @@ mod tests {
         assert_eq!(d["leader_id"], Value::Null);
         assert_eq!(d["has_quorum"], false);
         assert_eq!(d["nodes"][0]["role"], "follower");
+    }
+
+    fn node(status: &str, adopted: i64, fmt: i32) -> iris_core::entity::ClusterNode {
+        iris_core::entity::ClusterNode {
+            node_id: "n".into(),
+            status: status.into(),
+            listeners: vec![],
+            hostname: String::new(),
+            spool_data_path: String::new(),
+            spool_meta_path: String::new(),
+            owned_egress_ips: vec![],
+            proxy_endpoint: None,
+            adopted_epoch: adopted,
+            adopted_checksum: String::new(),
+            policy_format_supported: fmt,
+            last_seen: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn config_state_derivation_covers_all_four_states() {
+        // Published: epoch 5, format 1.
+        assert_eq!(derive_config_state(&node("active", 5, 1), 5, 1), "in_sync");
+        assert_eq!(
+            derive_config_state(&node("catching_up", 3, 1), 5, 1),
+            "catching_up"
+        );
+        // Binary too old for the published policy format (T038/D3).
+        assert_eq!(
+            derive_config_state(&node("catching_up", 5, 1), 5, 2),
+            "incompatible"
+        );
+        // Conflict wins over everything (T022/FR-015).
+        assert_eq!(
+            derive_config_state(&node("conflict", 5, 1), 5, 1),
+            "conflict"
+        );
     }
 }

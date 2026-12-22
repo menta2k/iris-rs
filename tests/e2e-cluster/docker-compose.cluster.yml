@@ -103,6 +103,10 @@ services:
       IRIS_CLUSTER_NODE_ID: iris-1
       IRIS_BOOTSTRAP_ADMIN_EMAIL: admin@example.com
       IRIS_BOOTSTRAP_ADMIN_PASSWORD: change-me-now
+      # 003 US2 node identity: iris-1 owns egress IP .11 and runs a proxy on :5000.
+      IRIS_NODE_HOSTNAME: mta1.example.com
+      IRIS_NODE_OWNED_EGRESS_IPS: 203.0.113.11
+      IRIS_NODE_PROXY_ENDPOINT: iris-1:5000
     ports:
       - "8092:8080"
   iris-2:
@@ -110,11 +114,26 @@ services:
     environment:
       <<: *iris-env
       IRIS_CLUSTER_NODE_ID: iris-2
+      # iris-2 owns a DIFFERENT egress IP (.12) — cross-node egress: a message
+      # for .12 injected on iris-1 hops iris-2's proxy (research D7).
+      IRIS_NODE_HOSTNAME: mta2.example.com
+      IRIS_NODE_OWNED_EGRESS_IPS: 203.0.113.12
+      IRIS_NODE_PROXY_ENDPOINT: iris-2:5000
   iris-3:
     <<: *iris
     environment:
       <<: *iris-env
       IRIS_CLUSTER_NODE_ID: iris-3
+      IRIS_NODE_HOSTNAME: mta3.example.com
+      IRIS_NODE_PROXY_ENDPOINT: iris-3:5000
+
+  # A standalone SOCKS5 proxy standing in for KumoMTA's kumo-proxy, so cross-node
+  # egress has a real hop to target (spec 003 US2 cross-node egress check). In
+  # stub-kumod mode the egress path is render-verified; this service lets a real
+  # kumod build exercise it end-to-end.
+  proxy-server:
+    image: serjs/go-socks5-proxy:latest
+    restart: unless-stopped
 
   haproxy:
     image: haproxy:2.9-alpine

@@ -1,0 +1,114 @@
+//! T017/T021 (spec 003) — node-parameterized rendering. The shared snapshot is
+//! identical, but each node renders its OWN listeners and a node-relative egress:
+//! an IP it owns binds directly (`source_address`); an IP owned by another node
+//! is emitted through that owner's SOCKS5 proxy.
+
+use std::collections::BTreeMap;
+
+use iris_core::entity::{Listener, Vmta};
+use iris_core::{ConfigSnapshot, NodeIdentity};
+use iris_policy::render_for_node;
+use uuid::Uuid;
+
+fn vmta(name: &str, ip: &str) -> Vmta {
+    Vmta {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        ip_address: ip.into(),
+        ehlo_domain: format!("{name}.egress.test"),
+        tls_mode: "Opportunistic".into(),
+        egress_identity: None,
+        proxy_server: None,
+        enabled: true,
+    }
+}
+
+fn listener(bind: &str, hostname: &str) -> Listener {
+    Listener {
+        id: Uuid::new_v4(),
+        name: "mx".into(),
+        kind: "inbound-mx".into(),
+        bind: bind.into(),
+        port: 2525,
+        relay_allowlist: vec![],
+        role: hostname.into(),
+        tls_mode: "opportunistic".into(),
+        enabled: true,
+    }
+}
+
+/// Two egress IPs: 203.0.113.5 owned by iris-1, 203.0.113.6 owned by iris-2
+/// (whose proxy is 10.70.0.32:5000). The shared snapshot is identical on both.
+fn shared_snapshot() -> ConfigSnapshot {
+    ConfigSnapshot {
+        vmtas: vec![vmta("v-a", "203.0.113.5"), vmta("v-b", "203.0.113.6")],
+        ..Default::default()
+    }
+}
+
+fn node_1() -> NodeIdentity {
+    let mut owner_map = BTreeMap::new();
+    owner_map.insert("203.0.113.6".to_string(), "10.70.0.32:5000".to_string());
+    NodeIdentity {
+        node_id: "iris-1".into(),
+        listeners: vec![listener("10.70.0.31", "mta1.example.com")],
+        hostname: "mta1.example.com".into(),
+        spool_data_path: "/var/spool/kumomta/data".into(),
+        spool_meta_path: "/var/spool/kumomta/meta".into(),
+        owned_egress_ips: vec!["203.0.113.5".into()],
+        egress_owner_map: owner_map,
+    }
+}
+
+#[test]
+fn node_binds_its_own_listeners() {
+    let content = render_for_node(&shared_snapshot(), &node_1())
+        .unwrap()
+        .content;
+    assert!(
+        content.contains("listen = '10.70.0.31:2525'"),
+        "node must bind its own listener:\n{content}"
+    );
+}
+
+#[test]
+fn owned_ip_binds_directly_other_ip_proxies_to_owner() {
+    let r = render_for_node(&shared_snapshot(), &node_1()).unwrap();
+    assert!(r.is_valid(), "must lint clean: {:?}", r.lint_issues);
+    let content = r.content;
+    // Owned IP → direct bind, no proxy.
+    assert!(
+        content.contains("source_address = '203.0.113.5'"),
+        "owned IP binds directly:\n{content}"
+    );
+    // Non-owned IP → SOCKS5 through the owner node's proxy.
+    assert!(
+        content.contains("socks5_proxy_server = '10.70.0.32:5000'")
+            && content.contains("socks5_proxy_source_address = '203.0.113.6'"),
+        "non-owned IP proxies to its owner:\n{content}"
+    );
+}
+
+#[test]
+fn same_shared_state_renders_differently_per_node() {
+    // iris-2 owns .6 and reaches .5 via iris-1's proxy — the mirror of node_1.
+    let mut owner_map = BTreeMap::new();
+    owner_map.insert("203.0.113.5".to_string(), "10.70.0.31:5000".to_string());
+    let node_2 = NodeIdentity {
+        node_id: "iris-2".into(),
+        listeners: vec![listener("10.70.0.32", "mta2.example.com")],
+        hostname: "mta2.example.com".into(),
+        spool_data_path: "/var/spool/kumomta/data".into(),
+        spool_meta_path: "/var/spool/kumomta/meta".into(),
+        owned_egress_ips: vec!["203.0.113.6".into()],
+        egress_owner_map: owner_map,
+    };
+    let snap = shared_snapshot();
+    let c1 = render_for_node(&snap, &node_1()).unwrap().content;
+    let c2 = render_for_node(&snap, &node_2).unwrap().content;
+    assert_ne!(c1, c2, "same shared state must render per-node differently");
+    // Each binds its own IP directly and proxies the other's.
+    assert!(c2.contains("source_address = '203.0.113.6'"));
+    assert!(c2.contains("socks5_proxy_server = '10.70.0.31:5000'"));
+    assert!(c2.contains("listen = '10.70.0.32:2525'"));
+}

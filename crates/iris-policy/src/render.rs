@@ -2,7 +2,7 @@
 //! [`ConfigSnapshot`] renders to byte-identical Lua via a minijinja template;
 //! checksums and the lint gate are computed on the result.
 
-use iris_core::{ConfigSnapshot, DomainError, DomainResult, RenderedPolicy};
+use iris_core::{ConfigSnapshot, DomainError, DomainResult, NodeIdentity, RenderedPolicy};
 use minijinja::{context, Environment};
 
 use crate::checksum::checksums;
@@ -69,4 +69,31 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
         init_checksum,
         lint_issues,
     })
+}
+
+/// Render the shared snapshot **for a specific node** (spec 003, research D2/D7).
+/// The node binds its OWN listeners (plane ②) and renders egress node-relative:
+/// an egress IP this node owns binds directly (`source_address`); an IP owned by
+/// another node is emitted through that owner's SOCKS5 proxy. Produces the same
+/// deterministic output as [`render`] for the resulting per-node snapshot.
+///
+/// # Errors
+/// Returns an internal error only if templating itself fails (a bug).
+pub fn render_for_node(
+    snapshot: &ConfigSnapshot,
+    node: &NodeIdentity,
+) -> DomainResult<RenderedPolicy> {
+    let mut snap = snapshot.clone();
+    // Node-scoped listeners: this node binds its own, not the shared catalog.
+    snap.listeners = node.listeners.clone();
+    // Node-relative egress: own IP → direct; else hop the owner's proxy.
+    for v in &mut snap.vmtas {
+        if node.owns_ip(&v.ip_address) {
+            v.proxy_server = None;
+        } else if let Some(proxy) = node.egress_owner_map.get(&v.ip_address) {
+            v.proxy_server = Some(proxy.clone());
+        }
+        // else: leave as configured (unmapped IP / single-proxy fallback).
+    }
+    render(&snap)
 }

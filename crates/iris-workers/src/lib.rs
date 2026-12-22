@@ -11,6 +11,7 @@ use iris_core::DomainResult;
 use tokio::task::JoinHandle;
 
 pub mod acme;
+pub mod config_reconcile;
 pub mod dmarc;
 pub mod dsn;
 pub mod errlog;
@@ -22,6 +23,7 @@ pub mod rspamd;
 pub mod service_control;
 
 pub use acme::{AcmeRenewer, AcmeRenewerWorker};
+pub use config_reconcile::{ConfigReconciler, DkimMaterializer, SecretMaterializer};
 pub use dmarc::{DmarcIngestor, DmarcWorker};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;

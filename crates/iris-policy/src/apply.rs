@@ -16,6 +16,14 @@ use iris_mta::{ApplyOutcome, MtaAdapter};
 use crate::render::render;
 use crate::snapshot::assemble;
 
+/// Result of publishing the shared desired state (spec 003).
+#[derive(Debug, Clone)]
+pub struct PublishOutcome {
+    pub epoch: i64,
+    pub checksum: String,
+    pub policy_format: u32,
+}
+
 /// Status of the applied policy relative to the current desired state.
 #[derive(Debug, Clone)]
 pub struct PolicyStatus {
@@ -114,17 +122,71 @@ impl PolicyService {
         }
     }
 
-    /// Render the current desired state (preview). Does not touch the MTA.
-    pub async fn preview(&self) -> DomainResult<RenderedPolicy> {
-        let snapshot = assemble(
+    /// Assemble the current cluster-shared desired-state snapshot (no node
+    /// identity). Spec 003: this is what gets published to `config_state` and
+    /// what every node renders from.
+    pub async fn assemble_snapshot(&self) -> DomainResult<iris_core::ConfigSnapshot> {
+        assemble(
             self.outbound.as_ref(),
             self.dkim.as_deref(),
             self.tls.as_deref(),
             self.inbound.as_deref(),
             self.global(),
         )
-        .await?;
+        .await
+    }
+
+    /// Render the current desired state (preview). Does not touch the MTA.
+    pub async fn preview(&self) -> DomainResult<RenderedPolicy> {
+        let snapshot = self.assemble_snapshot().await?;
         render(&snapshot)
+    }
+
+    /// Publish the cluster-shared desired state at `epoch` to `config_state`
+    /// (spec 003, research D1/D4). Renders + lint-gates first (an invalid policy
+    /// is never published), then writes the serialized snapshot as the single
+    /// source of truth every node reconciles from. Does **not** touch kumod — in
+    /// cluster mode the leader converges via the reconcile loop like any node.
+    /// The Postgres write is the precondition: if it fails (e.g. Postgres down)
+    /// this errors with nothing changed (FR-006/007).
+    pub async fn publish(&self, actor_email: &str, epoch: i64) -> DomainResult<PublishOutcome> {
+        let mut snapshot = self.assemble_snapshot().await?;
+        snapshot.epoch = epoch.max(0) as u64;
+        snapshot.policy_format = iris_core::CURRENT_POLICY_FORMAT;
+        let rendered = render(&snapshot)?;
+        if !rendered.is_valid() {
+            self.audit_apply(actor_email, false, &rendered, "lint failed")
+                .await;
+            return Err(DomainError::conflict(format!(
+                "policy failed lint; not published ({} issue(s))",
+                rendered.lint_issues.len()
+            )));
+        }
+        let snapshot_json = serde_json::to_string(&snapshot)
+            .map_err(|e| DomainError::internal(format!("serialize snapshot: {e}")))?;
+        self.state
+            .publish(&iris_core::PublishedConfig {
+                snapshot_json: &snapshot_json,
+                content: &rendered.content,
+                checksum: &rendered.checksum,
+                init_checksum: &rendered.init_checksum,
+                policy_format: iris_core::CURRENT_POLICY_FORMAT as i32,
+                epoch,
+                applied_by: actor_email,
+            })
+            .await?;
+        self.audit_apply(
+            actor_email,
+            true,
+            &rendered,
+            &format!("published epoch {epoch}"),
+        )
+        .await;
+        Ok(PublishOutcome {
+            epoch,
+            checksum: rendered.checksum,
+            policy_format: iris_core::CURRENT_POLICY_FORMAT,
+        })
     }
 
     /// Apply the current desired state. Rejects an invalid policy with a

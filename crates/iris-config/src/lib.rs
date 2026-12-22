@@ -141,6 +141,51 @@ pub struct ClusterConfig {
     /// review HIGH-1 transport confidentiality). Set `true` only for a trusted
     /// network or local testing.
     pub allow_insecure: bool,
+    /// This node's self-declared identity (spec 003 US2, FR-011): the node-scoped
+    /// facts the leader records and every node renders against — listener binds,
+    /// EHLO hostname, spool paths, the egress IPs this node owns, and its proxy
+    /// endpoint. Empty in single-node mode.
+    pub identity: NodeIdentityConfig,
+}
+
+/// Self-declared node identity (spec 003 US2). Plain config data; `bin/iris`
+/// converts it to an `iris_core::NodeRegistration` at startup.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NodeIdentityConfig {
+    /// EHLO / banner hostname this node presents.
+    pub hostname: String,
+    /// KumoMTA spool data + metadata directories (node-local).
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    /// Egress IPs this node physically owns (binds directly); every other node
+    /// reaches them via this node's `proxy_endpoint`. A self-declared fact —
+    /// NOT which pool an IP serves (that is operator intent, kept separate).
+    pub owned_egress_ips: Vec<String>,
+    /// This node's SOCKS5 proxy `host:port` that peers hop for its owned IPs.
+    /// Empty ⇒ this node advertises no proxy (peers cannot egress via its IPs).
+    pub proxy_endpoint: String,
+    /// Node-scoped listeners (FR-013): binds moved out of the shared snapshot so
+    /// each node binds its own addresses.
+    pub listeners: Vec<NodeListenerConfig>,
+}
+
+/// A node-scoped listener spec (spec 003 US2, FR-013). Mirrors the renderable
+/// listener fields; `bin/iris` assigns a stable id at startup.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NodeListenerConfig {
+    pub name: String,
+    /// `inbound-mx` | `submission`.
+    pub kind: String,
+    pub bind: String,
+    pub port: u16,
+    /// EHLO/role hostname for this listener.
+    pub role: String,
+    /// `opportunistic` | `required` | `disabled`.
+    pub tls_mode: String,
+    pub relay_allowlist: Vec<String>,
+    pub enabled: bool,
 }
 
 impl std::fmt::Debug for AuthConfig {
@@ -305,6 +350,7 @@ impl Default for ClusterConfig {
             secret: String::new(),
             data_dir: String::new(),
             allow_insecure: false,
+            identity: NodeIdentityConfig::default(),
         }
     }
 }
@@ -389,6 +435,22 @@ impl Config {
         if let Ok(v) = var("IRIS_CLUSTER_ALLOW_INSECURE") {
             self.cluster.allow_insecure =
                 matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        // Node-identity overrides (003 US2, FR-011): let a deployment template set
+        // per-node facts from the environment without a bespoke config file.
+        if let Ok(v) = var("IRIS_NODE_HOSTNAME") {
+            self.cluster.identity.hostname = v;
+        }
+        if let Ok(v) = var("IRIS_NODE_PROXY_ENDPOINT") {
+            self.cluster.identity.proxy_endpoint = v;
+        }
+        if let Ok(v) = var("IRIS_NODE_OWNED_EGRESS_IPS") {
+            self.cluster.identity.owned_egress_ips = v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
         }
         // KumoMTA adapter: `IRIS_KUMOMTA_STUB=false` switches iris from the
         // in-memory stub to the live `kumod` driver; the config path and

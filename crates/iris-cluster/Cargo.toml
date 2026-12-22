@@ -9,7 +9,9 @@ edition = "2021"
 # off-by-default `raft` feature, so single-node builds never pull openraft/redb.
 [dependencies]
 iris-core = { workspace = true }
-iris-config = { workspace = true }
+# Only used by the openraft node (raft/node.rs); optional so a default build
+# (shim only) doesn't flag it unused.
+iris-config = { workspace = true, optional = true }
 async-trait = "0.1"
 
 # Raft node dependencies — only compiled with the `raft` feature.
@@ -30,6 +32,7 @@ hex = { workspace = true, optional = true }
 # Enable the openraft-backed cluster node. Off by default: the single-node
 # permanent-leader shim needs none of these heavy dependencies.
 raft = [
+    "dep:iris-config",
     "dep:openraft",
     "dep:redb",
     "dep:tokio",

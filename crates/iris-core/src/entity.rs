@@ -2,12 +2,48 @@
 //! and transport-agnostic shapes shared by the repositories (`iris-db`), the
 //! policy renderer (`iris-policy`), and the API handlers (`iris-api`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// A listener (inbound-MX or submission) — init-block-affecting.
+/// A cluster node's registered identity + convergence state (spec 003, plane ②;
+/// data-model `cluster_nodes`). Self-declared facts (`listeners`, `hostname`,
+/// `spool_*`, `owned_egress_ips`, `proxy_endpoint`) are written via leader-
+/// validated registration; `status`/`adopted_*` are written by the node itself
+/// as its reconcile result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClusterNode {
+    pub node_id: String,
+    pub status: String, // active | catching_up | conflict | down
+    pub listeners: Vec<Listener>,
+    pub hostname: String,
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    pub owned_egress_ips: Vec<String>,
+    pub proxy_endpoint: Option<String>,
+    pub adopted_epoch: i64,
+    pub adopted_checksum: String,
+    pub policy_format_supported: i32,
+    pub last_seen: chrono::DateTime<chrono::Utc>,
+}
+
+/// The self-declared facts a node proposes to the leader at registration (spec
+/// 003 FR-012). Intentionally carries NO operator intent (pool membership,
+/// routing) — those live only in the shared snapshot (FR-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeRegistration {
+    pub node_id: String,
+    pub listeners: Vec<Listener>,
+    pub hostname: String,
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    pub owned_egress_ips: Vec<String>,
+    pub proxy_endpoint: Option<String>,
+    pub policy_format_supported: i32,
+}
+
+/// A listener (inbound-MX or submission) — init-block-affecting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listener {
     pub id: Uuid,
     pub name: String,
@@ -22,7 +58,7 @@ pub struct Listener {
 
 /// A virtual MTA: an egress IP + EHLO identity + TLS mode, optionally egressing
 /// through a kumo-proxy (SOCKS5) on another cluster node.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vmta {
     pub id: Uuid,
     pub name: String,
@@ -38,7 +74,7 @@ pub struct Vmta {
 }
 
 /// A weighted egress pool member.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmtaGroupMember {
     pub vmta_id: Uuid,
     pub vmta_name: String,
@@ -46,7 +82,7 @@ pub struct VmtaGroupMember {
 }
 
 /// A VMTA group (egress pool).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmtaGroup {
     pub id: Uuid,
     pub name: String,
@@ -55,7 +91,7 @@ pub struct VmtaGroup {
 }
 
 /// A routing rule: classify into a mailclass + pin an egress pool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutingRule {
     pub id: Uuid,
     pub priority: i32,

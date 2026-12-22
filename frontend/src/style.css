@@ -336,6 +336,11 @@
     border-color: rgba(40, 199, 111, 0.3);
     color: var(--color-success);
   }
+  .banner-bad {
+    background: rgba(234, 84, 85, 0.16);
+    border-color: rgba(234, 84, 85, 0.3);
+    color: var(--color-danger);
+  }
 
   /* Tonal status chip (Vuexy): color @ 0.16 fill + full-strength text, with a
      small dot carrying the signal. */

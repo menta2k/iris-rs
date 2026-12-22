@@ -76,6 +76,7 @@ pub async fn assemble(
         dkim_signers,
         tls_policies,
         inbound_routes,
+        ..ConfigSnapshot::default()
     };
     Ok(snapshot.sorted())
 }
