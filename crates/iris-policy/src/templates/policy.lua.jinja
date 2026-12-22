@@ -86,13 +86,34 @@ kumo.on('get_egress_pool', function(pool_name)
   return kumo.make_egress_pool { name = pool_name, entries = {} }
 end)
 
+-- Egress sources own the outbound IP identity. A VMTA with a proxy egresses via
+-- that kumo-proxy (SOCKS5), binding its IP on the proxy host (cross-node egress);
+-- otherwise it binds its IP locally.
+kumo.on('get_egress_source', function(source_name)
+{%- for v in vmtas %}
+{%- if v.enabled %}
+  if source_name == '{{ v.name }}' then
+    return kumo.make_egress_source {
+      name = '{{ v.name }}',
+{%- if v.proxy_server %}
+      socks5_proxy_server = '{{ v.proxy_server }}',
+      socks5_proxy_source_address = '{{ v.ip_address }}',
+{%- else %}
+      source_address = '{{ v.ip_address }}',
+{%- endif %}
+    }
+  end
+{%- endif %}
+{%- endfor %}
+  return kumo.make_egress_source { name = source_name }
+end)
+
 kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
 {%- for v in vmtas %}
 {%- if v.enabled %}
   if egress_source == '{{ v.name }}' then
     return kumo.make_egress_path {
       ehlo_domain = '{{ v.ehlo_domain }}',
-      source_address = '{{ v.ip_address }}',
       enable_tls = '{{ v.tls_mode }}',
     }
   end

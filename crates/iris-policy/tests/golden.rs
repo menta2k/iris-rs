@@ -36,6 +36,12 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             ehlo_domain: format!("mta{i}.example.com"),
             tls_mode: "opportunistic".into(),
             egress_identity: None,
+            // Exercise the kumo-proxy (cross-node) render branch on some VMTAs.
+            proxy_server: if i % 3 == 0 {
+                Some(format!("10.0.0.{i}:5000"))
+            } else {
+                None
+            },
             enabled: true,
         })
         .collect();

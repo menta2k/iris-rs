@@ -20,7 +20,8 @@ pub struct Listener {
     pub enabled: bool,
 }
 
-/// A virtual MTA: an egress IP + EHLO identity + TLS mode.
+/// A virtual MTA: an egress IP + EHLO identity + TLS mode, optionally egressing
+/// through a kumo-proxy (SOCKS5) on another cluster node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Vmta {
     pub id: Uuid,
@@ -29,6 +30,10 @@ pub struct Vmta {
     pub ehlo_domain: String,
     pub tls_mode: String,
     pub egress_identity: Option<String>,
+    /// When set, this VMTA egresses via the named kumo-proxy SOCKS5 server
+    /// (`host:port`), binding `ip_address` on the proxy host rather than locally.
+    /// This is how the cluster distributes/shares egress IPs across nodes.
+    pub proxy_server: Option<String>,
     pub enabled: bool,
 }
 

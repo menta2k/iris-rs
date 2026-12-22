@@ -13,6 +13,7 @@ fn vmta(name: &str) -> Vmta {
         ehlo_domain: "mail.example.com".into(),
         tls_mode: "Opportunistic".into(),
         egress_identity: None,
+        proxy_server: None,
         enabled: true,
     }
 }

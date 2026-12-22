@@ -50,6 +50,7 @@ fn row_to_vmta(r: &sqlx::postgres::PgRow) -> Vmta {
         ehlo_domain: r.get("ehlo_domain"),
         tls_mode: r.get("tls_mode"),
         egress_identity: r.get("egress_identity"),
+        proxy_server: r.get("proxy_server"),
         enabled: r.get("enabled"),
     }
 }
@@ -151,14 +152,15 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn create_vmta(&self, n: NewVmta) -> DomainResult<Vmta> {
         let r = sqlx::query(
-            "INSERT INTO vmtas (name, ip_address, ehlo_domain, tls_mode, egress_identity, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6) RETURNING *",
+            "INSERT INTO vmtas (name, ip_address, ehlo_domain, tls_mode, egress_identity, proxy_server, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
         )
         .bind(&n.name)
         .bind(&n.ip_address)
         .bind(&n.ehlo_domain)
         .bind(&n.tls_mode)
         .bind(&n.egress_identity)
+        .bind(&n.proxy_server)
         .bind(n.enabled)
         .fetch_one(&self.pool)
         .await
@@ -169,7 +171,7 @@ impl OutboundRepository for PgOutboundRepository {
     async fn update_vmta(&self, id: Uuid, n: NewVmta) -> DomainResult<Vmta> {
         let r = sqlx::query(
             "UPDATE vmtas SET name=$2, ip_address=$3, ehlo_domain=$4, tls_mode=$5,
-             egress_identity=$6, enabled=$7, updated_at=now() WHERE id=$1 RETURNING *",
+             egress_identity=$6, proxy_server=$7, enabled=$8, updated_at=now() WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(&n.name)
@@ -177,6 +179,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.ehlo_domain)
         .bind(&n.tls_mode)
         .bind(&n.egress_identity)
+        .bind(&n.proxy_server)
         .bind(n.enabled)
         .fetch_optional(&self.pool)
         .await

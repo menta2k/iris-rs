@@ -127,6 +127,8 @@ pub struct VmtaBody {
     pub tls_mode: String,
     #[serde(default)]
     pub egress_identity: Option<String>,
+    #[serde(default)]
+    pub proxy_server: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -138,12 +140,13 @@ impl VmtaBody {
             ehlo_domain: self.ehlo_domain,
             tls_mode: self.tls_mode,
             egress_identity: self.egress_identity,
+            proxy_server: self.proxy_server,
             enabled: self.enabled,
         }
     }
 }
 fn vmta_json(v: &Vmta) -> Value {
-    json!({ "id": v.id, "name": v.name, "ip_address": v.ip_address, "ehlo_domain": v.ehlo_domain, "tls_mode": v.tls_mode, "egress_identity": v.egress_identity, "enabled": v.enabled })
+    json!({ "id": v.id, "name": v.name, "ip_address": v.ip_address, "ehlo_domain": v.ehlo_domain, "tls_mode": v.tls_mode, "egress_identity": v.egress_identity, "proxy_server": v.proxy_server, "enabled": v.enabled })
 }
 pub async fn list_vmtas(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;

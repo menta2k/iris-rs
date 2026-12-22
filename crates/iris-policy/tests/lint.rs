@@ -16,6 +16,7 @@ fn rendered_policy_is_valid_lua() {
             ehlo_domain: "mail.example.com".into(),
             tls_mode: "Opportunistic".into(),
             egress_identity: None,
+            proxy_server: None,
             enabled: true,
         }],
         ..Default::default()

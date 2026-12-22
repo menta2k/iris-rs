@@ -175,6 +175,8 @@ pub struct NewVmta {
     pub ehlo_domain: String,
     pub tls_mode: String,
     pub egress_identity: Option<String>,
+    /// Optional kumo-proxy SOCKS5 server (`host:port`) for cross-node egress.
+    pub proxy_server: Option<String>,
     pub enabled: bool,
 }
 
