@@ -22,7 +22,7 @@ pub mod state;
 #[cfg(feature = "raft")]
 pub mod raft;
 
-pub use apply_guard::{gate_apply, ApplyGate, EpochStore};
+pub use apply_guard::{gate_apply, superseded_during_apply, ApplyGate, EpochStore};
 pub use shim::PermanentLeader;
 pub use state::{Leadership, LeadershipState, NodeId, Role, Term};
 
