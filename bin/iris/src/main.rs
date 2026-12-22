@@ -116,13 +116,29 @@ async fn main() -> anyhow::Result<()> {
         cfg.auth.session_ttl,
     ));
 
-    // Policy service (stub MTA until a live kumod adapter is wired in US7).
-    let has_restart_hook =
-        !cfg.kumomta.restart_command.is_empty() || !cfg.kumomta.restart_url.is_empty();
-    let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new(
-        cfg.kumomta.config_path.clone(),
-        has_restart_hook,
-    ));
+    // Policy service MTA adapter: the in-memory stub by default, or the live
+    // `kumod` driver (writes the policy file + runs the reload/restart hooks)
+    // when `kumomta.stub = false`.
+    let mta: Arc<dyn iris_mta::MtaAdapter> = if cfg.kumomta.stub {
+        let has_restart_hook =
+            !cfg.kumomta.restart_command.is_empty() || !cfg.kumomta.restart_url.is_empty();
+        Arc::new(StubMta::new(
+            cfg.kumomta.config_path.clone(),
+            has_restart_hook,
+        ))
+    } else {
+        Arc::new(iris_mta::LiveKumoMta::new(
+            cfg.kumomta.config_path.clone(),
+            iris_mta::Hook {
+                url: cfg.kumomta.reload_url.clone(),
+                command: cfg.kumomta.reload_command.clone(),
+            },
+            iris_mta::Hook {
+                url: cfg.kumomta.restart_url.clone(),
+                command: cfg.kumomta.restart_command.clone(),
+            },
+        ))
+    };
     let policy = Arc::new(
         PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
             .with_deliverability(dkim.clone(), tls.clone())
