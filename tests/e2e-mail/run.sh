@@ -19,7 +19,17 @@ echo "== waiting for kumod-1 to load policy =="
 sleep 8
 
 rc=0
-for s in scenarios/m1_routing.sh scenarios/proxy_crossnode.sh; do
+SCENARIOS="
+  scenarios/validate_policy.sh
+  scenarios/m1_routing.sh
+  scenarios/m2_bounce.sh
+  scenarios/m3_feedback.sh
+  scenarios/m4_logging.sh
+  scenarios/m4b_require_tls.sh
+  scenarios/m5_rspamd.sh
+  scenarios/proxy_crossnode.sh
+"
+for s in $SCENARIOS; do
   echo "== $s =="
   if bash "$s"; then echo "PASS $s"; else echo "FAIL $s"; rc=1; fi
 done

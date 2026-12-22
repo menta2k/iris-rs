@@ -334,8 +334,7 @@ pub async fn ingest_feedback_report(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     let svc = s.services()?;
-    let ingestor =
-        iris_workers::FblIngestor::new(svc.feedback.clone(), svc.suppressions.clone());
+    let ingestor = iris_workers::FblIngestor::new(svc.feedback.clone(), svc.suppressions.clone());
     let outcome = ingestor.ingest(&body).await?;
     Ok(Json(json!({
         "original_rcpt": outcome.original_rcpt,

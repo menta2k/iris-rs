@@ -78,13 +78,23 @@ build, so we avoid it.)
   (`crates/iris-mta/src/live.rs`): it writes the rendered policy to a path on a
   **shared volume** mounted into the `kumod` container, then fires the
   reload/restart hook.
-- **Reload** = write the policy file; `kumod`'s config monitor (watching the
-  policy glob) reloads it. `reload_url`/`reload_command` optional.
+- **Reload** = iris writes the policy file and fires its reload hook
+  (`reload_command` touches `/policy/.reload-requested`); the kumod supervisor
+  sees the flag and **SIGHUPs kumod**, which re-reads the policy (its
+  `config_epoch` task). SIGHUP is kumod's verified hot-reload path — the earlier
+  assumption that kumod auto-watches the file was wrong and is fixed.
 - **Restart** (init-block change — a new listener) = iris runs the configured
-  restart hook. In the harness the hook poke a tiny supervisor that re-execs
-  `kumod` (see `kumod/entrypoint.sh`). iris already decides reload-vs-restart
-  from the init-block checksum and flags `manual_restart_required` if no restart
-  hook — scenario M4 asserts this.
+  restart hook, which pokes the supervisor to re-exec `kumod` (see
+  `kumod/entrypoint.sh`). iris decides reload-vs-restart from the init-block
+  checksum and flags `manual_restart_required` if no restart hook.
+
+### How kumod log events reach iris (observability)
+The generated policy carries an optional **log hook** (gated on
+`kumomta.log_hook_url`) that POSTs each terminal log record via kumod's HTTP
+client to a small harness **log-bridge** (`logbridge/log_bridge.py`), which
+`XADD`s it to the `iris.mail.events` stream iris already consumes. The hook
+filters out `Reception`/`TransientFailure` so the terminal disposition
+(Delivery/Bounce) wins iris's first-write-wins dedup on `kumo_id`.
 
 ---
 
@@ -140,29 +150,39 @@ then assert on the sink capture and iris's persisted records.
 
 ---
 
-## Harness primitives (status)
+## Harness primitives (status) — all green against a real kumod
 
 | Primitive | File | Status |
 |-----------|------|--------|
-| Capturing SMTP sink (EHLO + source-IP oracle, programmable 4xx/5xx) | `sink/smtp_sink.py` | ✅ built + smoke-tested |
-| SMTP injector | `inject/smtp_inject.py` | ✅ built + smoke-tested |
-| Fake rspamd `/checkv2` (programmable verdict) | `rspamd/rspamd_stub.py` | ✅ built + smoke-tested |
-| dnsmasq test zones | `dns/dnsmasq.conf` | ⏳ scaffold |
-| kumod entrypoint/supervisor (reload+restart) | `kumod/entrypoint.sh` | ⏳ scaffold |
-| compose topology | `docker-compose.mail.yml` | ⏳ scaffold |
-| iris config seeder (REST) | `seed/seed.sh` | ⏳ scaffold |
-| scenario runner | `scenarios/*.sh`, `run.sh` | ⏳ scaffold |
+| Capturing SMTP sink (EHLO + source-IP oracle, programmable 4xx/5xx) | `sink/smtp_sink.py` | ✅ |
+| SMTP injector | `inject/smtp_inject.py` | ✅ |
+| Fake rspamd `/checkv2` (programmable verdict) | `rspamd/rspamd_stub.py` | ✅ |
+| kumod→iris log bridge (HTTP → `iris.mail.events`) | `logbridge/log_bridge.py` | ✅ |
+| dnsmasq test zones | `dns/dnsmasq.conf` | ✅ |
+| kumod entrypoint/supervisor (SIGHUP reload + restart) | `kumod/entrypoint.sh` | ✅ |
+| compose topology | `docker-compose.mail.yml` | ✅ |
+| iris config seeder (REST) | `seed/seed.sh` | ✅ |
+| scenario runner | `scenarios/*.sh`, `run.sh` | ✅ |
 
-### Prerequisites already landed in iris (committed)
-- **kumo-proxy VMTA capability** — `Vmta.proxy_server` → SOCKS5 egress source in
-  the generated policy (migration 0011, repo/API, render tests). Commit `c5dc07b`.
-- **Live kumod adapter** — `LiveKumoMta` writes the policy + runs reload/restart
-  hooks; wired when `kumomta.stub=false`. Commit `3fe0af7`.
+## Scenario status — all passing
 
-## Remaining work (live bring-up)
-The orchestration (dnsmasq, kumod entrypoint, compose, seeder, scenarios) is
-built against a **real `kumod` image** and needs iterative validation with
-containers actually running — pull `ghcr.io/kumocorp/kumomta`, boot the stack,
-and turn each scenario green. The policy-render path and the reload/restart
-decision are already unit-tested; the live step proves `kumod` accepts the
-generated policy and that the oracle sees the expected IPs/EHLOs.
+| Scenario | Script | Proves |
+|----------|--------|--------|
+| Policy validate | `validate_policy.sh` | iris-rendered policy passes `kumod --validate` |
+| M1 routing | `m1_routing.sh` | mailclass→VMTA (EHLO/IP oracle) + weighted pool |
+| M2 bounce | `m2_bounce.sh` | 550 → Bounce record + Valkey suppression-cache |
+| M3 FBL/ARF | `m3_feedback.sh` | ARF → `feedback_reports` + suppression |
+| M4 logging | `m4_logging.sh` | real delivery → `mail_records` + dashboard counters |
+| M4b require-TLS | `m4b_require_tls.sh` | per-domain require-TLS blocks cleartext delivery |
+| M5 rspamd enforce | `m5_rspamd.sh` | spam rejected at reception; ham delivered |
+| Cross-node proxy | `proxy_crossnode.sh` | egress via node B's SOCKS5 proxy (peer_ip) |
+
+Run everything: `./run.sh` (boots the stack, seeds, runs the matrix).
+
+### iris capabilities added for this suite (committed)
+- **kumo-proxy VMTA** — `Vmta.proxy_server` → SOCKS5 egress source (migration 0011).
+- **Live kumod adapter** — `LiveKumoMta` writes policy + reload/restart hooks.
+- **Log hook** — `kumomta.log_hook_url` → generated policy ships log records to iris.
+- **FBL ingest** — `POST /api/v1/feedback-reports/ingest` runs `FblIngestor`.
+- **rspamd client** — `rspamd_url` → generated policy scans inbound mail.
+- **Per-domain TLS enforcement** — `tls_policies` now drive `enable_tls` (was a no-op).
