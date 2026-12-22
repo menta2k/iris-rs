@@ -76,6 +76,22 @@ services:
     ports:
       - "11333:11333"
 
+  # Bridges kumod log records (posted by the generated policy's log hook) into
+  # the iris.mail.events Valkey stream iris ingests. Fixed IP because kumod's
+  # resolver is the authoritative dnsmasq, which doesn't resolve service names.
+  logbridge:
+    image: python:3.12-alpine
+    networks: { mail: { ipv4_address: 10.70.0.11 } }
+    depends_on: [valkey]
+    volumes:
+      - ./logbridge:/app:ro
+    environment:
+      REDIS_HOST: valkey
+      REDIS_PORT: "6379"
+      STREAM: iris.mail.events
+      PORT: "4242"
+    command: ["python3", "/app/log_bridge.py"]
+
   # kumo-proxy instances. proxy-1 = local egress proxy; proxy-2 = the "remote
   # node" proxy that the cross-node VMTA egresses through. Verify the proxy
   # invocation against the kumomta image (`kumo-proxy --help`).
@@ -136,5 +152,7 @@ services:
       IRIS_RSPAMD_BASE_URL: http://10.70.0.10:11333
       IRIS_RSPAMD_STUB: "false"
       IRIS_RSPAMD_MODE: report
+      # kumod ships log records here; the bridge XADDs them to iris.mail.events.
+      IRIS_KUMOMTA_LOG_HOOK_URL: http://10.70.0.11:4242/log
     ports:
       - "8080:8080"

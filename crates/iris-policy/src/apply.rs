@@ -36,6 +36,7 @@ pub struct PolicyService {
     dkim: Option<Arc<dyn DkimRepository>>,
     tls: Option<Arc<dyn TlsPolicyRepository>>,
     inbound: Option<Arc<dyn InboundRepository>>,
+    log_hook_url: String,
 }
 
 impl std::fmt::Debug for PolicyService {
@@ -60,7 +61,16 @@ impl PolicyService {
             dkim: None,
             tls: None,
             inbound: None,
+            log_hook_url: String::new(),
         }
+    }
+
+    /// Configure the kumod log-hook endpoint so the generated policy ships log
+    /// records to iris's ingest pipeline. Builder-style, immutable.
+    #[must_use]
+    pub fn with_log_hook_url(mut self, url: impl Into<String>) -> Self {
+        self.log_hook_url = url.into();
+        self
     }
 
     /// Attach deliverability repositories so DKIM signing + TLS policy render
@@ -85,8 +95,12 @@ impl PolicyService {
     }
 
     fn global(&self) -> ResolvedGlobalSettings {
-        // US7 resolves these from the DB; defaults for now.
-        ResolvedGlobalSettings::default()
+        // US7 resolves bounce_domain from the DB; defaults for now. The log-hook
+        // URL is injected from runtime config at construction.
+        ResolvedGlobalSettings {
+            log_hook_url: self.log_hook_url.clone(),
+            ..ResolvedGlobalSettings::default()
+        }
     }
 
     /// Render the current desired state (preview). Does not touch the MTA.

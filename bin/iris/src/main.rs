@@ -142,7 +142,8 @@ async fn main() -> anyhow::Result<()> {
     let policy = Arc::new(
         PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
             .with_deliverability(dkim.clone(), tls.clone())
-            .with_inbound(inbound.clone()),
+            .with_inbound(inbound.clone())
+            .with_log_hook_url(cfg.kumomta.log_hook_url.clone()),
     );
 
     // US1/FR-001: kumod delivers from the applied on-disk policy, independent of

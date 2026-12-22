@@ -4,7 +4,40 @@ set -euo pipefail
 
 SINK_CTRL="${SINK_CTRL:-http://localhost:8025}"
 KUMOD_ADDR="${KUMOD_ADDR:-localhost:2525}"
+IRIS="${IRIS:-http://localhost:8080}"
 INJECT="python3 $(dirname "${BASH_SOURCE[0]}")/../inject/smtp_inject.py"
+
+iris_get() { curl -fsS "$IRIS/api/v1/$1"; }
+
+# The ingestor writes auto-suppressions to the Valkey suppression cache (the
+# store kumod consults on egress), not the Postgres suppression_entries table
+# the /suppressions API exposes. Assert against that cache.
+VALKEY_CTR="${VALKEY_CTR:-iris-e2e-mail-valkey-1}"
+suppression_cached() {
+  docker exec "$VALKEY_CTR" valkey-cli EXISTS "suppress:$1" 2>/dev/null | grep -q '^1$'
+}
+
+# Poll iris mail-records for a recipient until one matches an optional type
+# substring (kumod ingest is async via the log hook -> bridge -> stream).
+# wait_for_mail_record <recipient> [type_substr] [tries]
+wait_for_mail_record() {
+  local recipient="$1" want="${2:-}" tries="${3:-30}"
+  for _ in $(seq 1 "$tries"); do
+    local hit
+    hit=$(iris_get "mail-records?recipient=$recipient" 2>/dev/null | python3 -c "
+import sys,json
+try: rows=json.load(sys.stdin).get('data',[])
+except Exception: rows=[]
+want='$want'.lower()
+for r in rows:
+    if not want or want in str(r.get('type','')).lower():
+        print(json.dumps(r)); break
+" 2>/dev/null)
+    [ -n "$hit" ] && { echo "$hit"; return 0; }
+    sleep 1
+  done
+  return 1
+}
 
 sink_reset() { curl -fsS -X POST "$SINK_CTRL/reset" >/dev/null; }
 sink_messages() { curl -fsS "$SINK_CTRL/messages"; }

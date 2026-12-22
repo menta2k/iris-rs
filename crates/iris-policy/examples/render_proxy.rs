@@ -5,7 +5,7 @@
 //! Run: `cargo run -p iris-policy --example render_proxy`
 
 use iris_core::entity::{RoutingRule, Vmta};
-use iris_core::ConfigSnapshot;
+use iris_core::{ConfigSnapshot, ResolvedGlobalSettings};
 use iris_policy::render;
 use serde_json::json;
 use uuid::Uuid;
@@ -47,6 +47,10 @@ fn main() {
             header_rule(10, "transactional", "transactional"),
             header_rule(30, "shared", "shared"),
         ],
+        global: ResolvedGlobalSettings {
+            log_hook_url: "http://logbridge:4242/log".into(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let rendered = render(&snap).expect("render");

@@ -78,6 +78,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
     ConfigSnapshot {
         global: ResolvedGlobalSettings {
             bounce_domain: "bounce.example.com".into(),
+            ..Default::default()
         },
         listeners,
         vmtas,

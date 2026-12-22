@@ -14,6 +14,10 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 pub struct ResolvedGlobalSettings {
     /// Default EHLO/bounce domain; empty falls back to the renderer default.
     pub bounce_domain: String,
+    /// When set, the generated policy ships kumod log records to this HTTP
+    /// endpoint (a log hook) so they reach iris's ingest pipeline. Empty
+    /// disables the log hook (the default).
+    pub log_hook_url: String,
 }
 
 /// The complete set of active configuration the renderer reads. Collections are

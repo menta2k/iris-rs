@@ -93,6 +93,9 @@ pub struct KumoConfig {
     pub restart_command: String,
     pub restart_url: String,
     pub log_stream_redis_url: String,
+    /// HTTP endpoint the generated kumod policy ships log records to (the log
+    /// hook). Empty disables the hook. Logs reach iris's ingest pipeline here.
+    pub log_hook_url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -272,6 +275,7 @@ impl Default for KumoConfig {
             restart_command: String::new(),
             restart_url: String::new(),
             log_stream_redis_url: String::new(),
+            log_hook_url: String::new(),
         }
     }
 }
@@ -411,6 +415,9 @@ impl Config {
         }
         if let Ok(v) = var("IRIS_KUMOMTA_BASE_URL") {
             self.kumomta.base_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_LOG_HOOK_URL") {
+            self.kumomta.log_hook_url = v;
         }
         // rspamd: base URL and enforce/report mode for the filtering integration.
         if let Ok(v) = var("IRIS_RSPAMD_BASE_URL") {
