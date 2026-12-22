@@ -49,15 +49,28 @@ Exercise iris-rs as a **3-node deployment behind a sharded Valkey Cluster**, pro
 
 ## Scenarios
 
+**Script coverage (Phase 1, local Docker):** `smoke.sh` (login + inject + leadership;
+`smoke.sh v1` = Postgres-node kill), `v2_buffer_sync.sh` (no-loss buffer replay across a PG
+outage), `v3_leader_failover.sh` (R3), `v4_valkey_failover.sh` (R1), `v5_appnode_loss.sh`
+(R2). These are run manually against a live `docker compose up`; CI only lints the compose
+file (`config -q`), it does not stand the cluster up. Not yet covered: R4 (cross-slot — an
+`iris-redis` unit concern), R5 (network partition — Phase 2/Proxmox), M1–M4 (mail routing).
+
 ### Redundancy
-- **R1 — Valkey master failover.** Start a steady inject → log-stream ingest. `docker kill`
-  a master mid-ingest; a replica is promoted. Assert: no lost acknowledged messages,
-  ingest resumes within N seconds, no duplicate persistence (consumer-group offsets hold).
-- **R2 — App node loss.** Kill `iris-2` under API + inject load through haproxy. Assert:
-  API stays available via the other two; in-flight requests either succeed or fail cleanly.
-- **R3 — Writer failover.** Kill the config-writer node while a config apply is pending.
-  Assert: writer role moves (or writes are correctly refused until it does); no partial/
-  corrupt applied config; checksum/apply invariant holds.
+- **R1 — Valkey master failover.** ✅ `v4_valkey_failover.sh`. Start a steady inject →
+  log-stream ingest. `docker kill` a master mid-ingest; a replica is promoted. Assert: no
+  lost acknowledged messages, ingest resumes within N seconds, no duplicate persistence
+  (consumer-group offsets hold).
+- **R2 — App node loss.** ✅ `v5_appnode_loss.sh`. Kills a *follower* iris node under
+  API + inject load through haproxy. Asserts: API stays available via the other two once
+  haproxy ejects the dead backend (transient-window failures are clean, never hangs); the
+  mail plane keeps accepting injects (202); the **leader is undisturbed** (losing a
+  non-writer node does not move the writer — this is what separates R2 from R3/V3); the
+  node rejoins cleanly as a follower. Verified green locally 2026-12-22.
+- **R3 — Writer failover.** ✅ `v3_leader_failover.sh`. Kill the config-writer (leader) node
+  while a config apply is pending. Assert: writer role moves (or writes are correctly refused
+  until it does); no partial/corrupt applied config; checksum/apply invariant holds; the
+  restarted old leader rejoins fenced.
 - **R4 — Cross-slot safety.** Confirm stream keys are single-slot (or hash-tagged) so
   XREADGROUP/XADD never hit CROSSSLOT in the sharded cluster. (Driven by the iris-redis change.)
 - **R5 (Phase 2, Proxmox) — network partition.** Partition one master from the rest;
