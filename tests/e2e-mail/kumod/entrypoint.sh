@@ -26,6 +26,17 @@ RELOAD_IS_RESTART="${RELOAD_IS_RESTART:-0}"
 KUMOD=/opt/kumomta/sbin/kumod
 KCLI=/opt/kumomta/sbin/kcli
 
+KUMOD_USER="${KUMOD_USER:-kumod}"
+SPOOL="${KUMOD_SPOOL:-/var/spool/kumomta}"
+
+prep_spool() {
+  # The iris-generated policy defines spools under $SPOOL; ensure they exist and
+  # are owned by the user kumod runs as (the image dir is mode 770 kumod:kumod
+  # and the data/meta subdirs don't exist yet).
+  mkdir -p "$SPOOL/data" "$SPOOL/meta" 2>/dev/null || true
+  chown -R "$KUMOD_USER":"$KUMOD_USER" "$SPOOL" 2>/dev/null || true
+}
+
 wait_for_policy() {
   echo "kumod-supervisor: waiting for $POLICY ..."
   while [ ! -f "$POLICY" ]; do sleep 1; done
@@ -33,8 +44,8 @@ wait_for_policy() {
 }
 
 start_kumod() {
-  echo "kumod-supervisor: starting kumod --policy $POLICY"
-  "$KUMOD" --policy "$POLICY" --user "$(id -un)" &
+  echo "kumod-supervisor: starting kumod --policy $POLICY (user $KUMOD_USER)"
+  "$KUMOD" --policy "$POLICY" --user "$KUMOD_USER" &
   KUMOD_PID=$!
 }
 
@@ -42,9 +53,9 @@ reload_kumod() {
   if [ "$RELOAD_IS_RESTART" = "1" ]; then
     restart_kumod; return
   fi
-  echo "kumod-supervisor: reloading policy (bump-config-epoch)"
-  # Documented hot reload; adjust to the image's admin surface if needed.
-  "$KCLI" bump-config-epoch 2>/dev/null || echo "kumod-supervisor: reload signal failed (verify kcli)"
+  # kumod watches the policy file and reloads on change (its config_epoch task),
+  # so iris writing the new policy IS the reload — nothing else to do here.
+  echo "kumod-supervisor: reload requested; kumod config monitor picks up $POLICY"
 }
 
 restart_kumod() {
@@ -54,6 +65,7 @@ restart_kumod() {
   start_kumod
 }
 
+prep_spool
 wait_for_policy
 start_kumod
 

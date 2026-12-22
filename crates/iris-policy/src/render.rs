@@ -10,11 +10,28 @@ use crate::lint::lint;
 
 const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
 
+/// Map iris's TLS-mode vocabulary (`opportunistic`, `require`, `disabled`, …)
+/// to KumoMTA's `enable_tls` enum (`Opportunistic`, `Required`, `Disabled`, …),
+/// case-insensitively. Unknown values pass through unchanged so an already-valid
+/// kumod enum (or a future value) is preserved rather than silently mangled.
+fn tls_enum(value: String) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "opportunistic" => "Opportunistic",
+        "opportunistic_insecure" | "opportunisticinsecure" => "OpportunisticInsecure",
+        "require" | "required" => "Required",
+        "require_insecure" | "required_insecure" | "requiredinsecure" => "RequiredInsecure",
+        "disabled" | "disable" | "off" | "none" => "Disabled",
+        _ => return value,
+    }
+    .to_string()
+}
+
 fn environment() -> Environment<'static> {
     let mut env = Environment::new();
     // `lstrip_blocks`/`trim_blocks` keep the output stable and readable.
     env.set_lstrip_blocks(true);
     env.set_trim_blocks(true);
+    env.add_filter("tls_enum", tls_enum);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
     env

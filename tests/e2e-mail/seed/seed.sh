@@ -13,7 +13,7 @@ post() { curl -fsS -X POST "$API/$1" -H 'Content-Type: application/json' -d "$2"
 
 echo "waiting for iris at $IRIS ..."
 for _ in $(seq 1 60); do
-  curl -fsS "$IRIS/healthz" >/dev/null 2>&1 && break || sleep 2
+  curl -fsS "$IRIS/health" >/dev/null 2>&1 && break || sleep 2
 done
 
 # --- submission listener (so kumod accepts the injector on :2525) ---

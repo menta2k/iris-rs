@@ -13,8 +13,8 @@ kumo.on('init', function()
   }
 {%- endif %}
 {%- endfor %}
-  kumo.define_spool { name = 'data', path = '/var/spool/kumomta/data' }
-  kumo.define_spool { name = 'meta', path = '/var/spool/kumomta/meta' }
+  kumo.define_spool { name = 'data', path = '/var/spool/kumomta/data', kind = 'RocksDB' }
+  kumo.define_spool { name = 'meta', path = '/var/spool/kumomta/meta', kind = 'RocksDB' }
   kumo.start_http_listener { listen = '127.0.0.1:8000' }
 end)
 --#iris:init-end
@@ -37,6 +37,15 @@ kumo.on('smtp_server_message_received', function(msg)
     msg:set_meta('iris_route_dest', '{{ r.destination }}')
   end
 {%- endfor %}
+{%- for r in routing_rules %}
+{%- if r.enabled and r.egress_pool %}
+{%- if r.match_header and r.match_conditions.equals %}
+  if msg:get_meta('tenant') == nil and msg:get_first_named_header_value('{{ r.match_header }}') == '{{ r.match_conditions.equals }}' then msg:set_meta('tenant', '{{ r.egress_pool }}') end ;
+{%- elif r.match_recipient %}
+  if msg:get_meta('tenant') == nil and msg:recipient().domain == '{{ r.match_recipient }}' then msg:set_meta('tenant', '{{ r.egress_pool }}') end ;
+{%- endif %}
+{%- endif %}
+{%- endfor %}
 {%- for d in dkim_signers %}
   msg:dkim_sign(kumo.dkim.rsa_sha256 {
     domain = '{{ d.domain }}',
@@ -54,21 +63,12 @@ kumo.on('get_egress_path_config_tls', function(domain)
   return 'require'
 end)
 
+-- Outbound routing: the egress pool is chosen per message in
+-- smtp_server_message_received (by header / recipient / sender IP, priority
+-- order) and carried on the `tenant` meta; the queue config keys off it.
 kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
-  local mailclass = 'default'
-  local egress_pool = ''
-{%- for r in routing_rules %}
-{%- if r.enabled %}
-  -- rule priority {{ r.priority }}
-  if {% if r.match_recipient %}domain == '{{ r.match_recipient }}'{% else %}true{% endif %} then
-    mailclass = '{{ r.mailclass }}'
-    egress_pool = '{{ r.egress_pool }}'
-  end
-{%- endif %}
-{%- endfor %}
   return kumo.make_queue_config {
-    egress_pool = (egress_pool ~= '' and egress_pool or nil),
-    meta = { mailclass = mailclass },
+    egress_pool = (tenant ~= nil and tenant ~= '' and tenant or nil),
   }
 end)
 
@@ -114,7 +114,7 @@ kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
   if egress_source == '{{ v.name }}' then
     return kumo.make_egress_path {
       ehlo_domain = '{{ v.ehlo_domain }}',
-      enable_tls = '{{ v.tls_mode }}',
+      enable_tls = '{{ v.tls_mode | tls_enum }}',
     }
   end
 {%- endif %}

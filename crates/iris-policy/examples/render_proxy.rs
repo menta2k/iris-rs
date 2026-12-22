@@ -4,10 +4,25 @@
 //!
 //! Run: `cargo run -p iris-policy --example render_proxy`
 
-use iris_core::entity::Vmta;
+use iris_core::entity::{RoutingRule, Vmta};
 use iris_core::ConfigSnapshot;
 use iris_policy::render;
+use serde_json::json;
 use uuid::Uuid;
+
+fn header_rule(priority: i32, value: &str, pool: &str) -> RoutingRule {
+    RoutingRule {
+        id: Uuid::new_v4(),
+        priority,
+        match_header: Some("X-Mail-Class".into()),
+        match_conditions: json!({ "equals": value }),
+        match_recipient: None,
+        match_sender_ip: None,
+        mailclass: value.into(),
+        egress_pool: pool.into(),
+        enabled: true,
+    }
+}
 
 fn vmta(name: &str, ip: &str, proxy: Option<&str>) -> Vmta {
     Vmta {
@@ -28,9 +43,16 @@ fn main() {
             vmta("v-transactional", "10.70.0.31", None),
             vmta("v-shared", "10.70.0.42", Some("10.70.0.42:5000")),
         ],
+        routing_rules: vec![
+            header_rule(10, "transactional", "transactional"),
+            header_rule(30, "shared", "shared"),
+        ],
         ..Default::default()
     };
     let rendered = render(&snap).expect("render");
-    assert!(rendered.is_valid(), "lint: {:?}", rendered.lint_issues);
     print!("{}", rendered.content);
+    if !rendered.is_valid() {
+        eprintln!("LINT ISSUES: {:?}", rendered.lint_issues);
+        std::process::exit(1);
+    }
 }

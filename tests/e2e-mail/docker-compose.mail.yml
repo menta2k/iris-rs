@@ -112,6 +112,9 @@ services:
       dockerfile: deploy/docker/backend.Dockerfile
     networks: { mail: { ipv4_address: 10.70.0.21 } }
     dns: [10.70.0.53]
+    # Run as root so iris can write the policy into the shared (root-owned)
+    # /policy volume; kumod only reads it (world-readable). Harness-only.
+    user: root
     depends_on:
       pg: { condition: service_healthy }
       valkey: { condition: service_healthy }
