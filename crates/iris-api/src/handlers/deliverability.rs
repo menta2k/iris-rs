@@ -322,6 +322,28 @@ pub async fn list_feedback_reports(
     })))
 }
 
+/// Ingest a raw ARF (RFC 5965) feedback-loop complaint: parse it, record a
+/// `feedback_reports` row, and conditionally auto-suppress the complainant
+/// (gated per loop verification). This is the HTTP transport for the FBL
+/// pipeline — the FBL mail handler (e.g. kumod receiving a complaint at the
+/// loop address) posts the raw report here. Body is the raw message bytes.
+pub async fn ingest_feedback_report(
+    State(s): State<AppState>,
+    u: AuthUser,
+    body: String,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::SuppressionWrite)?;
+    let svc = s.services()?;
+    let ingestor =
+        iris_workers::FblIngestor::new(svc.feedback.clone(), svc.suppressions.clone());
+    let outcome = ingestor.ingest(&body).await?;
+    Ok(Json(json!({
+        "original_rcpt": outcome.original_rcpt,
+        "suppressed": outcome.suppressed,
+        "withheld_unverified": outcome.withheld_unverified,
+    })))
+}
+
 // ---------- DMARC ----------
 pub async fn list_dmarc_reports(
     State(s): State<AppState>,

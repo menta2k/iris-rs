@@ -169,6 +169,10 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::deliverability::list_feedback_reports),
         )
         .route(
+            "/feedback-reports/ingest",
+            post(handlers::deliverability::ingest_feedback_report),
+        )
+        .route(
             "/dmarc/reports",
             get(handlers::deliverability::list_dmarc_reports),
         )
