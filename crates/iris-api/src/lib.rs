@@ -156,6 +156,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/bounces", get(handlers::deliverability::list_bounces))
         .route("/dsn-messages", get(handlers::deliverability::list_dsn))
         .route(
+            "/dsn-messages/ingest",
+            post(handlers::deliverability::ingest_dsn),
+        )
+        .route(
             "/feedback-loops",
             get(handlers::deliverability::list_feedback_loops)
                 .post(handlers::deliverability::upsert_feedback_loop),

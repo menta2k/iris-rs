@@ -170,7 +170,9 @@ then assert on the sink capture and iris's persisted records.
 |----------|--------|--------|
 | Policy validate | `validate_policy.sh` | iris-rendered policy passes `kumod --validate` |
 | M1 routing | `m1_routing.sh` | mailclass→VMTA (EHLO/IP oracle) + weighted pool |
+| M1c sender-IP | `m1c_sender_ip.sh` | routing by client source IP → egress pool |
 | M2 bounce | `m2_bounce.sh` | 550 → Bounce record + Valkey suppression-cache |
+| M2b DSN/VERP | `m2b_dsn.sh` | async DSN → VERP-decoded recipient in `dsn_messages` + suppression |
 | M3 FBL/ARF | `m3_feedback.sh` | ARF → `feedback_reports` + suppression |
 | M4 logging | `m4_logging.sh` | real delivery → `mail_records` + dashboard counters |
 | M4b require-TLS | `m4b_require_tls.sh` | per-domain require-TLS blocks cleartext delivery |
@@ -184,5 +186,7 @@ Run everything: `./run.sh` (boots the stack, seeds, runs the matrix).
 - **Live kumod adapter** — `LiveKumoMta` writes policy + reload/restart hooks.
 - **Log hook** — `kumomta.log_hook_url` → generated policy ships log records to iris.
 - **FBL ingest** — `POST /api/v1/feedback-reports/ingest` runs `FblIngestor`.
+- **DSN ingest** — `POST /api/v1/dsn-messages/ingest` runs `DsnIngestor` (VERP-decode + classify + capture + suppress).
+- **Sender-IP routing** — `match_sender_ip` routing rules now render a source-IP (`received_from`) tenant selector.
 - **rspamd client** — `rspamd_url` → generated policy scans inbound mail.
 - **Per-domain TLS enforcement** — `tls_policies` now drive `enable_tls` (was a no-op).

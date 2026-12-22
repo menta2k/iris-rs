@@ -234,6 +234,36 @@ pub async fn list_dsn(
     })))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DsnIngestBody {
+    #[serde(default)]
+    pub verp: Option<String>,
+    #[serde(default)]
+    pub raw: String,
+}
+
+/// Ingest a raw async DSN (delivery-status notification): VERP-decode the
+/// recipient from the envelope return-path, classify the failure, record a
+/// `dsn_messages` row, and auto-suppress the recipient when the classification
+/// warrants it. This is the HTTP transport for the DSN pipeline — the bounce
+/// catcher (e.g. kumod receiving a DSN at the return-path) posts it here.
+pub async fn ingest_dsn(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<DsnIngestBody>,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::SuppressionWrite)?;
+    let svc = s.services()?;
+    let ingestor =
+        iris_workers::DsnIngestor::new(svc.bounces.clone(), svc.suppressions.clone(), true);
+    let outcome = ingestor.ingest(b.verp.as_deref(), &b.raw).await?;
+    Ok(Json(json!({
+        "recipient": outcome.recipient,
+        "classification": outcome.classification,
+        "suppressed": outcome.suppressed,
+    })))
+}
+
 /// `/bounces` is the mail-records view filtered to bounce types.
 pub async fn list_bounces(
     State(s): State<AppState>,

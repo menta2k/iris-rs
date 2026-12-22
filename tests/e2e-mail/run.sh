@@ -22,7 +22,9 @@ rc=0
 SCENARIOS="
   scenarios/validate_policy.sh
   scenarios/m1_routing.sh
+  scenarios/m1c_sender_ip.sh
   scenarios/m2_bounce.sh
+  scenarios/m2b_dsn.sh
   scenarios/m3_feedback.sh
   scenarios/m4_logging.sh
   scenarios/m4b_require_tls.sh

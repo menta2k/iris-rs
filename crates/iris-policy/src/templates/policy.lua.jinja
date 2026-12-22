@@ -88,6 +88,8 @@ kumo.on('smtp_server_message_received', function(msg)
   if msg:get_meta('tenant') == nil and msg:get_first_named_header_value('{{ r.match_header }}') == '{{ r.match_conditions.equals }}' then msg:set_meta('tenant', '{{ r.egress_pool }}') end ;
 {%- elif r.match_recipient %}
   if msg:get_meta('tenant') == nil and msg:recipient().domain == '{{ r.match_recipient }}' then msg:set_meta('tenant', '{{ r.egress_pool }}') end ;
+{%- elif r.match_sender_ip %}
+  if msg:get_meta('tenant') == nil and ((msg:get_meta('received_from') or ''):match('^[^:]+')) == '{{ r.match_sender_ip }}' then msg:set_meta('tenant', '{{ r.egress_pool }}') end ;
 {%- endif %}
 {%- endif %}
 {%- endfor %}

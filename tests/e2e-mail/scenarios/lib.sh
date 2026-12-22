@@ -9,6 +9,17 @@ INJECT="python3 $(dirname "${BASH_SOURCE[0]}")/../inject/smtp_inject.py"
 
 iris_get() { curl -fsS "$IRIS/api/v1/$1"; }
 
+KUMOD_CTR="${KUMOD_CTR:-iris-e2e-mail-kumod-1-1}"
+apply() { curl -fsS -X POST "$IRIS/api/v1/kumo-config/apply" -H 'Content-Type: application/json' -d '{}' >/dev/null; }
+reload_count() { docker logs "$KUMOD_CTR" 2>&1 | grep -c 'config change detected' || true; }
+# Apply the desired config and wait for kumod to actually hot-reload it (its
+# config-epoch task logs a change on SIGHUP from the supervisor).
+apply_and_wait_reload() {
+  local b; b=$(reload_count); apply
+  for _ in $(seq 1 25); do [ "$(reload_count)" -gt "$b" ] && break; sleep 1; done
+  sleep 2
+}
+
 # The ingestor writes auto-suppressions to the Valkey suppression cache (the
 # store kumod consults on egress), not the Postgres suppression_entries table
 # the /suppressions API exposes. Assert against that cache.
