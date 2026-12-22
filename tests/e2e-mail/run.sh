@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Bring up the mail-routing stack, seed iris, run the scenarios.
+#   ./run.sh            # up + seed + all scenarios
+#   ./run.sh --no-up    # assume the stack is already up
+set -euo pipefail
+cd "$(dirname "$0")"
+
+COMPOSE="docker compose -f docker-compose.mail.yml"
+
+if [ "${1:-}" != "--no-up" ]; then
+  echo "== bringing up stack =="
+  $COMPOSE up -d --build
+fi
+
+echo "== seeding iris =="
+IRIS="${IRIS:-http://localhost:8080}" ./seed/seed.sh
+
+echo "== waiting for kumod-1 to load policy =="
+sleep 8
+
+rc=0
+for s in scenarios/m1_routing.sh scenarios/proxy_crossnode.sh; do
+  echo "== $s =="
+  if bash "$s"; then echo "PASS $s"; else echo "FAIL $s"; rc=1; fi
+done
+
+echo "== done (rc=$rc) =="
+exit $rc

@@ -386,6 +386,43 @@ impl Config {
             self.cluster.allow_insecure =
                 matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
         }
+        // KumoMTA adapter: `IRIS_KUMOMTA_STUB=false` switches iris from the
+        // in-memory stub to the live `kumod` driver; the config path and
+        // reload/restart hooks tell that driver where to write and how to
+        // reload/restart (used by the mail-routing e2e harness and real deploys).
+        if let Ok(v) = var("IRIS_KUMOMTA_STUB") {
+            self.kumomta.stub =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_CONFIG_PATH") {
+            self.kumomta.config_path = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RELOAD_COMMAND") {
+            self.kumomta.reload_command = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RELOAD_URL") {
+            self.kumomta.reload_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RESTART_COMMAND") {
+            self.kumomta.restart_command = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RESTART_URL") {
+            self.kumomta.restart_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_BASE_URL") {
+            self.kumomta.base_url = v;
+        }
+        // rspamd: base URL and enforce/report mode for the filtering integration.
+        if let Ok(v) = var("IRIS_RSPAMD_BASE_URL") {
+            self.rspamd.base_url = v;
+        }
+        if let Ok(v) = var("IRIS_RSPAMD_STUB") {
+            self.rspamd.stub =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_RSPAMD_MODE") {
+            self.rspamd.mode = v;
+        }
     }
 
     /// Fail-fast validation of required secrets/invariants (spec FR-048, FR-005).
