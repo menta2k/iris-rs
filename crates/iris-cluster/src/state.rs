@@ -84,8 +84,33 @@ impl LeadershipState {
     }
 }
 
+/// Health of one cluster member, as seen from the local node's Raft metrics.
+#[derive(Debug, Clone)]
+pub struct MemberHealth {
+    pub node_id: NodeId,
+    /// Whether the member is a voting member (vs a learner).
+    pub is_voter: bool,
+    /// Whether this member is the current leader.
+    pub is_leader: bool,
+    /// Reachability from this node's view: `Some(true)`/`Some(false)` when known
+    /// (the leader tracks replication to each follower), `None` when this node
+    /// cannot tell (e.g. a follower only knows about the leader).
+    pub reachable: Option<bool>,
+}
+
+/// A cluster-wide overview assembled from the local node's Raft metrics. On the
+/// leader this reflects per-follower replication health; on a follower it still
+/// lists the configured members and the known leader.
+#[derive(Debug, Clone)]
+pub struct ClusterOverview {
+    pub term: Term,
+    pub leader_id: Option<NodeId>,
+    pub has_quorum: bool,
+    pub members: Vec<MemberHealth>,
+}
+
 /// The coordination layer behind a uniform interface. Both the permanent-leader
-/// shim (single-node default) and the future Raft node implement it.
+/// shim (single-node default) and the Raft node implement it.
 pub trait Leadership: Send + Sync {
     /// The current leadership view on this node.
     fn state(&self) -> LeadershipState;
@@ -98,5 +123,23 @@ pub trait Leadership: Send + Sync {
     /// The current term (fencing token).
     fn current_term(&self) -> Term {
         self.state().term
+    }
+
+    /// A cluster-wide overview. The default derives a single-node overview from
+    /// [`Self::state`] (correct for the permanent-leader shim); the Raft node
+    /// overrides it with real membership + replication health from its metrics.
+    fn cluster_overview(&self) -> ClusterOverview {
+        let st = self.state();
+        ClusterOverview {
+            term: st.term,
+            leader_id: st.leader_id.clone(),
+            has_quorum: st.has_quorum,
+            members: vec![MemberHealth {
+                node_id: st.node_id.clone(),
+                is_voter: true,
+                is_leader: st.is_leader(),
+                reachable: Some(true),
+            }],
+        }
     }
 }

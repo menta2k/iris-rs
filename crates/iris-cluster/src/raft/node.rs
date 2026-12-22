@@ -298,4 +298,44 @@ impl Leadership for RaftLeadership {
             has_quorum,
         }
     }
+
+    fn cluster_overview(&self) -> crate::ClusterOverview {
+        let m = self.raft.metrics().borrow().clone();
+        let leader_raw = m.current_leader;
+        let is_leader_here = m.state == openraft::ServerState::Leader;
+        let repl = m.replication.as_ref();
+        let membership = m.membership_config.membership();
+        let voters: std::collections::BTreeSet<RaftNodeId> = membership.voter_ids().collect();
+
+        let mut members = Vec::new();
+        for (id, _node) in membership.nodes() {
+            let id = *id;
+            let name = self.name_of(id);
+            let is_self = name.as_str() == self.this_name.as_str();
+            // Reachability: the leader tracks a replication stream to each
+            // follower; a follower only knows it can reach the current leader.
+            let reachable = if is_self {
+                Some(true)
+            } else if is_leader_here {
+                Some(repl.is_some_and(|r| r.contains_key(&id)))
+            } else if Some(id) == leader_raw {
+                Some(true)
+            } else {
+                None
+            };
+            members.push(crate::MemberHealth {
+                node_id: name,
+                is_voter: voters.contains(&id),
+                is_leader: Some(id) == leader_raw,
+                reachable,
+            });
+        }
+
+        crate::ClusterOverview {
+            term: Term::new(m.current_term),
+            leader_id: leader_raw.map(|id| self.name_of(id)),
+            has_quorum: leader_raw.is_some(),
+            members,
+        }
+    }
 }

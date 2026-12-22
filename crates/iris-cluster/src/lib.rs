@@ -24,7 +24,7 @@ pub mod raft;
 
 pub use apply_guard::{gate_apply, superseded_during_apply, ApplyGate, EpochStore};
 pub use shim::PermanentLeader;
-pub use state::{Leadership, LeadershipState, NodeId, Role, Term};
+pub use state::{ClusterOverview, Leadership, LeadershipState, MemberHealth, NodeId, Role, Term};
 
 #[cfg(feature = "raft")]
 pub use raft::{RaftLeadership, RaftNode};
