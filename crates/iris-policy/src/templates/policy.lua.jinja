@@ -86,14 +86,6 @@ kumo.on('smtp_server_message_received', function(msg)
 {%- endfor %}
 end)
 
--- Per-domain outbound TLS policy (broken-cert receivers).
-kumo.on('get_egress_path_config_tls', function(domain)
-{%- for t in tls_policies %}
-  if domain == '{{ t.domain }}' then return '{{ t.mode }}' end
-{%- endfor %}
-  return 'require'
-end)
-
 -- Outbound routing: the egress pool is chosen per message in
 -- smtp_server_message_received (by header / recipient / sender IP, priority
 -- order) and carried on the `tenant` meta; the queue config keys off it.
@@ -140,15 +132,21 @@ kumo.on('get_egress_source', function(source_name)
 end)
 
 kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
+  -- A per-domain TLS policy (US4) overrides the source's default TLS mode for
+  -- that destination, e.g. require STARTTLS to a given receiver.
+  local domain_tls = nil
+{%- for t in tls_policies %}
+  if domain == '{{ t.domain }}' then domain_tls = '{{ t.mode | tls_enum }}' end
+{%- endfor %}
 {%- for v in vmtas %}
 {%- if v.enabled %}
   if egress_source == '{{ v.name }}' then
     return kumo.make_egress_path {
       ehlo_domain = '{{ v.ehlo_domain }}',
-      enable_tls = '{{ v.tls_mode | tls_enum }}',
+      enable_tls = domain_tls or '{{ v.tls_mode | tls_enum }}',
     }
   end
 {%- endif %}
 {%- endfor %}
-  return kumo.make_egress_path { enable_tls = 'Opportunistic' }
+  return kumo.make_egress_path { enable_tls = domain_tls or 'Opportunistic' }
 end)

@@ -17,7 +17,7 @@ const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
 fn tls_enum(value: String) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "opportunistic" => "Opportunistic",
-        "opportunistic_insecure" | "opportunisticinsecure" => "OpportunisticInsecure",
+        "opportunistic_insecure" | "opportunisticinsecure" | "relax" => "OpportunisticInsecure",
         "require" | "required" => "Required",
         "require_insecure" | "required_insecure" | "requiredinsecure" => "RequiredInsecure",
         "disabled" | "disable" | "off" | "none" => "Disabled",

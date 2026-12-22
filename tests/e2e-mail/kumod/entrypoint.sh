@@ -8,15 +8,15 @@
 #     /policy/.restart-requested.
 #
 # kumod cannot hot-add a listener, so this supervisor maps:
-#   - reload  -> ask the running kumod to reload its policy (bump config epoch);
+#   - reload  -> SIGHUP the running kumod so it re-reads its policy file;
 #   - restart -> kill and re-exec kumod.
 # A reload that needs a restart is iris's call (it sets manual_restart_required
 # when no restart hook is configured); here both signals are wired so scenarios
 # can exercise either path.
 #
-# NOTE: verify the reload mechanism against the target kumod image. The epoch
-# bump below is the documented hot-reload; if the image differs, fall back to a
-# process restart for both signals (set RELOAD_IS_RESTART=1).
+# NOTE: SIGHUP is kumod's hot-reload (config_epoch task re-reads the policy).
+# If a future image differs, fall back to a process restart for both signals
+# (set RELOAD_IS_RESTART=1).
 set -eu
 
 POLICY="${KUMOD_POLICY:-/policy/iris_generated.lua}"
@@ -53,9 +53,10 @@ reload_kumod() {
   if [ "$RELOAD_IS_RESTART" = "1" ]; then
     restart_kumod; return
   fi
-  # kumod watches the policy file and reloads on change (its config_epoch task),
-  # so iris writing the new policy IS the reload — nothing else to do here.
-  echo "kumod-supervisor: reload requested; kumod config monitor picks up $POLICY"
+  # kumod reloads its policy on SIGHUP (its config_epoch task re-reads the file).
+  # This is the hot-reload path for non-init config changes.
+  echo "kumod-supervisor: reload requested; SIGHUP kumod ($KUMOD_PID)"
+  kill -HUP "$KUMOD_PID" 2>/dev/null || true
 }
 
 restart_kumod() {

@@ -80,7 +80,7 @@ fn ehlo_and_tls_stay_on_the_egress_path() {
         "{content}"
     );
     assert!(
-        content.contains("enable_tls = 'Opportunistic'"),
+        content.contains("enable_tls = domain_tls or 'Opportunistic'"),
         "{content}"
     );
 }
