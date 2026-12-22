@@ -49,6 +49,20 @@ kumo.on('init', function()
   kumo.start_http_listener { listen = '127.0.0.1:8000' }
 end)
 --#iris:init-end
+{%- if global.rspamd_url %}
+
+-- Inbound spam scanning: POST the message to rspamd and return its verdict.
+local rspamd = {}
+function rspamd.check(msg)
+  local client = kumo.http.build_client {}
+  local response = client:post('{{ global.rspamd_url }}/checkv2'):body(msg:get_data()):send()
+  if not response:status_is_success() then
+    return { action = 'no action', score = 0.0 }
+  end
+  local parsed = kumo.json_parse(response:text())
+  return { action = parsed.action or 'no action', score = parsed.score or 0.0 }
+end
+{%- endif %}
 
 -- Reloadable: per-message classification + egress resolution.
 

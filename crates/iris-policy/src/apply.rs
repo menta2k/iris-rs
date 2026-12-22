@@ -37,6 +37,7 @@ pub struct PolicyService {
     tls: Option<Arc<dyn TlsPolicyRepository>>,
     inbound: Option<Arc<dyn InboundRepository>>,
     log_hook_url: String,
+    rspamd_url: String,
 }
 
 impl std::fmt::Debug for PolicyService {
@@ -62,6 +63,7 @@ impl PolicyService {
             tls: None,
             inbound: None,
             log_hook_url: String::new(),
+            rspamd_url: String::new(),
         }
     }
 
@@ -70,6 +72,14 @@ impl PolicyService {
     #[must_use]
     pub fn with_log_hook_url(mut self, url: impl Into<String>) -> Self {
         self.log_hook_url = url.into();
+        self
+    }
+
+    /// Configure the rspamd scanner base URL the generated policy calls for
+    /// inbound spam scanning. Builder-style, immutable.
+    #[must_use]
+    pub fn with_rspamd_url(mut self, url: impl Into<String>) -> Self {
+        self.rspamd_url = url.into();
         self
     }
 
@@ -99,6 +109,7 @@ impl PolicyService {
         // URL is injected from runtime config at construction.
         ResolvedGlobalSettings {
             log_hook_url: self.log_hook_url.clone(),
+            rspamd_url: self.rspamd_url.clone(),
             ..ResolvedGlobalSettings::default()
         }
     }

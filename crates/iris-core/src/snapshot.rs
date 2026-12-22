@@ -18,6 +18,9 @@ pub struct ResolvedGlobalSettings {
     /// endpoint (a log hook) so they reach iris's ingest pipeline. Empty
     /// disables the log hook (the default).
     pub log_hook_url: String,
+    /// Base URL of the rspamd scanner the generated policy calls for inbound
+    /// spam scanning (`<url>/checkv2`). Empty disables the rspamd client.
+    pub rspamd_url: String,
 }
 
 /// The complete set of active configuration the renderer reads. Collections are
