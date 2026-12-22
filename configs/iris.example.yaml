@@ -41,3 +41,17 @@ rspamd:
 
 log:
   level: "info"
+
+# Cluster HA (spec 002-cluster-ha). Disabled by default: a plain single-node
+# deployment omits this block entirely and runs exactly as before. All fields
+# also take IRIS_CLUSTER_* env overrides.
+# cluster:
+#   enabled: false
+#   node_id: "iris-1"
+#   peers:                   # node_id@URL; https:// unless allow_insecure
+#     - "iris-2@https://iris-2:7000"
+#     - "iris-3@https://iris-3:7000"
+#   bind: "0.0.0.0:7000"     # internal bind for node-to-node Raft RPC
+#   secret: ""               # >=32 chars; set via IRIS_CLUSTER_SECRET, never here
+#   data_dir: ""             # empty => ./data/cluster/<node_id>
+#   allow_insecure: false    # true permits plaintext peer URLs (trusted net / dev)

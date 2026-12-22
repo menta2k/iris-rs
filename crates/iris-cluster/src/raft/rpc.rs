@@ -309,6 +309,14 @@ fn verify<'a>(
     Ok(body)
 }
 
+/// A malformed body from an already-authenticated peer: log the serde detail
+/// locally for the operator, but return only a generic status to the wire so the
+/// parser internals are not echoed back (security review LOW-3).
+fn decode_err(path: &str, e: &serde_json::Error) -> Response {
+    tracing::warn!(target: "iris_cluster::raft", %path, error = %e, "rejected malformed Raft RPC body");
+    (StatusCode::BAD_REQUEST, "malformed request body").into_response()
+}
+
 /// Serialize a `Result<Resp, RaftError>` outcome to a JSON response.
 fn json_outcome<Resp, E>(outcome: Result<Resp, RaftError<NodeId, E>>) -> Response
 where
@@ -341,7 +349,7 @@ async fn handle_append(
     };
     let req: AppendEntriesRequest<TypeConfig> = match serde_json::from_slice(bytes) {
         Ok(r) => r,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("decode: {e}")).into_response(),
+        Err(e) => return decode_err(PATH_APPEND, &e),
     };
     json_outcome(server.raft.append_entries(req).await)
 }
@@ -357,7 +365,7 @@ async fn handle_vote(
     };
     let req: VoteRequest<NodeId> = match serde_json::from_slice(bytes) {
         Ok(r) => r,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("decode: {e}")).into_response(),
+        Err(e) => return decode_err(PATH_VOTE, &e),
     };
     json_outcome(server.raft.vote(req).await)
 }
@@ -373,7 +381,7 @@ async fn handle_snapshot(
     };
     let req: InstallSnapshotRequest<TypeConfig> = match serde_json::from_slice(bytes) {
         Ok(r) => r,
-        Err(e) => return (StatusCode::BAD_REQUEST, format!("decode: {e}")).into_response(),
+        Err(e) => return decode_err(PATH_SNAPSHOT, &e),
     };
     json_outcome(server.raft.install_snapshot(req).await)
 }

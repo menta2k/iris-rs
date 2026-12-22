@@ -43,6 +43,9 @@ x-iris: &iris
     IRIS_CLUSTER_PEERS: iris-1@iris-1:7000,iris-2@iris-2:7000,iris-3@iris-3:7000
     IRIS_CLUSTER_BIND: 0.0.0.0:7000
     IRIS_CLUSTER_DATA_DIR: /tmp/iris-cluster
+    # Trusted, isolated docker network with no TLS termination: permit plaintext
+    # peer URLs. A real deployment fronts the RPC port with TLS and drops this.
+    IRIS_CLUSTER_ALLOW_INSECURE: "true"
     IRIS_LOG_LEVEL: info
   depends_on:
     pg:

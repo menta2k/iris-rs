@@ -32,6 +32,8 @@ fn single_node_config(data_dir: &std::path::Path) -> ClusterConfig {
         bind: "127.0.0.1:19080".into(),
         secret: "unit-test-cluster-secret".into(),
         data_dir: data_dir.to_string_lossy().into_owned(),
+        // Local loopback peer; no TLS in this unit test.
+        allow_insecure: true,
     }
 }
 

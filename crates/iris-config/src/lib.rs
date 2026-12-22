@@ -46,7 +46,7 @@ pub struct DataConfig {
     pub redis: RedisConfig,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct DatabaseConfig {
     pub dsn: String,
@@ -57,7 +57,7 @@ pub struct DatabaseConfig {
     pub migrate_on_start: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct RedisConfig {
     pub addr: String,
@@ -70,7 +70,7 @@ pub struct RedisConfig {
     pub cluster: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct AuthConfig {
     #[serde(with = "humantime_serde")]
@@ -130,6 +130,58 @@ pub struct ClusterConfig {
     /// D1). Empty ⇒ a sensible per-node default derived from `node_id` at
     /// startup (`./data/cluster/<node_id>`). Never holds secrets or event data.
     pub data_dir: String,
+    /// Permit plaintext (`http://`, or bare `host:port`) peer URLs for the
+    /// node-to-node Raft RPC. Default `false`: when clustering is `enabled`, every
+    /// peer address (and this node's `bind`) must be `https://`, so a deployment
+    /// that fronts the RPC port with TLS (service mesh / sidecar / LB) cannot
+    /// silently fall back to sending consensus traffic in the clear (security
+    /// review HIGH-1 transport confidentiality). Set `true` only for a trusted
+    /// network or local testing.
+    pub allow_insecure: bool,
+}
+
+impl std::fmt::Debug for AuthConfig {
+    /// Redacts `session_token_secret` and `secret_key` so neither can reach a log
+    /// line or panic message via this struct or the derived `Debug` of the
+    /// top-level [`Config`] (security review residual — same treatment as
+    /// [`ClusterConfig`]).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthConfig")
+            .field("session_ttl", &self.session_ttl)
+            .field("session_token_secret", &"<redacted>")
+            .field("secret_key", &"<redacted>")
+            .field("mfa_required", &self.mfa_required)
+            .field("dev_bypass", &self.dev_bypass)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for RedisConfig {
+    /// Redacts `password` (security review residual).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RedisConfig")
+            .field("addr", &self.addr)
+            .field("password", &"<redacted>")
+            .field("db", &self.db)
+            .field("consumer_name", &self.consumer_name)
+            .field("cluster", &self.cluster)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for DatabaseConfig {
+    /// Redacts `dsn`, which routinely embeds a password
+    /// (`postgres://user:pass@host`), from this struct and the derived `Debug`
+    /// of the top-level [`Config`] (security review residual).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatabaseConfig")
+            .field("dsn", &"<redacted>")
+            .field("max_conns", &self.max_conns)
+            .field("min_conns", &self.min_conns)
+            .field("conn_max_lifetime", &self.conn_max_lifetime)
+            .field("migrate_on_start", &self.migrate_on_start)
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for ClusterConfig {
@@ -143,6 +195,7 @@ impl std::fmt::Debug for ClusterConfig {
             .field("bind", &self.bind)
             .field("secret", &"<redacted>")
             .field("data_dir", &self.data_dir)
+            .field("allow_insecure", &self.allow_insecure)
             .finish()
     }
 }
@@ -247,6 +300,7 @@ impl Default for ClusterConfig {
             bind: String::new(),
             secret: String::new(),
             data_dir: String::new(),
+            allow_insecure: false,
         }
     }
 }
@@ -328,6 +382,10 @@ impl Config {
         if let Ok(v) = var("IRIS_CLUSTER_DATA_DIR") {
             self.cluster.data_dir = v;
         }
+        if let Ok(v) = var("IRIS_CLUSTER_ALLOW_INSECURE") {
+            self.cluster.allow_insecure =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
     }
 
     /// Fail-fast validation of required secrets/invariants (spec FR-048, FR-005).
@@ -373,6 +431,24 @@ impl Config {
                 return Err(DomainError::validation(
                     "cluster.secret (or IRIS_CLUSTER_SECRET) must be at least 32 characters when cluster.enabled",
                 ));
+            }
+            // Require encrypted peer transport unless explicitly opted out. Peer
+            // URLs carry the node-to-node Raft/consensus traffic; a plaintext
+            // (`http://` or bare `host:port`) URL would send it in the clear
+            // (security review HIGH-1). TLS is terminated by the deployment
+            // (mesh/sidecar/LB); here we only enforce that every configured peer
+            // URL names `https`.
+            if !self.cluster.allow_insecure {
+                for peer in &self.cluster.peers {
+                    let addr = peer.split_once('@').map_or(peer.trim(), |(_, a)| a.trim());
+                    if !addr.to_ascii_lowercase().starts_with("https://") {
+                        return Err(DomainError::validation(format!(
+                            "cluster peer '{peer}' must use an https:// URL when cluster.enabled; \
+                             set cluster.allow_insecure (or IRIS_CLUSTER_ALLOW_INSECURE) to true \
+                             only for a trusted network or local testing"
+                        )));
+                    }
+                }
             }
         }
         Ok(())

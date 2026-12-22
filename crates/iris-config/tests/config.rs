@@ -104,6 +104,7 @@ fn enabled_cluster_requires_node_peers_and_secret() {
     let mut cfg = Config::default();
     cfg.auth.dev_bypass = true; // waive auth secrets so we isolate cluster rules
     cfg.cluster.enabled = true;
+    cfg.cluster.allow_insecure = true; // waive the https rule; covered separately
     cfg.cluster.node_id = "iris-1".into();
     cfg.cluster.bind = "0.0.0.0:7000".into();
     cfg.cluster.peers.clear();
@@ -141,6 +142,81 @@ fn enabled_cluster_requires_node_peers_and_secret() {
     assert!(
         cfg.validate().is_ok(),
         "node_id + peers + bind + strong secret ⇒ ok"
+    );
+}
+
+#[test]
+fn enabled_cluster_requires_https_peers_unless_allow_insecure() {
+    let mut cfg = Config::default();
+    cfg.auth.dev_bypass = true;
+    cfg.cluster.enabled = true;
+    cfg.cluster.node_id = "iris-1".into();
+    cfg.cluster.bind = "0.0.0.0:7000".into();
+
+    // Bare host:port (defaults to http on the wire) is rejected by default.
+    cfg.cluster.peers = vec!["iris-2@iris-2:7000".into()];
+    assert!(
+        cfg.validate().is_err(),
+        "plaintext peer URL must fail when allow_insecure is off"
+    );
+
+    // Explicit http:// is likewise rejected.
+    cfg.cluster.peers = vec!["iris-2@http://iris-2:7000".into()];
+    assert!(cfg.validate().is_err(), "http:// peer URL must fail");
+
+    // https:// passes.
+    cfg.cluster.peers = vec!["iris-2@https://iris-2:7000".into()];
+    assert!(cfg.validate().is_ok(), "https:// peer URL is accepted");
+
+    // The opt-out restores the previous (plaintext-tolerant) behavior.
+    cfg.cluster.peers = vec!["iris-2@iris-2:7000".into()];
+    cfg.cluster.allow_insecure = true;
+    assert!(
+        cfg.validate().is_ok(),
+        "allow_insecure waives the https requirement"
+    );
+}
+
+#[test]
+fn cluster_allow_insecure_env_override_applies() {
+    let mut cfg = Config::default();
+    std::env::set_var("IRIS_CLUSTER_ALLOW_INSECURE", "true");
+    cfg.apply_env_overrides();
+    assert!(cfg.cluster.allow_insecure);
+    std::env::set_var("IRIS_CLUSTER_ALLOW_INSECURE", "false");
+    cfg.apply_env_overrides();
+    assert!(!cfg.cluster.allow_insecure);
+    std::env::remove_var("IRIS_CLUSTER_ALLOW_INSECURE");
+}
+
+#[test]
+fn debug_output_redacts_all_secrets() {
+    let mut cfg = Config::default();
+    cfg.auth.session_token_secret = "super-session-secret".into();
+    cfg.auth.secret_key = "deadbeefdeadbeefdeadbeefdeadbeef".into();
+    cfg.data.redis.password = "valkey-pw".into();
+    cfg.data.database.dsn = "postgres://iris:pg-pw@db:5432/iris".into();
+    cfg.cluster.secret = "cluster-shared-secret".into();
+
+    // The top-level Config derives Debug, so it must not leak any secret held by
+    // a nested struct.
+    let dbg = format!("{cfg:?}");
+
+    for secret in [
+        "super-session-secret",
+        "deadbeefdeadbeefdeadbeefdeadbeef",
+        "valkey-pw",
+        "pg-pw",
+        "cluster-shared-secret",
+    ] {
+        assert!(
+            !dbg.contains(secret),
+            "Debug output leaked a secret ({secret}): {dbg}"
+        );
+    }
+    assert!(
+        dbg.contains("<redacted>"),
+        "expected redaction marker: {dbg}"
     );
 }
 
