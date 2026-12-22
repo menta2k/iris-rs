@@ -34,7 +34,7 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
     // the leadership check and the write is still fenced out. Single-node mode
     // uses the permanent-leader shim at a fixed term, so this is a no-op there.
     let svc = s.services()?;
-    match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
+    let granted = match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
         iris_cluster::ApplyGate::NotLeader => {
             return Err(iris_core::DomainError::conflict(
                 "this node is not the cluster leader; apply configuration on the leader node",
@@ -47,9 +47,32 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
             )
             .into());
         }
-        iris_cluster::ApplyGate::Granted(_term) => {}
-    }
+        iris_cluster::ApplyGate::Granted(term) => term,
+    };
     let outcome = svc.policy.apply(&u.0.email).await?;
+
+    // 002-cluster-ha LOW-2 (security review): the fence CAS and the apply are not
+    // a single atomic step — a leader deposed *during* the render/MTA write can
+    // still mutate its local kumod once at its stale term. That physical write
+    // cannot be rolled back (the fenced resource is a local file + process, not
+    // Postgres), but we re-read the fence epoch afterwards: if a newer leader
+    // bumped it while we were applying, we were superseded mid-apply. Surface it
+    // as a conflict + warning so the raced apply is observable and the operator
+    // can reconcile, rather than silently believing this node is authoritative.
+    // No-op for single-node: the permanent-leader shim's epoch never moves.
+    if iris_cluster::superseded_during_apply(&*svc.config_epoch, granted).await? {
+        tracing::warn!(
+            granted_term = granted.get(),
+            "config apply raced a leadership change: a newer leader superseded this node \
+             mid-apply; the local kumod was updated at a now-stale term and may need \
+             reconciliation against the current leader"
+        );
+        return Err(iris_core::DomainError::conflict(
+            "leadership changed during apply; this node was superseded mid-apply — \
+             re-apply configuration on the current leader",
+        )
+        .into());
+    }
     Ok(Json(json!({
         "request_id": Uuid::new_v4().to_string(),
         "status": "applied",

@@ -36,16 +36,20 @@ RBAC, and cluster config handling). **No CRITICAL findings.** 2 HIGH, 3 MEDIUM,
 | LOW-3 | LOW | Decode-path errors echoed serde detail to the peer; `node_id` was defaulted | Decode failures now log the detail server-side (`tracing::warn`) and return a generic `malformed request body`; `RaftRpcServer::new` already takes `node_id` explicitly (HIGH-1 target binding) |
 | Pre-existing | — | `AuthConfig`/`Config` derived `Debug` with `secret_key`/`session_token_secret`; `RedisConfig.password` and `DatabaseConfig.dsn` likewise exposed | Manual redacted `Debug` for `AuthConfig`, `RedisConfig` and `DatabaseConfig`; `Config`'s derived `Debug` now leaks nothing (test `debug_output_redacts_all_secrets`) |
 
+| LOW-2 (partial — detection) | LOW | The fence CAS and the apply are not one atomic step, so a leader deposed mid-apply writes its local kumod once at a now-stale term | After a granted apply, the handler re-reads the fence epoch (`superseded_during_apply`): if a newer leader bumped it during render/MTA, the apply is surfaced as a 409 + `warn` log so the race is observable and reconcilable, instead of the node silently believing it is authoritative. No-op for single-node (shim epoch never advances). |
+
 ## Tracked residuals (documented, not fixed here)
 
-- **LOW-2 — fencing residual window (architectural).** The gate is a CAS
-  followed by a separate `policy.apply`; a leader deposed in that window can
-  apply once at its term. Inherent to this design; the window closes when the
-  new leader performs its own CAS. **Follow-up:** stamp the epoch inside the same
-  Postgres transaction that records the applied config. Left as a documented
-  residual: closing it is a policy-apply/transaction refactor for a LOW-severity
-  single-apply window, out of proportion to the risk on this private, authenticated,
-  single-writer path.
+- **LOW-2 — fencing residual window (physical, architectural).** The *detection*
+  above makes a mid-apply supersession observable, but the deposed leader's single
+  local write to its own kumod (a filesystem + process mutation) still happens and
+  cannot be rolled back — the fenced resource is not Postgres, so no DB transaction
+  can make the apply atomic with the fence. Fully closing it would require the MTA
+  apply itself to carry and check the fencing token (e.g. kumod reconciling against
+  a stored term), a larger design change disproportionate to a LOW-severity,
+  single-write window on this private, authenticated, single-writer path. The
+  window still closes for the cluster as a whole when the new leader performs its
+  own CAS and apply.
 
 ## Coverage (T051)
 

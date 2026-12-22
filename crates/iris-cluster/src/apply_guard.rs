@@ -70,3 +70,23 @@ pub async fn gate_apply<L: Leadership + ?Sized, S: EpochStore + ?Sized>(
         Ok(ApplyGate::Fenced)
     }
 }
+
+/// Re-check, after a granted apply has run, whether a newer leader has overtaken
+/// the fence in the meantime (security review LOW-2). [`gate_apply`] and the apply
+/// itself are not one atomic step, so a leader deposed *during* the apply writes
+/// its local MTA once at a now-stale term; that physical write cannot be undone,
+/// but the overtake is observable here: the stored epoch has moved past the
+/// `granted` token.
+///
+/// Returns `true` if the node was superseded mid-apply (caller should surface a
+/// conflict and alert), `false` if the apply is still authoritative. A no-op for
+/// single-node: the permanent-leader shim's epoch never advances.
+///
+/// # Errors
+/// Returns a dependency error if the [`EpochStore`] cannot be read.
+pub async fn superseded_during_apply<S: EpochStore + ?Sized>(
+    store: &S,
+    granted: Term,
+) -> Result<bool, DomainError> {
+    Ok(store.current().await? > granted.get())
+}

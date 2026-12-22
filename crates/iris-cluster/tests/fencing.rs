@@ -135,3 +135,36 @@ async fn same_term_reapply_is_allowed() {
         ApplyGate::Granted(Term::new(5))
     );
 }
+
+#[tokio::test]
+async fn supersession_during_apply_is_detected() {
+    // LOW-2: a leader is granted at term 5 (store advances to 5), then applies.
+    // While it is applying, a newer leader (term 6) wins and bumps the epoch.
+    let store = MemEpoch::new(0);
+    let lead = FakeLeader {
+        role: Role::Leader,
+        term: Term::new(5),
+        has_quorum: true,
+    };
+    let ApplyGate::Granted(token) = gate_apply(&lead, &store).await.unwrap() else {
+        panic!("quorum leader should be granted");
+    };
+
+    // Not yet superseded: the epoch is still at our granted term.
+    assert!(
+        !iris_cluster::superseded_during_apply(&store, token)
+            .await
+            .unwrap(),
+        "no newer leader yet ⇒ still authoritative"
+    );
+
+    // A newer leader (term 6) performs its own CAS mid-apply.
+    assert!(store.compare_and_set(6).await.unwrap());
+
+    assert!(
+        iris_cluster::superseded_during_apply(&store, token)
+            .await
+            .unwrap(),
+        "epoch advanced past our token ⇒ we were superseded mid-apply"
+    );
+}
