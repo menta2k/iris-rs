@@ -52,9 +52,10 @@ Exercise iris-rs as a **3-node deployment behind a sharded Valkey Cluster**, pro
 **Script coverage (Phase 1, local Docker):** `smoke.sh` (login + inject + leadership;
 `smoke.sh v1` = Postgres-node kill), `v2_buffer_sync.sh` (no-loss buffer replay across a PG
 outage), `v3_leader_failover.sh` (R3), `v4_valkey_failover.sh` (R1), `v5_appnode_loss.sh`
-(R2). These are run manually against a live `docker compose up`; CI only lints the compose
-file (`config -q`), it does not stand the cluster up. Not yet covered: R4 (cross-slot — an
-`iris-redis` unit concern), R5 (network partition — Phase 2/Proxmox), M1–M4 (mail routing).
+(R2), `v6_partition.sh` (R5). These are run manually against a live `docker compose up`; CI
+only lints the compose file (`config -q`), it does not stand the cluster up. Not yet
+covered: R4 (cross-slot — an `iris-redis` unit concern) and M1–M4 (mail routing — findings
+collected in `../../docs/original-iris-mail-routing-e2e.md` to seed them).
 
 ### Redundancy
 - **R1 — Valkey master failover.** ✅ `v4_valkey_failover.sh`. Start a steady inject →
@@ -73,8 +74,19 @@ file (`config -q`), it does not stand the cluster up. Not yet covered: R4 (cross
   restarted old leader rejoins fenced.
 - **R4 — Cross-slot safety.** Confirm stream keys are single-slot (or hash-tagged) so
   XREADGROUP/XADD never hit CROSSSLOT in the sharded cluster. (Driven by the iris-redis change.)
-- **R5 (Phase 2, Proxmox) — network partition.** Partition one master from the rest;
-  assert cluster quorum behavior and app reconnection.
+- **R5 — network partition + split-brain avoidance.** ✅ `v6_partition.sh`. Isolates the
+  leader with `docker network disconnect` (not a kill); asserts the majority re-elects at a
+  higher term within 60s, the isolated minority (1/3) cannot hold quorum (no split-brain),
+  and on `docker network connect` the old leader rejoins and the cluster converges to a
+  single leader. Verified green on a fresh cluster 2026-12-22 (iris-1 isolated → iris-2
+  elected term 3 → converged). A single Proxmox dev node can only *simulate* partitions
+  between guests, so this runs equally on local Docker; true cross-physical-host partition
+  (original R5/Phase-2 intent) still needs multi-host hardware.
+  - **Finding:** openraft 0.9 runs here *without pre-vote*, so a node isolated repeatedly
+    (several partition cycles against one long-lived cluster) inflates its term and can get
+    stuck looping as a candidate while the majority stays healthy. One clean cycle recovers;
+    recreate the cluster between runs. **Follow-up:** evaluate enabling openraft pre-vote to
+    prevent a flapping/partitioned node from disrupting a stable term.
 
 ### Mail routing
 - **M1 — Classify + pin egress.** Create a routing rule (match recipient domain →
