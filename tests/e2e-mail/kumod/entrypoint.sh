@@ -23,6 +23,8 @@ POLICY="${KUMOD_POLICY:-/policy/iris_generated.lua}"
 RELOAD_FLAG=/policy/.reload-requested
 RESTART_FLAG=/policy/.restart-requested
 RELOAD_IS_RESTART="${RELOAD_IS_RESTART:-0}"
+KUMOD=/opt/kumomta/sbin/kumod
+KCLI=/opt/kumomta/sbin/kcli
 
 wait_for_policy() {
   echo "kumod-supervisor: waiting for $POLICY ..."
@@ -32,7 +34,7 @@ wait_for_policy() {
 
 start_kumod() {
   echo "kumod-supervisor: starting kumod --policy $POLICY"
-  kumod --policy "$POLICY" --user kumod &
+  "$KUMOD" --policy "$POLICY" --user "$(id -un)" &
   KUMOD_PID=$!
 }
 
@@ -42,7 +44,7 @@ reload_kumod() {
   fi
   echo "kumod-supervisor: reloading policy (bump-config-epoch)"
   # Documented hot reload; adjust to the image's admin surface if needed.
-  kcli bump-config-epoch 2>/dev/null || echo "kumod-supervisor: reload signal failed (verify kcli)"
+  "$KCLI" bump-config-epoch 2>/dev/null || echo "kumod-supervisor: reload signal failed (verify kcli)"
 }
 
 restart_kumod() {

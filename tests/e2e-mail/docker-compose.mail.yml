@@ -83,12 +83,12 @@ services:
     image: ghcr.io/kumocorp/kumomta:latest
     networks: { mail: { ipv4_address: 10.70.0.41 } }
     dns: [10.70.0.53]
-    command: ["kumo-proxy", "--listen", "0.0.0.0:5000"]
+    entrypoint: ["/opt/kumomta/sbin/proxy-server", "--listen", "0.0.0.0:5000"]
   proxy-2:
     image: ghcr.io/kumocorp/kumomta:latest
     networks: { mail: { ipv4_address: 10.70.0.42 } }
     dns: [10.70.0.53]
-    command: ["kumo-proxy", "--listen", "0.0.0.0:5000"]
+    entrypoint: ["/opt/kumomta/sbin/proxy-server", "--listen", "0.0.0.0:5000"]
 
   kumod-1:
     image: ghcr.io/kumocorp/kumomta:latest
