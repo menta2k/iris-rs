@@ -727,7 +727,91 @@ fn verp_rewrite(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     }
     bail!("no sink wire record for {to} within 30s")
 }
-pending_scenario!(inbound_maildir, "inbound-maildir");
+/// inbound-maildir (FR-013): a maildir inbound route delivers a message addressed to the
+/// route's domain as a file at the configured maildir path, with SECURE modes — file
+/// 0600, directory 0700 (no group/other access). Proves kumod honors iris's maildir route
+/// (kind + destination + secure dir/file modes), not just that iris stored it. Requires
+/// `MaildirRead` (the provider reads the delivered file back), so it skips otherwise.
+fn inbound_maildir(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::time::Duration;
+
+    let maildir = std::env::var("E2E_MAILDIR_PATH").unwrap_or_else(|_| "/var/maildir".to_string());
+    let domain = "maildir.test";
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let token = format!("iris-maildir-token-{nonce}");
+
+    // 1. Create a maildir inbound route for the domain.
+    let created = p
+        .iris_post(
+            0,
+            "/inbound-routes",
+            serde_json::json!({
+                "domain": domain,
+                "kind": "maildir",
+                "destination": maildir,
+                "spam_scan": "off",
+                "match_kind": "domain",
+                "webhook_sign": false,
+                "enabled": true,
+            }),
+        )
+        .context("create maildir inbound route")?;
+    let route_id = created
+        .get("data")
+        .and_then(|d| d.get("id"))
+        .or_else(|| created.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    let result = (|| -> anyhow::Result<()> {
+        p.apply_and_reload(0)?;
+        // 2. Inject a message to the route's domain, carrying a unique token in the body.
+        p.inject(
+            "sender@sender.test",
+            &format!("mailbox-{nonce}@{domain}"),
+            &[("Subject", "maildir delivery test")],
+            &format!("maildir delivery {token}\r\n"),
+        )
+        .context("inject message to maildir route")?;
+
+        // 3. Observe the delivered maildir file (grep finds the file carrying the token).
+        let mut found = None;
+        for _ in 0..25 {
+            if let Ok(Observation::MaildirFile {
+                path,
+                mode,
+                dir_mode,
+            }) = p.observe(&ObserveQuery::Maildir {
+                message_id: token.clone(),
+            }) {
+                found = Some((path, mode, dir_mode));
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let (path, mode, dir_mode) = found.context("no maildir file delivered for the route")?;
+        anyhow::ensure!(
+            crate::observe::is_secure_mode(mode),
+            "maildir file {path} mode {mode:o} is not secure (want 0600, no group/other access)"
+        );
+        anyhow::ensure!(
+            crate::observe::is_secure_mode(dir_mode),
+            "maildir directory mode {dir_mode:o} is not secure (want 0700)"
+        );
+        Ok(())
+    })();
+
+    // Cleanup: remove the route and re-apply.
+    if !route_id.is_empty() {
+        let _ = p.iris_delete(0, &format!("/inbound-routes/{route_id}"));
+    }
+    let _ = p.apply_and_reload(0);
+    result
+}
 pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
 
 /// Create an inbound scan route for `sink.test` with the given spam_scan mode, apply, and return

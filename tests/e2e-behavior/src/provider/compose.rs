@@ -38,12 +38,18 @@ pub struct ComposeProvider {
     rspamd_ctrl: String,
     admin_user: String,
     admin_pass: String,
+    maildir_path: String,
     caps: CapabilitySet,
     token: Mutex<Option<Option<String>>>,
 }
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// Wrap a value in single quotes for safe embedding in a `sh -c` string.
+fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 impl ComposeProvider {
@@ -76,7 +82,8 @@ impl ComposeProvider {
             .with(Capability::Rspamd)
             .with(Capability::DnsControl)
             .with(Capability::SocksProxy) // proxy-1/proxy-2 are in the stack
-            .with(Capability::TlsInspect); // wire facts via the sink's recorded messages
+            .with(Capability::TlsInspect) // wire facts via the sink's recorded messages
+            .with(Capability::MaildirRead); // maildir files read back via `docker exec` stat
         if pass == Pass::Cluster {
             caps = caps
                 .with(Capability::MultiNode)
@@ -132,6 +139,7 @@ impl ComposeProvider {
             rspamd_ctrl: env_or("E2E_RSPAMD_CTRL", "http://127.0.0.1:11333"),
             admin_user: env_or("E2E_ADMIN_USER", "admin@example.com"),
             admin_pass: env_or("E2E_ADMIN_PASS", "change-me-now"),
+            maildir_path: env_or("E2E_MAILDIR_PATH", "/var/maildir"),
             caps,
             token: Mutex::new(None),
         })
@@ -516,6 +524,41 @@ impl EnvironmentProvider for ComposeProvider {
                         .and_then(|v| v.as_str())
                         .unwrap_or_default()
                         .to_string(),
+                })
+            }
+            ObserveQuery::Maildir { message_id } => {
+                // Prefer a delivered file whose content carries the message id; else the
+                // newest regular file under the maildir base (the scenario uses a fresh
+                // route + one message). `stat -c %a` gives the octal mode.
+                let base = &self.maildir_path;
+                let find = format!(
+                    "f=$(grep -rl {id} {base} 2>/dev/null | head -1); \
+                     [ -z \"$f\" ] && f=$(find {base} -type f -printf '%T@ %p\\n' 2>/dev/null | sort -nr | head -1 | cut -d' ' -f2-); \
+                     [ -z \"$f\" ] && exit 3; \
+                     echo \"$f\"; stat -c %a \"$f\"; stat -c %a \"$(dirname \"$f\")\"",
+                    id = shell_single_quote(message_id),
+                    base = base,
+                );
+                let out = self.compose(&["exec", "-T", &self.kumod_service, "sh", "-c", &find])?;
+                let mut lines = out.lines();
+                let path = lines.next().unwrap_or_default().trim().to_string();
+                let file_mode = lines
+                    .next()
+                    .and_then(crate::observe::parse_octal_mode)
+                    .unwrap_or(0o777);
+                let dir_mode = lines
+                    .next()
+                    .and_then(crate::observe::parse_octal_mode)
+                    .unwrap_or(0o777);
+                if path.is_empty() {
+                    return Err(ProviderError::Observation(format!(
+                        "no maildir file found under {base}"
+                    )));
+                }
+                Ok(Observation::MaildirFile {
+                    path,
+                    mode: file_mode,
+                    dir_mode,
                 })
             }
             other => Err(ProviderError::Observation(format!(

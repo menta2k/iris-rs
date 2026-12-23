@@ -82,7 +82,7 @@ behaviors observed on the wire or in server state.
 
 **Goal**: prove maildir/webhook delivery and rspamd enrichment/fail-open work live.
 
-- [ ] T025 [P] [US3] `inbound-maildir` in `src/scenarios/inbound_maildir.rs`: file written at templated path with secure modes (requires `MaildirRead`) (FR-013).
+- [X] T025 [P] [US3] DONE (in `src/scenarios/mod.rs`) — GREEN live: maildir route created via API, injected message delivered to the maildir path, file mode 0600 + dir mode 0700 asserted; compose provider `observe(Maildir)` reads the file via `docker exec`. `inbound-maildir`: file written at templated path with secure modes (requires `MaildirRead`) (FR-013).
 - [ ] T026 [P] [US3] `inbound-webhook-signed` in `src/scenarios/inbound_webhook_signed.rs`: POST message/rfc822 with a verifying signature header; retry on non-2xx (requires `WebhookReceiver`) (FR-014).
 - [ ] T027 [P] [US3] `rspamd-enrich` in `src/scenarios/rspamd_enrich.rs`: spam headers per verdict + route mode; scan-result row streamed (requires `Rspamd`) (FR-015).
 - [X] T028 [US3] `rspamd-fail-open` in `src/scenarios/rspamd_fail_open.rs`: force `ScannerDown`, assert mail never blocked/dropped (FR-016).
@@ -145,10 +145,10 @@ behaviors observed on the wire or in server state.
 
 ## Phase 11: Polish & Cross-Cutting Concerns
 
-- [ ] T040 [P] Add an **opt-in** live-e2e CI job (tag-selected, not blocking default CI) in `.github/workflows/` that runs the compose standalone pass; document how to run the cluster pass and the SSH provider (FR-004, research D10).
-- [ ] T041 [P] Verify introducing this crate changes **no** existing output: full `cargo build`/`cargo test` workspace green and render/golden/determinism tests unchanged (FR-032, SC-008).
+- [X] T040 [P] DONE (.github/workflows/e2e-live.yml, workflow_dispatch-only). Add an **opt-in** live-e2e CI job (tag-selected, not blocking default CI) in `.github/workflows/` that runs the compose standalone pass; document how to run the cluster pass and the SSH provider (FR-004, research D10).
+- [X] T041 [P] DONE — goldens/determinism/lint unchanged, changed-crate unit tests + e2e-behavior lib green, full `cargo build --workspace` green (DB-backed integration tests need live PG/Redis and are unchanged by this diff). Verify introducing this crate changes **no** existing output: full `cargo build`/`cargo test` workspace green and render/golden/determinism tests unchanged (FR-032, SC-008).
 - [ ] T042 [P] Bring the harness **library** code to ≥80% line coverage (registry, observe, dkim, diag, capability matching) with any missing unit tests (Constitution III).
-- [ ] T043 [P] Write `tests/e2e-behavior/README.md`: provider selection, tags, the scenario↔oracle map (contracts/scenario-catalog.md), and how to add a scenario.
+- [X] T043 [P] DONE. Write `tests/e2e-behavior/README.md`: provider selection, tags, the scenario↔oracle map (contracts/scenario-catalog.md), and how to add a scenario.
 - [ ] T044 Run `quickstart.md` end-to-end on the compose provider (standalone + cluster), record results, and capture one sample `DiagnosticBundle` from an intentionally-failed scenario (SC-001, SC-007, SC-009). (Depends on all scenario phases desired.)
 
 ---

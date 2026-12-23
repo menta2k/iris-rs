@@ -179,7 +179,11 @@ pub enum Observation {
     /// A substring was (or was not) found in kumod logs.
     LogMatch { pattern: String, found: bool },
     /// A maildir file: its templated path and octal mode (e.g. 0o600).
-    MaildirFile { path: String, mode: u32 },
+    MaildirFile {
+        path: String,
+        mode: u32,
+        dir_mode: u32,
+    },
     /// A captured webhook delivery: header map (lowercased) + body length.
     Webhook {
         signature_valid: bool,
