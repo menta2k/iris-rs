@@ -167,41 +167,85 @@ pub enum Observation {
     PostgresScalar { column: String, value: String },
     /// The policy kumod actually loaded, as a checksum.
     LoadedPolicyChecksum(String),
-    /// A single delivered message's observed wire facts.
+    /// A single delivered message's observed wire facts (from the controllable sink's record).
     WireRecord {
         ehlo: Option<String>,
         source_ip: Option<String>,
+        mail_from: Option<String>,
         tls: Option<String>,
     },
+}
+
+/// The SMTP stage at which the controllable sink applies a programmed response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Rcpt,
+    Data,
+}
+
+impl Stage {
+    pub fn token(self) -> &'static str {
+        match self {
+            Stage::Rcpt => "rcpt",
+            Stage::Data => "data",
+        }
+    }
 }
 
 /// A failure the scenario asks the provider to inject (data-model.md: FailureInjection).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FailureInjection {
-    /// Force the SMTP sink to reject at RCPT with the given enhanced status (e.g. "5.1.1").
-    ForceRcptReject { enhanced_status: String },
-    /// Force the SMTP sink to reject at DATA (e.g. to drive an async bounce).
-    ForceDataReject { enhanced_status: String },
-    /// Make a delivery transiently fail so the message retries (stays queued).
-    ForceRetry,
-    /// Make the rspamd scanner unreachable (fail-open test).
+    /// Program the controllable SMTP sink to answer `code message` for `recipient` at `stage`
+    /// (maps 1:1 to the sink's `POST /behavior`). A 5xx code drives a permanent bounce; a 4xx
+    /// drives a transient retry.
+    SinkResponse {
+        recipient: String,
+        stage: Stage,
+        code: u16,
+        message: String,
+    },
+    /// Make the rspamd scanner unreachable (fail-open test; requires Rspamd).
     ScannerDown,
-    /// Take a dependency host down (requires FaultInjectHostDown).
+    /// Take the Postgres host down (requires FaultInjectHostDown).
     PostgresDown,
 }
 
 impl FailureInjection {
-    /// Validate shape (data-model.md). Reserved status strings must be enhanced codes;
-    /// PostgresDown requires the FaultInjectHostDown capability (checked by the runner too).
+    /// A permanent (5xx) hard rejection at RCPT carrying an enhanced status in the reply text.
+    /// kumod records this as a bounce, which iris ingests and auto-suppresses.
+    pub fn permanent_bounce(recipient: impl Into<String>, enhanced: &str) -> Self {
+        FailureInjection::SinkResponse {
+            recipient: recipient.into(),
+            stage: Stage::Rcpt,
+            code: 550,
+            message: format!("{enhanced} no such user"),
+        }
+    }
+
+    /// A transient (4xx) failure that keeps the message queued for retry.
+    pub fn transient(recipient: impl Into<String>) -> Self {
+        FailureInjection::SinkResponse {
+            recipient: recipient.into(),
+            stage: Stage::Data,
+            code: 451,
+            message: "4.3.0 try again later".into(),
+        }
+    }
+
+    /// Validate shape (data-model.md): a sink response needs a non-empty recipient and a
+    /// three-digit SMTP code.
     pub fn validate(&self) -> Result<(), String> {
         match self {
-            FailureInjection::ForceRcptReject { enhanced_status }
-            | FailureInjection::ForceDataReject { enhanced_status } => {
-                if is_enhanced_status(enhanced_status) {
-                    Ok(())
-                } else {
-                    Err(format!("not an enhanced status code: {enhanced_status:?}"))
+            FailureInjection::SinkResponse {
+                recipient, code, ..
+            } => {
+                if recipient.is_empty() {
+                    return Err("recipient must be non-empty".into());
                 }
+                if !(200..=599).contains(code) {
+                    return Err(format!("not a three-digit SMTP code: {code}"));
+                }
+                Ok(())
             }
             _ => Ok(()),
         }
@@ -215,20 +259,6 @@ impl FailureInjection {
             _ => None,
         }
     }
-}
-
-/// An enhanced SMTP status code is `class.subject.detail`, class in 2/4/5.
-fn is_enhanced_status(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('.').collect();
-    if parts.len() != 3 {
-        return false;
-    }
-    if !matches!(parts[0], "2" | "4" | "5") {
-        return false;
-    }
-    parts
-        .iter()
-        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// The provider contract (contracts/provider-contract.md). Synchronous surface; async
@@ -346,28 +376,44 @@ mod tests {
     }
 
     #[test]
-    fn enhanced_status_validation() {
-        assert!(is_enhanced_status("5.1.1"));
-        assert!(is_enhanced_status("2.0.0"));
-        assert!(!is_enhanced_status("550"));
-        assert!(!is_enhanced_status("5.1"));
-        assert!(!is_enhanced_status("9.1.1"));
-        assert!(!is_enhanced_status("5.a.1"));
-    }
-
-    #[test]
     fn failure_injection_validation() {
-        assert!(FailureInjection::ForceRcptReject {
-            enhanced_status: "5.1.1".into()
-        }
-        .validate()
-        .is_ok());
-        assert!(FailureInjection::ForceDataReject {
-            enhanced_status: "550".into()
+        assert!(FailureInjection::permanent_bounce("a@x", "5.1.1")
+            .validate()
+            .is_ok());
+        assert!(FailureInjection::transient("a@x").validate().is_ok());
+        // Empty recipient and out-of-range code are rejected.
+        assert!(FailureInjection::SinkResponse {
+            recipient: String::new(),
+            stage: Stage::Data,
+            code: 550,
+            message: "x".into(),
         }
         .validate()
         .is_err());
-        assert!(FailureInjection::ForceRetry.validate().is_ok());
+        assert!(FailureInjection::SinkResponse {
+            recipient: "a@x".into(),
+            stage: Stage::Data,
+            code: 999,
+            message: "x".into(),
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn permanent_bounce_is_5xx_at_rcpt() {
+        let FailureInjection::SinkResponse {
+            stage,
+            code,
+            message,
+            ..
+        } = FailureInjection::permanent_bounce("a@x", "5.1.1")
+        else {
+            panic!("expected SinkResponse");
+        };
+        assert_eq!(stage, Stage::Rcpt);
+        assert_eq!(code, 550);
+        assert!(message.starts_with("5.1.1"));
     }
 
     #[test]
@@ -376,7 +422,10 @@ mod tests {
             FailureInjection::PostgresDown.required_capability(),
             Some(Capability::FaultInjectHostDown)
         );
-        assert_eq!(FailureInjection::ForceRetry.required_capability(), None);
+        assert_eq!(
+            FailureInjection::transient("a@x").required_capability(),
+            None
+        );
     }
 
     #[test]

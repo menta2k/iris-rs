@@ -67,7 +67,7 @@ fn provider_contract(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
         .inject("probe@test.example", "sink@test.invalid", "probe\r\n")
         .context("inject")?;
     anyhow::ensure!(!id.is_empty(), "inject returned empty id");
-    p.force_failure(&FailureInjection::ForceRetry)
+    p.force_failure(&FailureInjection::transient("sink@test.invalid"))
         .context("force_failure")?;
     // A capability-absent observation must be an error the runner can treat as skip, not a panic.
     let _ = p.observe(&ObserveQuery::Metric {
@@ -117,15 +117,17 @@ fn capability_skip(_p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
 // US1 — standalone outbound
 // ---------------------------------------------------------------------------
 
-/// config-load-checksum (FR-005): after apply the loaded policy matches the preview checksum.
+/// config-load-checksum (FR-005): after apply, the policy kumod loaded (iris's applied
+/// checksum) equals the preview checksum, and kumod reloaded with no error.
 fn config_load_checksum(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
-    p.apply_and_reload(0).context("apply_and_reload")?;
-    let preview = p.iris_get(0, "/config/preview").context("preview")?;
+    let preview = p.iris_get(0, "/kumo-config/preview").context("preview")?;
     let want = preview
         .get("checksum")
         .and_then(|c| c.as_str())
-        .context("preview missing checksum")?;
+        .context("preview missing checksum")?
+        .to_string();
     anyhow::ensure!(!want.is_empty(), "preview checksum empty");
+    p.apply_and_reload(0).context("apply_and_reload")?;
     let Observation::LoadedPolicyChecksum(loaded) =
         p.observe(&ObserveQuery::LoadedPolicyChecksum { node: 0 })?
     else {
@@ -133,7 +135,7 @@ fn config_load_checksum(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     };
     anyhow::ensure!(
         loaded == want,
-        "loaded policy checksum {loaded} != preview {want}"
+        "loaded (applied) checksum {loaded} != preview {want}"
     );
     Ok(())
 }
@@ -142,25 +144,30 @@ fn config_load_checksum(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
 // US2 — bounce -> suppression
 // ---------------------------------------------------------------------------
 
-/// verp-bounce-suppress (FR-011, FR-017): a forced async bounce auto-suppresses the recipient.
+/// verp-bounce-suppress (FR-011, FR-017): a forced permanent bounce is caught, correlated, and
+/// auto-suppresses the recipient in the Valkey suppression cache.
 fn verp_bounce_suppress(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     p.apply_and_reload(0)?;
-    p.force_failure(&FailureInjection::ForceDataReject {
-        enhanced_status: "5.1.1".into(),
-    })?;
-    let to = "bounce-victim@test.invalid";
-    p.inject("sender@test.example", to, "subject: x\r\n\r\nbody\r\n")?;
-    // The provider correlates the bounce and writes a suppression key; read it back.
-    let obs = p.observe(&ObserveQuery::ValkeyKey {
-        key: format!("suppress:{to}"),
-    })?;
-    match obs {
-        Observation::ValkeyKey { present, .. } => {
-            anyhow::ensure!(present, "recipient was not auto-suppressed after bounce")
+    // Unique recipient (routes to the sink) so a prior run's suppression never masks this one.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let to = format!("bounce-{nonce}@sink.test");
+    // Program the sink to hard-reject this recipient at RCPT (permanent bounce).
+    p.force_failure(&FailureInjection::permanent_bounce(&to, "5.1.1"))?;
+    p.inject("sender@sender.test", &to, "VERP bounce test\r\n")?;
+    // Poll the suppression cache (bounce ingestion is asynchronous).
+    let key = format!("suppress:{to}");
+    for _ in 0..30 {
+        if let Observation::ValkeyKey { present: true, .. } =
+            p.observe(&ObserveQuery::ValkeyKey { key: key.clone() })?
+        {
+            return Ok(());
         }
-        other => bail!("unexpected observation {other:?}"),
+        std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    Ok(())
+    bail!("recipient {to} was not auto-suppressed within 30s after a forced bounce")
 }
 
 // ---------------------------------------------------------------------------

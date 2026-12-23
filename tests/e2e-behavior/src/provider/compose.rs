@@ -1,28 +1,28 @@
-//! Docker-compose provider (spec 005 FR-024, FR-028). Wraps the existing
+//! Docker-compose provider (spec 005 FR-024, FR-028). Drives the existing
 //! `tests/e2e-mail/docker-compose.mail.yml` (standalone) and
 //! `tests/e2e-cluster/docker-compose.cluster.yml` (cluster) stacks and their helper services
-//! (sink `/behavior`|`/messages`|`/reset`, injector, dns, rspamd, valkey, postgres).
+//! (controllable sink `/behavior`|`/messages`|`/reset`, dns, rspamd, valkey, pg).
 //!
-//! Endpoints and the compose file are taken from env so no port is hard-coded:
-//!   E2E_COMPOSE_FILE   path to the compose file (defaults per topology)
-//!   E2E_COMPOSE_PROJECT compose project name
-//!   E2E_IRIS_API       comma-separated iris API base URLs (one per node)
-//!   E2E_SMTP_INJECT     host:port for SMTP injection
-//!   E2E_SINK_URL        controllable sink base URL (for /behavior, /messages, /reset)
-//!   E2E_ADMIN_USER / E2E_ADMIN_PASS  owner login (default admin@example.com / change-me-now)
-//!
-//! Observation methods that read container-local state (maildir, Valkey, Postgres, logs)
-//! shell out via `docker compose exec`. HTTP observations use the blocking runtime.
+//! Aligned with the real harness (tests/e2e-mail): iris API at `/api/v1`, apply at
+//! `POST /kumo-config/apply`, reload confirmed by the kumod log line `config change detected`,
+//! injection over SMTP to kumod `:2525`, bounces programmed via the sink's recipient-keyed
+//! `POST /behavior` (`{recipient,stage,code,message}`), suppression read from Valkey
+//! `suppress:<addr>`. Env overrides (no hard-coded host ports leak into scenarios):
+//!   E2E_COMPOSE_FILE / E2E_COMPOSE_PROJECT / E2E_IRIS_API / E2E_SMTP_INJECT / E2E_SINK_URL /
+//!   E2E_ADMIN_USER / E2E_ADMIN_PASS / E2E_KUMOD_SERVICE
 
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::process::Command;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use reqwest::Client;
 use tokio::runtime::Runtime;
 
 use super::{
     Capability, CapabilitySet, Endpoints, EnvironmentProvider, FailureInjection, Observation,
-    ObserveQuery, ProviderError,
+    ObserveQuery, ProviderError, Stage,
 };
 use crate::registry::Pass;
 
@@ -32,12 +32,13 @@ pub struct ComposeProvider {
     http: Client,
     compose_file: String,
     project: String,
+    kumod_service: String,
     endpoints: Endpoints,
     sink_url: String,
     admin_user: String,
     admin_pass: String,
     caps: CapabilitySet,
-    token: Mutex<Option<String>>,
+    token: Mutex<Option<Option<String>>>,
 }
 
 fn env_or(key: &str, default: &str) -> String {
@@ -46,43 +47,42 @@ fn env_or(key: &str, default: &str) -> String {
 
 impl ComposeProvider {
     pub fn new(pass: Pass) -> Result<Self, ProviderError> {
-        let (default_file, default_api) = match pass {
+        let (default_file, default_api, default_kumod) = match pass {
             Pass::Standalone => (
                 "tests/e2e-mail/docker-compose.mail.yml",
                 "http://127.0.0.1:8080/api/v1",
+                "kumod-1",
             ),
             Pass::Cluster => (
                 "tests/e2e-cluster/docker-compose.cluster.yml",
                 "http://127.0.0.1:8092/api/v1",
+                "kumod-1",
             ),
         };
         let api_csv = env_or("E2E_IRIS_API", default_api);
         let iris_api: Vec<String> = api_csv.split(',').map(|s| s.trim().to_string()).collect();
 
+        // Capabilities reflect what the e2e-mail/e2e-cluster stacks actually expose. The mail
+        // stack has no maildir reader or webhook receiver, so those are NOT advertised here.
         let mut caps = CapabilitySet::new()
             .with(Capability::RealKumod)
-            .with(Capability::MetricsRead)
             .with(Capability::LogRead)
             .with(Capability::ValkeyRead)
             .with(Capability::PostgresRead)
-            .with(Capability::MaildirRead)
-            .with(Capability::WebhookReceiver)
             .with(Capability::Rspamd)
             .with(Capability::DnsControl)
-            .with(Capability::TlsInspect);
+            .with(Capability::SocksProxy) // proxy-1/proxy-2 are in the stack
+            .with(Capability::TlsInspect); // wire facts via the sink's recorded messages
         if pass == Pass::Cluster {
             caps = caps
                 .with(Capability::MultiNode)
                 .with(Capability::FaultInjectHostDown);
         }
-        // SOCKS proxy is opt-in per stack.
-        if std::env::var("E2E_HAVE_SOCKS").is_ok() {
-            caps = caps.with(Capability::SocksProxy);
-        }
 
         let rt = Runtime::new().map_err(|e| ProviderError::Environment(e.to_string()))?;
         let http = Client::builder()
             .danger_accept_invalid_certs(true)
+            .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| ProviderError::Environment(e.to_string()))?;
 
@@ -90,7 +90,8 @@ impl ComposeProvider {
             rt,
             http,
             compose_file: env_or("E2E_COMPOSE_FILE", default_file),
-            project: env_or("E2E_COMPOSE_PROJECT", "e2e-behavior"),
+            project: env_or("E2E_COMPOSE_PROJECT", "iris-e2e-mail"),
+            kumod_service: env_or("E2E_KUMOD_SERVICE", default_kumod),
             endpoints: Endpoints {
                 iris_api,
                 smtp_inject: env_or("E2E_SMTP_INJECT", "127.0.0.1:2525"),
@@ -105,11 +106,10 @@ impl ComposeProvider {
     }
 
     fn compose(&self, args: &[&str]) -> Result<String, ProviderError> {
-        let mut cmd = Command::new("docker");
-        cmd.arg("compose")
+        let out = Command::new("docker")
+            .arg("compose")
             .args(["-f", &self.compose_file, "-p", &self.project])
-            .args(args);
-        let out = cmd
+            .args(args)
             .output()
             .map_err(|e| ProviderError::Environment(format!("docker compose: {e}")))?;
         if !out.status.success() {
@@ -130,32 +130,105 @@ impl ComposeProvider {
             .ok_or_else(|| ProviderError::Environment(format!("no API endpoint for node {node}")))
     }
 
-    fn token(&self, node: usize) -> Result<String, ProviderError> {
-        if let Some(t) = self.token.lock().unwrap().clone() {
-            return Ok(t);
+    /// Resolve an auth token lazily. Dev-bypass stacks have no login; a failure just yields
+    /// `None` and requests go out unauthenticated.
+    fn token(&self, node: usize) -> Option<String> {
+        {
+            let guard = self.token.lock().unwrap();
+            if let Some(cached) = guard.as_ref() {
+                return cached.clone();
+            }
         }
+        let resolved = self.try_login(node).ok().flatten();
+        *self.token.lock().unwrap() = Some(resolved.clone());
+        resolved
+    }
+
+    fn try_login(&self, node: usize) -> Result<Option<String>, ProviderError> {
         let base = self.api_base(node)?.to_string();
         let user = self.admin_user.clone();
         let pass = self.admin_pass.clone();
         let http = self.http.clone();
-        let token = self.rt.block_on(async move {
+        self.rt.block_on(async move {
             let resp = http
                 .post(format!("{base}/auth/login"))
                 .json(&serde_json::json!({ "email": user, "password": pass }))
                 .send()
                 .await
                 .map_err(|e| ProviderError::Environment(e.to_string()))?;
-            let v: serde_json::Value = resp
+            if !resp.status().is_success() {
+                return Ok(None);
+            }
+            let v: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
+            Ok(v.get("token").and_then(|t| t.as_str()).map(String::from))
+        })
+    }
+
+    /// Count kumod log lines signalling a hot reload.
+    fn reload_count(&self) -> usize {
+        self.compose(&["logs", "--no-color", &self.kumod_service])
+            .map(|l| l.matches("config change detected").count())
+            .unwrap_or(0)
+    }
+
+    fn sink_get_messages(&self) -> Result<serde_json::Value, ProviderError> {
+        let url = format!("{}/messages", self.sink_url);
+        let http = self.http.clone();
+        self.rt.block_on(async move {
+            http.get(url)
+                .send()
+                .await
+                .map_err(|e| ProviderError::Observation(e.to_string()))?
                 .json()
                 .await
-                .map_err(|e| ProviderError::Environment(e.to_string()))?;
-            v.get("token")
-                .and_then(|t| t.as_str())
-                .map(String::from)
-                .ok_or_else(|| ProviderError::Environment("login: no token in reply".into()))
-        })?;
-        *self.token.lock().unwrap() = Some(token.clone());
-        Ok(token)
+                .map_err(|e| ProviderError::Observation(e.to_string()))
+        })
+    }
+
+    /// Minimal SMTP submission over a plain TCP connection (real traffic to kumod :2525).
+    fn smtp_submit(&self, from: &str, to: &str, body: &str) -> Result<(), ProviderError> {
+        let stream = TcpStream::connect(&self.endpoints.smtp_inject)
+            .map_err(|e| ProviderError::Environment(format!("smtp connect: {e}")))?;
+        stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
+        let mut writer = stream
+            .try_clone()
+            .map_err(|e| ProviderError::Environment(e.to_string()))?;
+        let mut reader = BufReader::new(stream);
+
+        let mut line = String::new();
+        let expect = |reader: &mut BufReader<TcpStream>,
+                      buf: &mut String|
+         -> Result<String, ProviderError> {
+            buf.clear();
+            reader
+                .read_line(buf)
+                .map_err(|e| ProviderError::Environment(format!("smtp read: {e}")))?;
+            Ok(buf.trim_end().to_string())
+        };
+        let send = |w: &mut TcpStream, s: &str| -> Result<(), ProviderError> {
+            w.write_all(s.as_bytes())
+                .and_then(|_| w.write_all(b"\r\n"))
+                .map_err(|e| ProviderError::Environment(format!("smtp write: {e}")))
+        };
+
+        expect(&mut reader, &mut line)?; // 220 banner
+        send(&mut writer, "EHLO e2e-behavior.test")?;
+        expect(&mut reader, &mut line)?;
+        send(&mut writer, &format!("MAIL FROM:<{from}>"))?;
+        expect(&mut reader, &mut line)?;
+        send(&mut writer, &format!("RCPT TO:<{to}>"))?;
+        expect(&mut reader, &mut line)?;
+        send(&mut writer, "DATA")?;
+        expect(&mut reader, &mut line)?;
+        let data = format!(
+            "From: <{from}>\r\nTo: <{to}>\r\nSubject: e2e\r\n\r\n{}\r\n.",
+            body.replace("\r\n.", "\r\n..")
+        );
+        send(&mut writer, &data)?;
+        expect(&mut reader, &mut line)?; // 250 queued
+        send(&mut writer, "QUIT")?;
+        let _ = expect(&mut reader, &mut line);
+        Ok(())
     }
 }
 
@@ -165,43 +238,58 @@ impl EnvironmentProvider for ComposeProvider {
     }
 
     fn up(&self) -> Result<Endpoints, ProviderError> {
-        self.compose(&["up", "-d", "--wait"])?;
+        // Attach to an already-running stack (E2E_ATTACH=1) instead of (re)creating it, so a
+        // long-lived developer stack is never disturbed.
+        if std::env::var("E2E_ATTACH").is_err() {
+            self.compose(&["up", "-d", "--wait"])?;
+        }
+        // Fresh sink state for isolation (FR-003).
+        let url = format!("{}/reset", self.sink_url);
+        let http = self.http.clone();
+        let _ = self.rt.block_on(async move { http.post(url).send().await });
         Ok(self.endpoints.clone())
     }
 
     fn down(&self) -> Result<(), ProviderError> {
-        self.compose(&["down", "-v"])?;
+        // Only tear down when explicitly asked (E2E_TEARDOWN=1). By default the stack is left
+        // running so an attached developer stack survives the test run.
+        if std::env::var("E2E_TEARDOWN").is_ok() {
+            self.compose(&["down", "-v"])?;
+        }
         Ok(())
     }
 
     fn apply_and_reload(&self, node: usize) -> Result<(), ProviderError> {
-        self.iris_post(node, "/config/apply", serde_json::json!({}))?;
+        let before = self.reload_count();
+        let resp = self.iris_post(node, "/kumo-config/apply", serde_json::json!({}))?;
+        // iris reports apply status and whether the reload hook succeeded. A no-op apply
+        // (config unchanged) is a valid success and logs no new reload line.
+        let status = resp.get("status").and_then(|s| s.as_str()).unwrap_or("");
+        let summary = resp.get("summary").and_then(|s| s.as_str()).unwrap_or("");
+        if status != "applied" || summary.to_lowercase().contains("error") {
+            return Err(ProviderError::Environment(format!(
+                "apply did not succeed: status={status:?} summary={summary:?}"
+            )));
+        }
+        // Best-effort: if the content changed, give kumod a moment to log the hot reload.
+        for _ in 0..15 {
+            if self.reload_count() > before {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
         Ok(())
     }
 
     fn restart(&self, _node: usize) -> Result<(), ProviderError> {
-        self.compose(&["restart", "kumod"])?;
+        self.compose(&["restart", &self.kumod_service])?;
         Ok(())
     }
 
     fn inject(&self, from: &str, to: &str, body: &str) -> Result<String, ProviderError> {
-        // Submit via the sink/injector helper's HTTP interface.
-        let url = format!("{}/inject", self.sink_url);
-        let http = self.http.clone();
-        let payload = serde_json::json!({ "from": from, "to": to, "body": body });
-        self.rt.block_on(async move {
-            let resp = http
-                .post(url)
-                .json(&payload)
-                .send()
-                .await
-                .map_err(|e| ProviderError::Environment(e.to_string()))?;
-            let v: serde_json::Value = resp.json().await.unwrap_or(serde_json::json!({}));
-            Ok(v.get("id")
-                .and_then(|i| i.as_str())
-                .unwrap_or("unknown")
-                .to_string())
-        })
+        self.smtp_submit(from, to, body)?;
+        // Correlation handle is the recipient (the sink records messages keyed by rcpts).
+        Ok(to.to_string())
     }
 
     fn force_failure(&self, f: &FailureInjection) -> Result<(), ProviderError> {
@@ -212,31 +300,27 @@ impl EnvironmentProvider for ComposeProvider {
             }
         }
         match f {
-            FailureInjection::ForceRcptReject { enhanced_status }
-            | FailureInjection::ForceDataReject { enhanced_status } => {
-                let stage = if matches!(f, FailureInjection::ForceRcptReject { .. }) {
-                    "rcpt"
-                } else {
-                    "data"
+            FailureInjection::SinkResponse {
+                recipient,
+                stage,
+                code,
+                message,
+            } => {
+                let stage_tok = match stage {
+                    Stage::Rcpt => "rcpt",
+                    Stage::Data => "data",
                 };
                 let url = format!("{}/behavior", self.sink_url);
                 let http = self.http.clone();
-                let payload = serde_json::json!({ "stage": stage, "status": enhanced_status });
+                let payload = serde_json::json!({
+                    "recipient": recipient,
+                    "stage": stage_tok,
+                    "code": code,
+                    "message": message,
+                });
                 self.rt.block_on(async move {
                     http.post(url)
                         .json(&payload)
-                        .send()
-                        .await
-                        .map_err(|e| ProviderError::Environment(e.to_string()))?;
-                    Ok::<(), ProviderError>(())
-                })?;
-            }
-            FailureInjection::ForceRetry => {
-                let url = format!("{}/behavior", self.sink_url);
-                let http = self.http.clone();
-                self.rt.block_on(async move {
-                    http.post(url)
-                        .json(&serde_json::json!({ "stage": "data", "status": "4.3.0" }))
                         .send()
                         .await
                         .map_err(|e| ProviderError::Environment(e.to_string()))?;
@@ -247,7 +331,7 @@ impl EnvironmentProvider for ComposeProvider {
                 self.compose(&["stop", "rspamd"])?;
             }
             FailureInjection::PostgresDown => {
-                self.compose(&["stop", "postgres"])?;
+                self.compose(&["stop", "pg"])?;
             }
         }
         Ok(())
@@ -259,32 +343,63 @@ impl EnvironmentProvider for ComposeProvider {
             return Err(ProviderError::CapabilityAbsent(cap));
         }
         match query {
-            ObserveQuery::Metric { name } => {
-                let v = self.iris_get(0, "/../metrics").ok();
-                // Fallback: scrape kumod metrics endpoint if exposed via sink proxy.
-                let _ = v;
-                Err(ProviderError::Observation(format!(
-                    "metric {name}: live scrape wiring pending stack bring-up"
-                )))
-            }
             ObserveQuery::LoadedPolicyChecksum { node } => {
-                let v = self.iris_get(*node, "/config/preview")?;
+                // What kumod actually loaded, per iris's applied-config record (nested in `data`).
+                let v = self.iris_get(*node, "/kumo-config/applied")?;
                 let checksum = v
-                    .get("checksum")
+                    .get("data")
+                    .and_then(|d| d.get("checksum"))
+                    .or_else(|| v.get("checksum"))
                     .and_then(|c| c.as_str())
                     .unwrap_or_default()
                     .to_string();
                 Ok(Observation::LoadedPolicyChecksum(checksum))
             }
             ObserveQuery::ValkeyKey { key } => {
-                let out = self.compose(&["exec", "-T", "valkey", "valkey-cli", "exists", key])?;
+                let out = self.compose(&["exec", "-T", "valkey", "valkey-cli", "EXISTS", key])?;
                 Ok(Observation::ValkeyKey {
                     key: key.clone(),
                     present: out.trim() == "1",
                 })
             }
+            ObserveQuery::Log { pattern } => {
+                let logs = self.compose(&["logs", "--no-color", &self.kumod_service])?;
+                Ok(Observation::LogMatch {
+                    pattern: pattern.clone(),
+                    found: crate::observe::log_contains(&logs, pattern),
+                })
+            }
+            ObserveQuery::Wire { message_id } => {
+                let msgs = self.sink_get_messages()?;
+                let rec = msgs.as_array().and_then(|arr| {
+                    arr.iter().rev().find(|m| {
+                        m.get("rcpts")
+                            .and_then(|r| r.as_array())
+                            .map(|rcpts| {
+                                rcpts
+                                    .iter()
+                                    .any(|x| x.as_str() == Some(message_id.as_str()))
+                            })
+                            .unwrap_or(false)
+                    })
+                });
+                match rec {
+                    Some(m) => Ok(Observation::WireRecord {
+                        ehlo: m.get("ehlo").and_then(|v| v.as_str()).map(String::from),
+                        source_ip: m.get("peer_ip").and_then(|v| v.as_str()).map(String::from),
+                        mail_from: m
+                            .get("mail_from")
+                            .and_then(|v| v.as_str())
+                            .map(String::from),
+                        tls: m.get("tls").and_then(|v| v.as_str()).map(String::from),
+                    }),
+                    None => Err(ProviderError::Observation(format!(
+                        "no sink record for recipient {message_id}"
+                    ))),
+                }
+            }
             other => Err(ProviderError::Observation(format!(
-                "observation {other:?} wiring pending stack bring-up"
+                "observation {other:?} not supported by this stack"
             ))),
         }
     }
@@ -295,16 +410,17 @@ impl EnvironmentProvider for ComposeProvider {
 
     fn iris_get(&self, node: usize, path: &str) -> Result<serde_json::Value, ProviderError> {
         let base = self.api_base(node)?.to_string();
-        let token = self.token(node)?;
+        let token = self.token(node);
         let http = self.http.clone();
         self.rt.block_on(async move {
-            let resp = http
-                .get(format!("{base}{path}"))
-                .bearer_auth(token)
-                .send()
+            let mut req = http.get(format!("{base}{path}"));
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            req.send()
                 .await
-                .map_err(|e| ProviderError::Environment(e.to_string()))?;
-            resp.json()
+                .map_err(|e| ProviderError::Environment(e.to_string()))?
+                .json()
                 .await
                 .map_err(|e| ProviderError::Observation(e.to_string()))
         })
@@ -317,16 +433,23 @@ impl EnvironmentProvider for ComposeProvider {
         body: serde_json::Value,
     ) -> Result<serde_json::Value, ProviderError> {
         let base = self.api_base(node)?.to_string();
-        let token = self.token(node)?;
+        let token = self.token(node);
         let http = self.http.clone();
         self.rt.block_on(async move {
-            let resp = http
-                .post(format!("{base}{path}"))
-                .bearer_auth(token)
-                .json(&body)
+            let mut req = http.post(format!("{base}{path}")).json(&body);
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            let resp = req
                 .send()
                 .await
                 .map_err(|e| ProviderError::Environment(e.to_string()))?;
+            if !resp.status().is_success() {
+                return Err(ProviderError::Environment(format!(
+                    "POST {path} -> {}",
+                    resp.status()
+                )));
+            }
             resp.json().await.or_else(|_| Ok(serde_json::json!({})))
         })
     }

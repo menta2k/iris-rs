@@ -158,7 +158,8 @@ mod tests {
         assert!(p.is_up());
         let id = p.inject("a@x", "b@y", "hi").unwrap();
         assert!(id.contains("b@y"));
-        p.force_failure(&FailureInjection::ForceRetry).unwrap();
+        p.force_failure(&FailureInjection::transient("b@y"))
+            .unwrap();
         p.apply_and_reload(0).unwrap();
         assert_eq!(p.reload_count(), 1);
         p.down().unwrap();

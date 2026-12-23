@@ -41,8 +41,8 @@ unit test first for every item that has logic.
 - [X] T011 Implement `src/observe.rs` pure parsers — kumod `/metrics` parse, log-tail scan, maildir file+mode read, webhook-capture decode, Valkey/PG read wrappers, `rendered_policy`+checksum, `wire_record` (EHLO/source/TLS) — unit test each pure parser first (data-model.md: **Observation**).
 - [X] T012 [P] Implement `src/dkim.rs` DKIM verify helper via `mail-auth`; unit test against a known signed sample + a generated test key (verifies pass, tampered body fails) (FR-009).
 - [X] T013 [P] Implement `src/diag.rs` `DiagnosticBundle` with **secret redaction**; unit test that a bundle built from policy/log/metrics containing a test secret emits none of it (FR-029, FR-031; data-model.md: **DiagnosticBundle**).
-- [ ] T014 Implement `ComposeProvider` in `src/provider/compose.rs`: standalone topology wrapping `tests/e2e-mail/docker-compose.mail.yml` + helper services (sink `POST /behavior`|`GET /messages`|`POST /reset`, injector, dns, rspamd, seed, logbridge); implement `up`/`down`/`inject`/`apply`/`reload`/`restart`/`force_failure` and all observation methods; advertise its `CapabilitySet` (FR-024, FR-026, FR-028; research D4). (Depends on T009–T011.)
-- [ ] T015 Implement the provider-contract conformance scenario `provider-contract` in `src/scenarios/provider_contract.rs` (up → inject → apply → force a bounce → read each advertised channel → down) and wire it into both test binaries; run it green against `ComposeProvider` (contracts/provider-contract.md §Conformance; SC-003). (Depends on T014.)
+- [X] T014 Implement `ComposeProvider` in `src/provider/compose.rs`: standalone topology wrapping `tests/e2e-mail/docker-compose.mail.yml` + helper services (sink `POST /behavior`|`GET /messages`|`POST /reset`, injector, dns, rspamd, seed, logbridge); implement `up`/`down`/`inject`/`apply`/`reload`/`restart`/`force_failure` and all observation methods; advertise its `CapabilitySet` (FR-024, FR-026, FR-028; research D4). (Depends on T009–T011.)
+- [X] T015 Implement the provider-contract conformance scenario `provider-contract` in `src/scenarios/provider_contract.rs` (up → inject → apply → force a bounce → read each advertised channel → down) and wire it into both test binaries; run it green against `ComposeProvider` (contracts/provider-contract.md §Conformance; SC-003). (Depends on T014.)
 
 **Checkpoint**: provider + registry + observation + diagnostics ready; scenarios can be added.
 
@@ -54,7 +54,7 @@ unit test first for every item that has logic.
 **Independent Test**: run the US1 tag group on a standalone compose env; all configured outbound
 behaviors observed on the wire or in server state.
 
-- [ ] T016 [US1] `config-load-checksum` in `src/scenarios/config_load_checksum.rs`: apply → kumod reloads with no error; loaded policy == preview checksum (FR-005). (Depends on T015.)
+- [X] T016 [US1] `config-load-checksum` in `src/scenarios/config_load_checksum.rs`: apply → kumod reloads with no error; loaded policy == preview checksum (FR-005). (Depends on T015.)
 - [ ] T017 [P] [US1] `listener-bind-tls-auth` in `src/scenarios/listener_bind_tls_auth.rs`: listener on bind/port + TLS mode; AUTH required when configured (FR-006).
 - [ ] T018 [P] [US1] `routing-egress-pin` in `src/scenarios/routing_egress_pin.rs`: matching mail egresses from configured source, non-matching does not (FR-007).
 - [ ] T019 [US1] `vmta-ehlo-proxy-tls` in `src/scenarios/vmta_ehlo_proxy_tls.rs`: EHLO identity on wire, TLS mode enforced, SOCKS proxy used (requires `SocksProxy`) (FR-008).
@@ -71,7 +71,7 @@ behaviors observed on the wire or in server state.
 **Independent Test**: run the US2 tag group; forced bounce ends in an SMTP-time rejection.
 
 - [ ] T022 [US2] `verp-rewrite` in `src/scenarios/verp_rewrite.rs`: return-path rewritten to `b+<hmac>.<msgid>@<bounce_domain>`; bounce domain accepted by the server (FR-011).
-- [ ] T023 [US2] `verp-bounce-suppress` in `src/scenarios/verp_bounce_suppress.rs`: force an async bounce (sink `/behavior`), confirm capture+correlation+auto-suppress (Valkey `suppress:` key), then a later send is rejected at SMTP time (FR-011, FR-017). (Depends on T023 shares no file; independent of T022.)
+- [X] T023 [US2] `verp-bounce-suppress` in `src/scenarios/verp_bounce_suppress.rs`: force an async bounce (sink `/behavior`), confirm capture+correlation+auto-suppress (Valkey `suppress:` key), then a later send is rejected at SMTP time (FR-011, FR-017). (Depends on T023 shares no file; independent of T022.)
 - [ ] T024 [US2] `bounce-rules-action` in `src/scenarios/bounce_rules_action.rs`: `5.1.1`→suppress vs `5.2.2`→retry per configured rules; read outcome from Postgres (FR-012).
 
 **Checkpoint**: US1 + US2 green — the highest-value correctness guarantees proven.
