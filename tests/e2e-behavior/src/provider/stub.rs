@@ -72,7 +72,13 @@ impl EnvironmentProvider for StubProvider {
         Ok(())
     }
 
-    fn inject(&self, _from: &str, to: &str, _body: &str) -> Result<String, ProviderError> {
+    fn inject(
+        &self,
+        _from: &str,
+        to: &str,
+        _headers: &[(&str, &str)],
+        _body: &str,
+    ) -> Result<String, ProviderError> {
         let id = format!("stub-msg-{to}");
         self.state.lock().unwrap().injected.push(id.clone());
         Ok(id)
@@ -156,7 +162,7 @@ mod tests {
         let p = StubProvider::new();
         p.up().unwrap();
         assert!(p.is_up());
-        let id = p.inject("a@x", "b@y", "hi").unwrap();
+        let id = p.inject("a@x", "b@y", &[], "hi").unwrap();
         assert!(id.contains("b@y"));
         p.force_failure(&FailureInjection::transient("b@y"))
             .unwrap();

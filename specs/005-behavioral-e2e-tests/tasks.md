@@ -56,7 +56,7 @@ behaviors observed on the wire or in server state.
 
 - [X] T016 [US1] `config-load-checksum` in `src/scenarios/config_load_checksum.rs`: apply → kumod reloads with no error; loaded policy == preview checksum (FR-005). (Depends on T015.)
 - [ ] T017 [P] [US1] `listener-bind-tls-auth` in `src/scenarios/listener_bind_tls_auth.rs`: listener on bind/port + TLS mode; AUTH required when configured (FR-006).
-- [ ] T018 [P] [US1] `routing-egress-pin` in `src/scenarios/routing_egress_pin.rs`: matching mail egresses from configured source, non-matching does not (FR-007).
+- [X] T018 [P] [US1] `routing-egress-pin` in `src/scenarios/routing_egress_pin.rs`: matching mail egresses from configured source, non-matching does not (FR-007).
 - [ ] T019 [US1] `vmta-ehlo-proxy-tls` in `src/scenarios/vmta_ehlo_proxy_tls.rs`: EHLO identity on wire, TLS mode enforced, SOCKS proxy used (requires `SocksProxy`) (FR-008).
 - [ ] T020 [US1] `dkim-sign-verify` in `src/scenarios/dkim_sign_verify.rs`: outbound signed with selector + signature verifies (via `src/dkim.rs`), publishing the test selector to the `dns` service; assert no private key in rendered policy (FR-009, FR-029). (Depends on T012.)
 - [ ] T021 [P] [US1] `per-domain-tls` in `src/scenarios/per_domain_tls.rs`: per-domain egress TLS policy enforced (FR-010).

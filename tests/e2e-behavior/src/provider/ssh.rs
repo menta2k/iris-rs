@@ -105,7 +105,13 @@ impl EnvironmentProvider for SshProvider {
     fn restart(&self, _node: usize) -> Result<(), ProviderError> {
         pending("restart")
     }
-    fn inject(&self, _from: &str, _to: &str, _body: &str) -> Result<String, ProviderError> {
+    fn inject(
+        &self,
+        _from: &str,
+        _to: &str,
+        _headers: &[(&str, &str)],
+        _body: &str,
+    ) -> Result<String, ProviderError> {
         pending("inject")
     }
     fn force_failure(&self, _f: &FailureInjection) -> Result<(), ProviderError> {

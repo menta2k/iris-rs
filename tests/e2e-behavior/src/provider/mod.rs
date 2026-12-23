@@ -42,6 +42,8 @@ pub enum Capability {
     FaultInjectHostDown,
     /// The TLS mode actually negotiated on the wire can be observed.
     TlsInspect,
+    /// The environment has VERP enabled (sender rewrite + bounce-domain capture active).
+    VerpEnabled,
 }
 
 impl Capability {
@@ -61,6 +63,7 @@ impl Capability {
             Capability::DnsControl => "dns-control",
             Capability::FaultInjectHostDown => "fault-inject-host-down",
             Capability::TlsInspect => "tls-inspect",
+            Capability::VerpEnabled => "verp-enabled",
         }
     }
 }
@@ -279,8 +282,15 @@ pub trait EnvironmentProvider: Send + Sync {
     /// Restart the kumod process on a node.
     fn restart(&self, node: usize) -> Result<(), ProviderError>;
 
-    /// Inject a message via SMTP; returns a message id handle.
-    fn inject(&self, from: &str, to: &str, body: &str) -> Result<String, ProviderError>;
+    /// Inject a message via SMTP with extra RFC822 headers; returns a message id handle
+    /// (the recipient, used to correlate with the sink's recorded messages).
+    fn inject(
+        &self,
+        from: &str,
+        to: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<String, ProviderError>;
 
     /// Inject a failure condition.
     fn force_failure(&self, f: &FailureInjection) -> Result<(), ProviderError>;

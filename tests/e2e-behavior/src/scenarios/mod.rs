@@ -64,7 +64,7 @@ fn provider_contract(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     let eps = p.endpoints().context("endpoints")?;
     anyhow::ensure!(!eps.iris_api.is_empty(), "no iris api endpoints");
     let id = p
-        .inject("probe@test.example", "sink@test.invalid", "probe\r\n")
+        .inject("probe@test.example", "sink@test.invalid", &[], "probe\r\n")
         .context("inject")?;
     anyhow::ensure!(!id.is_empty(), "inject returned empty id");
     p.force_failure(&FailureInjection::transient("sink@test.invalid"))
@@ -156,7 +156,7 @@ fn verp_bounce_suppress(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     let to = format!("bounce-{nonce}@sink.test");
     // Program the sink to hard-reject this recipient at RCPT (permanent bounce).
     p.force_failure(&FailureInjection::permanent_bounce(&to, "5.1.1"))?;
-    p.inject("sender@sender.test", &to, "VERP bounce test\r\n")?;
+    p.inject("sender@sender.test", &to, &[], "VERP bounce test\r\n")?;
     // Poll the suppression cache (bounce ingestion is asynchronous).
     let key = format!("suppress:{to}");
     for _ in 0..30 {
@@ -190,12 +190,71 @@ macro_rules! pending_scenario {
 }
 
 pending_scenario!(listener_bind_tls_auth, "listener-bind-tls-auth");
-pending_scenario!(routing_egress_pin, "routing-egress-pin");
 pending_scenario!(vmta_ehlo_proxy_tls, "vmta-ehlo-proxy-tls");
 pending_scenario!(dkim_sign_verify, "dkim-sign-verify");
 pending_scenario!(per_domain_tls, "per-domain-tls");
-pending_scenario!(verp_rewrite, "verp-rewrite");
 pending_scenario!(bounce_rules_action, "bounce-rules-action");
+
+/// routing-egress-pin (FR-007): a message of a given mail class egresses via the VMTA the
+/// configured routing pins it to. Observed through the EHLO identity the sink records on the
+/// wire (the egress/VMTA oracle), e.g. a transactional message uses `v-transactional`.
+fn routing_egress_pin(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    p.apply_and_reload(0)?;
+    let to = "routing-probe@sink.test";
+    let want = std::env::var("E2E_TRANSACTIONAL_EHLO")
+        .unwrap_or_else(|_| "v-transactional.egress.test".to_string());
+    p.inject(
+        "sender@sender.test",
+        to,
+        &[("X-Mail-Class", "transactional")],
+        "routing pin test\r\n",
+    )?;
+    // Delivery to the sink is asynchronous; poll the recorded wire record.
+    for _ in 0..30 {
+        match p.observe(&ObserveQuery::Wire {
+            message_id: to.into(),
+        }) {
+            Ok(Observation::WireRecord { ehlo, .. }) => {
+                let ehlo = ehlo.unwrap_or_default();
+                anyhow::ensure!(
+                    ehlo == want,
+                    "transactional mail egressed via EHLO {ehlo:?}, expected {want:?}"
+                );
+                return Ok(());
+            }
+            _ => std::thread::sleep(std::time::Duration::from_secs(1)),
+        }
+    }
+    bail!("no sink wire record for {to} within 30s")
+}
+
+/// verp-rewrite (FR-011): with VERP enabled, the envelope return-path kumod presents on the
+/// wire is rewritten to `b+<hmac>.<msgid>@<bounce_domain>`. Requires a VERP-enabled stack
+/// (Capability::VerpEnabled), so it skips on a stack without VERP rather than false-failing.
+fn verp_rewrite(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    p.apply_and_reload(0)?;
+    let to = "verp-probe@sink.test";
+    p.inject("sender@sender.test", to, &[], "verp rewrite test\r\n")?;
+    for _ in 0..30 {
+        if let Ok(Observation::WireRecord { mail_from, .. }) = p.observe(&ObserveQuery::Wire {
+            message_id: to.into(),
+        }) {
+            let mf = mail_from.unwrap_or_default();
+            // VERP shape: b+<hex-hmac>.<msgid>@<bounce-domain>
+            anyhow::ensure!(
+                mf.starts_with("b+") && mf.contains('.') && mf.contains('@'),
+                "return-path {mf:?} is not a VERP bounce address (b+<hmac>.<msgid>@<domain>)"
+            );
+            anyhow::ensure!(
+                mf != "sender@sender.test",
+                "return-path was not rewritten (still the original sender)"
+            );
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    bail!("no sink wire record for {to} within 30s")
+}
 pending_scenario!(inbound_maildir, "inbound-maildir");
 pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
 pending_scenario!(rspamd_enrich, "rspamd-enrich");
@@ -277,7 +336,7 @@ pub fn all() -> Vec<Scenario> {
             id: "verp-rewrite",
             title: "Return-path rewritten to VERP bounce address",
             tags: live(Story::Us2),
-            required: req(&[Capability::TlsInspect]),
+            required: req(&[Capability::TlsInspect, Capability::VerpEnabled]),
             run: verp_rewrite,
         },
         Scenario {

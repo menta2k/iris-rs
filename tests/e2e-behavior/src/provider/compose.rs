@@ -78,6 +78,11 @@ impl ComposeProvider {
                 .with(Capability::MultiNode)
                 .with(Capability::FaultInjectHostDown);
         }
+        // VERP is opt-in: only advertise it when the stack was brought up with it enabled
+        // (IRIS_VERP_* env on the iris container), signalled to the harness via E2E_VERP.
+        if std::env::var("E2E_VERP").is_ok() {
+            caps = caps.with(Capability::VerpEnabled);
+        }
 
         let rt = Runtime::new().map_err(|e| ProviderError::Environment(e.to_string()))?;
         let http = Client::builder()
@@ -186,7 +191,13 @@ impl ComposeProvider {
     }
 
     /// Minimal SMTP submission over a plain TCP connection (real traffic to kumod :2525).
-    fn smtp_submit(&self, from: &str, to: &str, body: &str) -> Result<(), ProviderError> {
+    fn smtp_submit(
+        &self,
+        from: &str,
+        to: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<(), ProviderError> {
         let stream = TcpStream::connect(&self.endpoints.smtp_inject)
             .map_err(|e| ProviderError::Environment(format!("smtp connect: {e}")))?;
         stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
@@ -220,10 +231,11 @@ impl ComposeProvider {
         expect(&mut reader, &mut line)?;
         send(&mut writer, "DATA")?;
         expect(&mut reader, &mut line)?;
-        let data = format!(
-            "From: <{from}>\r\nTo: <{to}>\r\nSubject: e2e\r\n\r\n{}\r\n.",
-            body.replace("\r\n.", "\r\n..")
-        );
+        let mut hdrs = format!("From: <{from}>\r\nTo: <{to}>\r\nSubject: e2e\r\n");
+        for (k, v) in headers {
+            hdrs.push_str(&format!("{k}: {v}\r\n"));
+        }
+        let data = format!("{hdrs}\r\n{}\r\n.", body.replace("\r\n.", "\r\n.."));
         send(&mut writer, &data)?;
         expect(&mut reader, &mut line)?; // 250 queued
         send(&mut writer, "QUIT")?;
@@ -286,8 +298,14 @@ impl EnvironmentProvider for ComposeProvider {
         Ok(())
     }
 
-    fn inject(&self, from: &str, to: &str, body: &str) -> Result<String, ProviderError> {
-        self.smtp_submit(from, to, body)?;
+    fn inject(
+        &self,
+        from: &str,
+        to: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<String, ProviderError> {
+        self.smtp_submit(from, to, headers, body)?;
         // Correlation handle is the recipient (the sink records messages keyed by rcpts).
         Ok(to.to_string())
     }
