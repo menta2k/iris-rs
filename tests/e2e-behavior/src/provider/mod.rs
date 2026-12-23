@@ -1,0 +1,392 @@
+//! Environment provider abstraction (spec 005, data-model.md + contracts/provider-contract.md).
+//!
+//! A provider knows how to bring an iris+kumod environment up, inject traffic, force
+//! failures, and read side effects. Scenarios depend only on this trait, never on docker
+//! or SSH directly (FR-024, FR-025, FR-026). Methods are synchronous; async implementations
+//! block on their own runtime so `libtest-mimic` trial functions stay sync.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+pub mod compose;
+pub mod ssh;
+pub mod stub;
+
+/// A discrete capability a provider may or may not offer. A scenario lists the capabilities
+/// it needs; the runner skips (never fails) a scenario whose capabilities are absent (FR-027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Capability {
+    /// A real kumod process is present and reloadable (not just rendered policy).
+    RealKumod,
+    /// More than one node (cluster pass).
+    MultiNode,
+    /// A SOCKS5 proxy egress path is available.
+    SocksProxy,
+    /// An rspamd scanner is reachable and can be made unreachable.
+    Rspamd,
+    /// Maildir files can be read back from the delivery host.
+    MaildirRead,
+    /// A webhook receiver captures inbound webhook deliveries.
+    WebhookReceiver,
+    /// Valkey/Redis keys can be read (suppression, dedup).
+    ValkeyRead,
+    /// Postgres rows can be read (bounce outcomes, config_state).
+    PostgresRead,
+    /// kumod `/metrics` is scrapeable.
+    MetricsRead,
+    /// kumod logs can be tailed.
+    LogRead,
+    /// DNS entries (e.g. a DKIM selector TXT) can be published for verification.
+    DnsControl,
+    /// A dependency host (e.g. Postgres) can be forced down and restored.
+    FaultInjectHostDown,
+    /// The TLS mode actually negotiated on the wire can be observed.
+    TlsInspect,
+}
+
+impl Capability {
+    /// Stable lowercase token used in scenario tags and skip messages.
+    pub fn token(self) -> &'static str {
+        match self {
+            Capability::RealKumod => "real-kumod",
+            Capability::MultiNode => "multi-node",
+            Capability::SocksProxy => "socks-proxy",
+            Capability::Rspamd => "rspamd",
+            Capability::MaildirRead => "maildir-read",
+            Capability::WebhookReceiver => "webhook-receiver",
+            Capability::ValkeyRead => "valkey-read",
+            Capability::PostgresRead => "postgres-read",
+            Capability::MetricsRead => "metrics-read",
+            Capability::LogRead => "log-read",
+            Capability::DnsControl => "dns-control",
+            Capability::FaultInjectHostDown => "fault-inject-host-down",
+            Capability::TlsInspect => "tls-inspect",
+        }
+    }
+}
+
+impl fmt::Display for Capability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.token())
+    }
+}
+
+/// A set of capabilities a provider advertises, or a scenario requires.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CapabilitySet(BTreeSet<Capability>);
+
+impl CapabilitySet {
+    pub fn new() -> Self {
+        Self(BTreeSet::new())
+    }
+
+    pub fn with(mut self, cap: Capability) -> Self {
+        self.0.insert(cap);
+        self
+    }
+
+    pub fn contains(&self, cap: Capability) -> bool {
+        self.0.contains(&cap)
+    }
+
+    /// Does this set satisfy every capability in `required`?
+    pub fn satisfies(&self, required: &[Capability]) -> bool {
+        required.iter().all(|c| self.0.contains(c))
+    }
+
+    /// The capabilities in `required` that this set is missing (sorted, deduped).
+    pub fn missing(&self, required: &[Capability]) -> Vec<Capability> {
+        let mut m: Vec<Capability> = required
+            .iter()
+            .copied()
+            .filter(|c| !self.0.contains(c))
+            .collect();
+        m.sort();
+        m.dedup();
+        m
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromIterator<Capability> for CapabilitySet {
+    fn from_iter<I: IntoIterator<Item = Capability>>(iter: I) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+/// Errors a provider operation can return.
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    /// The operation needs a capability this provider does not offer; the runner turns this
+    /// into a scenario skip, never a failure (FR-027).
+    #[error("capability absent: {0}")]
+    CapabilityAbsent(Capability),
+    /// The environment could not be brought up / torn down / driven.
+    #[error("environment error: {0}")]
+    Environment(String),
+    /// An observation could not be read although the capability is present.
+    #[error("observation error: {0}")]
+    Observation(String),
+}
+
+/// Network endpoints a running environment exposes. One entry per node (index 0 = node 1).
+#[derive(Debug, Clone)]
+pub struct Endpoints {
+    /// iris REST API base URLs, one per node (e.g. `http://127.0.0.1:8092/api/v1`).
+    pub iris_api: Vec<String>,
+    /// SMTP injection endpoint `host:port`.
+    pub smtp_inject: String,
+    /// HTTP injection endpoint (message submission over HTTP), if any.
+    pub http_inject: Option<String>,
+}
+
+/// A side effect a scenario reads back from the environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Observation {
+    /// kumod `/metrics` sample: label → value (parsed, selected keys).
+    Metric { name: String, value: i64 },
+    /// A substring was (or was not) found in kumod logs.
+    LogMatch { pattern: String, found: bool },
+    /// A maildir file: its templated path and octal mode (e.g. 0o600).
+    MaildirFile { path: String, mode: u32 },
+    /// A captured webhook delivery: header map (lowercased) + body length.
+    Webhook {
+        signature_valid: bool,
+        body_len: usize,
+    },
+    /// A Valkey key's presence and (optional) value.
+    ValkeyKey { key: String, present: bool },
+    /// A Postgres scalar read.
+    PostgresScalar { column: String, value: String },
+    /// The policy kumod actually loaded, as a checksum.
+    LoadedPolicyChecksum(String),
+    /// A single delivered message's observed wire facts.
+    WireRecord {
+        ehlo: Option<String>,
+        source_ip: Option<String>,
+        tls: Option<String>,
+    },
+}
+
+/// A failure the scenario asks the provider to inject (data-model.md: FailureInjection).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FailureInjection {
+    /// Force the SMTP sink to reject at RCPT with the given enhanced status (e.g. "5.1.1").
+    ForceRcptReject { enhanced_status: String },
+    /// Force the SMTP sink to reject at DATA (e.g. to drive an async bounce).
+    ForceDataReject { enhanced_status: String },
+    /// Make a delivery transiently fail so the message retries (stays queued).
+    ForceRetry,
+    /// Make the rspamd scanner unreachable (fail-open test).
+    ScannerDown,
+    /// Take a dependency host down (requires FaultInjectHostDown).
+    PostgresDown,
+}
+
+impl FailureInjection {
+    /// Validate shape (data-model.md). Reserved status strings must be enhanced codes;
+    /// PostgresDown requires the FaultInjectHostDown capability (checked by the runner too).
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            FailureInjection::ForceRcptReject { enhanced_status }
+            | FailureInjection::ForceDataReject { enhanced_status } => {
+                if is_enhanced_status(enhanced_status) {
+                    Ok(())
+                } else {
+                    Err(format!("not an enhanced status code: {enhanced_status:?}"))
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The capability this injection requires, if any.
+    pub fn required_capability(&self) -> Option<Capability> {
+        match self {
+            FailureInjection::PostgresDown => Some(Capability::FaultInjectHostDown),
+            FailureInjection::ScannerDown => Some(Capability::Rspamd),
+            _ => None,
+        }
+    }
+}
+
+/// An enhanced SMTP status code is `class.subject.detail`, class in 2/4/5.
+fn is_enhanced_status(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('.').collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    if !matches!(parts[0], "2" | "4" | "5") {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The provider contract (contracts/provider-contract.md). Synchronous surface; async
+/// implementations block internally so trial functions stay sync.
+pub trait EnvironmentProvider: Send + Sync {
+    /// Capabilities this provider offers in its current topology.
+    fn capabilities(&self) -> CapabilitySet;
+
+    /// Bring the environment up and return its endpoints.
+    fn up(&self) -> Result<Endpoints, ProviderError>;
+
+    /// Tear the environment down (idempotent; also called on drop by the runner).
+    fn down(&self) -> Result<(), ProviderError>;
+
+    /// Apply the pending iris config and wait for kumod to reload.
+    fn apply_and_reload(&self, node: usize) -> Result<(), ProviderError>;
+
+    /// Restart the kumod process on a node.
+    fn restart(&self, node: usize) -> Result<(), ProviderError>;
+
+    /// Inject a message via SMTP; returns a message id handle.
+    fn inject(&self, from: &str, to: &str, body: &str) -> Result<String, ProviderError>;
+
+    /// Inject a failure condition.
+    fn force_failure(&self, f: &FailureInjection) -> Result<(), ProviderError>;
+
+    /// Read an observation of the given kind. Returns `CapabilityAbsent` to request a skip.
+    fn observe(&self, query: &ObserveQuery) -> Result<Observation, ProviderError>;
+
+    /// Endpoints of the running environment (valid after `up`).
+    fn endpoints(&self) -> Result<Endpoints, ProviderError>;
+
+    /// GET an iris API path (relative to the node's API base) and parse JSON.
+    fn iris_get(&self, node: usize, path: &str) -> Result<serde_json::Value, ProviderError>;
+
+    /// POST JSON to an iris API path and parse the JSON reply.
+    fn iris_post(
+        &self,
+        node: usize,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, ProviderError>;
+}
+
+/// What to observe. Each maps to one `Observation` variant and one capability.
+#[derive(Debug, Clone)]
+pub enum ObserveQuery {
+    Metric {
+        name: String,
+    },
+    Log {
+        pattern: String,
+    },
+    Maildir {
+        message_id: String,
+    },
+    Webhook {
+        message_id: String,
+        secret: Option<String>,
+    },
+    ValkeyKey {
+        key: String,
+    },
+    PostgresScalar {
+        sql: String,
+        column: String,
+    },
+    LoadedPolicyChecksum {
+        node: usize,
+    },
+    Wire {
+        message_id: String,
+    },
+}
+
+impl ObserveQuery {
+    /// The capability this query requires.
+    pub fn required_capability(&self) -> Capability {
+        match self {
+            ObserveQuery::Metric { .. } => Capability::MetricsRead,
+            ObserveQuery::Log { .. } => Capability::LogRead,
+            ObserveQuery::Maildir { .. } => Capability::MaildirRead,
+            ObserveQuery::Webhook { .. } => Capability::WebhookReceiver,
+            ObserveQuery::ValkeyKey { .. } => Capability::ValkeyRead,
+            ObserveQuery::PostgresScalar { .. } => Capability::PostgresRead,
+            ObserveQuery::LoadedPolicyChecksum { .. } => Capability::RealKumod,
+            ObserveQuery::Wire { .. } => Capability::TlsInspect,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capability_set_satisfies_and_missing() {
+        let have = CapabilitySet::new()
+            .with(Capability::RealKumod)
+            .with(Capability::MetricsRead);
+        assert!(have.satisfies(&[Capability::RealKumod]));
+        assert!(!have.satisfies(&[Capability::RealKumod, Capability::SocksProxy]));
+        assert_eq!(
+            have.missing(&[Capability::SocksProxy, Capability::RealKumod]),
+            vec![Capability::SocksProxy]
+        );
+    }
+
+    #[test]
+    fn capability_set_dedups() {
+        let s: CapabilitySet = [Capability::RealKumod, Capability::RealKumod]
+            .into_iter()
+            .collect();
+        assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn enhanced_status_validation() {
+        assert!(is_enhanced_status("5.1.1"));
+        assert!(is_enhanced_status("2.0.0"));
+        assert!(!is_enhanced_status("550"));
+        assert!(!is_enhanced_status("5.1"));
+        assert!(!is_enhanced_status("9.1.1"));
+        assert!(!is_enhanced_status("5.a.1"));
+    }
+
+    #[test]
+    fn failure_injection_validation() {
+        assert!(FailureInjection::ForceRcptReject {
+            enhanced_status: "5.1.1".into()
+        }
+        .validate()
+        .is_ok());
+        assert!(FailureInjection::ForceDataReject {
+            enhanced_status: "550".into()
+        }
+        .validate()
+        .is_err());
+        assert!(FailureInjection::ForceRetry.validate().is_ok());
+    }
+
+    #[test]
+    fn failure_injection_required_capability() {
+        assert_eq!(
+            FailureInjection::PostgresDown.required_capability(),
+            Some(Capability::FaultInjectHostDown)
+        );
+        assert_eq!(FailureInjection::ForceRetry.required_capability(), None);
+    }
+
+    #[test]
+    fn observe_query_capability_mapping() {
+        assert_eq!(
+            ObserveQuery::Maildir {
+                message_id: "x".into()
+            }
+            .required_capability(),
+            Capability::MaildirRead
+        );
+    }
+}

@@ -1,0 +1,405 @@
+//! Scenario registry (spec 005 contracts/scenario-catalog.md). Each scenario is a function
+//! `fn(&dyn EnvironmentProvider) -> anyhow::Result<()>` plus a tagged `Scenario` descriptor
+//! assembled in [`all`]. CI-safe meta scenarios run against any provider (including the stub);
+//! live scenarios require `RealKumod` (+ more) and are skipped when those capabilities are
+//! absent (FR-027).
+//!
+//! NOTE: scenarios are grouped in this module by user story for brevity; each remains an
+//! independently named/filterable descriptor (its `id`), which is what tag selection needs.
+
+use anyhow::{bail, Context};
+
+use crate::provider::{
+    Capability, CapabilitySet, EnvironmentProvider, FailureInjection, Observation, ObserveQuery,
+};
+use crate::registry::{Liveness, Pass, Scenario, Story, Tags};
+
+const LIVE_US1: Tags = Tags {
+    pass: Pass::Standalone,
+    liveness: Liveness::Live,
+    story: Story::Us1,
+};
+const fn live(story: Story) -> Tags {
+    Tags {
+        pass: Pass::Standalone,
+        liveness: Liveness::Live,
+        story,
+    }
+}
+const fn cluster(story: Story) -> Tags {
+    Tags {
+        pass: Pass::Cluster,
+        liveness: Liveness::Live,
+        story,
+    }
+}
+const fn ci_safe(story: Story) -> Tags {
+    Tags {
+        pass: Pass::Standalone,
+        liveness: Liveness::CiSafe,
+        story,
+    }
+}
+
+/// Standalone capability baseline a live standalone scenario needs.
+fn req(extra: &[Capability]) -> Vec<Capability> {
+    let mut v = vec![Capability::RealKumod];
+    v.extend_from_slice(extra);
+    v
+}
+fn req_cluster(extra: &[Capability]) -> Vec<Capability> {
+    let mut v = vec![Capability::RealKumod, Capability::MultiNode];
+    v.extend_from_slice(extra);
+    v
+}
+
+// ---------------------------------------------------------------------------
+// Meta / CI-safe scenarios
+// ---------------------------------------------------------------------------
+
+/// provider-contract: exercise the whole contract surface against the active provider
+/// (contracts/provider-contract.md §Conformance). Runs against any provider, stub included.
+fn provider_contract(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    p.up().context("up")?;
+    let eps = p.endpoints().context("endpoints")?;
+    anyhow::ensure!(!eps.iris_api.is_empty(), "no iris api endpoints");
+    let id = p
+        .inject("probe@test.example", "sink@test.invalid", "probe\r\n")
+        .context("inject")?;
+    anyhow::ensure!(!id.is_empty(), "inject returned empty id");
+    p.force_failure(&FailureInjection::ForceRetry)
+        .context("force_failure")?;
+    // A capability-absent observation must be an error the runner can treat as skip, not a panic.
+    let _ = p.observe(&ObserveQuery::Metric {
+        name: "noop".into(),
+    });
+    p.down().context("down")?;
+    Ok(())
+}
+
+/// capability-skip: prove per-scenario skip-with-reason (FR-027, SC-004) using a reduced
+/// stub provider. Pure runner logic, no infra.
+fn capability_skip(_p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use crate::registry::{select, Selection};
+    let reduced = CapabilitySet::new().with(Capability::RealKumod);
+    let needs_proxy = Scenario {
+        id: "needs-proxy-probe",
+        title: "probe",
+        tags: LIVE_US1,
+        required: vec![Capability::RealKumod, Capability::SocksProxy],
+        run: |_p| Ok(()),
+    };
+    match select(&reduced, &needs_proxy) {
+        Selection::Skipped(reason) => {
+            anyhow::ensure!(
+                reason.contains("socks-proxy"),
+                "skip reason missing capability: {reason}"
+            );
+        }
+        Selection::Selected => bail!("expected skip when SocksProxy absent"),
+    }
+    // And a scenario whose needs are met is selected.
+    let met = Scenario {
+        id: "met-probe",
+        title: "probe",
+        tags: LIVE_US1,
+        required: vec![Capability::RealKumod],
+        run: |_p| Ok(()),
+    };
+    anyhow::ensure!(
+        select(&reduced, &met) == Selection::Selected,
+        "should select when satisfied"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// US1 — standalone outbound
+// ---------------------------------------------------------------------------
+
+/// config-load-checksum (FR-005): after apply the loaded policy matches the preview checksum.
+fn config_load_checksum(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    p.apply_and_reload(0).context("apply_and_reload")?;
+    let preview = p.iris_get(0, "/config/preview").context("preview")?;
+    let want = preview
+        .get("checksum")
+        .and_then(|c| c.as_str())
+        .context("preview missing checksum")?;
+    anyhow::ensure!(!want.is_empty(), "preview checksum empty");
+    let Observation::LoadedPolicyChecksum(loaded) =
+        p.observe(&ObserveQuery::LoadedPolicyChecksum { node: 0 })?
+    else {
+        bail!("unexpected observation kind");
+    };
+    anyhow::ensure!(
+        loaded == want,
+        "loaded policy checksum {loaded} != preview {want}"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// US2 — bounce -> suppression
+// ---------------------------------------------------------------------------
+
+/// verp-bounce-suppress (FR-011, FR-017): a forced async bounce auto-suppresses the recipient.
+fn verp_bounce_suppress(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    p.apply_and_reload(0)?;
+    p.force_failure(&FailureInjection::ForceDataReject {
+        enhanced_status: "5.1.1".into(),
+    })?;
+    let to = "bounce-victim@test.invalid";
+    p.inject("sender@test.example", to, "subject: x\r\n\r\nbody\r\n")?;
+    // The provider correlates the bounce and writes a suppression key; read it back.
+    let obs = p.observe(&ObserveQuery::ValkeyKey {
+        key: format!("suppress:{to}"),
+    })?;
+    match obs {
+        Observation::ValkeyKey { present, .. } => {
+            anyhow::ensure!(present, "recipient was not auto-suppressed after bounce")
+        }
+        other => bail!("unexpected observation {other:?}"),
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Pending live scenarios (registered + tagged; bodies to be completed against live infra).
+// They fail loudly if run live, never false-pass; they are skipped against the stub.
+// ---------------------------------------------------------------------------
+
+fn pending(p: &dyn EnvironmentProvider, what: &str) -> anyhow::Result<()> {
+    // Touch the provider so the signature is used, then report the gap explicitly.
+    let _ = p.endpoints();
+    bail!("scenario '{what}' body pending live-infra implementation (see tasks.md)")
+}
+
+macro_rules! pending_scenario {
+    ($name:ident, $what:literal) => {
+        fn $name(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+            pending(p, $what)
+        }
+    };
+}
+
+pending_scenario!(listener_bind_tls_auth, "listener-bind-tls-auth");
+pending_scenario!(routing_egress_pin, "routing-egress-pin");
+pending_scenario!(vmta_ehlo_proxy_tls, "vmta-ehlo-proxy-tls");
+pending_scenario!(dkim_sign_verify, "dkim-sign-verify");
+pending_scenario!(per_domain_tls, "per-domain-tls");
+pending_scenario!(verp_rewrite, "verp-rewrite");
+pending_scenario!(bounce_rules_action, "bounce-rules-action");
+pending_scenario!(inbound_maildir, "inbound-maildir");
+pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
+pending_scenario!(rspamd_enrich, "rspamd-enrich");
+pending_scenario!(rspamd_fail_open, "rspamd-fail-open");
+pending_scenario!(reload_no_drop, "reload-no-drop");
+pending_scenario!(restart_reapply, "restart-reapply");
+pending_scenario!(cluster_config_propagation, "cluster-config-propagation");
+pending_scenario!(
+    cluster_secret_materialization,
+    "cluster-secret-materialization"
+);
+pending_scenario!(cluster_aggregate_throttle, "cluster-aggregate-throttle");
+pending_scenario!(cluster_source_pinning, "cluster-source-pinning");
+pending_scenario!(cluster_degraded_gating, "cluster-degraded-gating");
+
+/// The full tagged registry.
+pub fn all() -> Vec<Scenario> {
+    vec![
+        // Meta / CI-safe
+        Scenario {
+            id: "provider-contract",
+            title: "Provider honors the contract (up/inject/force/observe/down)",
+            tags: ci_safe(Story::Meta),
+            required: vec![],
+            run: provider_contract,
+        },
+        Scenario {
+            id: "capability-skip",
+            title: "Per-scenario skip-with-reason when a capability is absent",
+            tags: ci_safe(Story::Us5),
+            required: vec![],
+            run: capability_skip,
+        },
+        // US1
+        Scenario {
+            id: "config-load-checksum",
+            title: "Loaded policy matches preview checksum after apply",
+            tags: LIVE_US1,
+            required: req(&[]),
+            run: config_load_checksum,
+        },
+        Scenario {
+            id: "listener-bind-tls-auth",
+            title: "Listener binds with configured TLS mode and AUTH",
+            tags: LIVE_US1,
+            required: req(&[Capability::TlsInspect]),
+            run: listener_bind_tls_auth,
+        },
+        Scenario {
+            id: "routing-egress-pin",
+            title: "Mail pinned to the configured egress source",
+            tags: LIVE_US1,
+            required: req(&[Capability::TlsInspect]),
+            run: routing_egress_pin,
+        },
+        Scenario {
+            id: "vmta-ehlo-proxy-tls",
+            title: "EHLO identity, SOCKS proxy, and TLS mode enforced",
+            tags: LIVE_US1,
+            required: req(&[Capability::SocksProxy, Capability::TlsInspect]),
+            run: vmta_ehlo_proxy_tls,
+        },
+        Scenario {
+            id: "dkim-sign-verify",
+            title: "Outbound DKIM signature verifies; key never in policy",
+            tags: LIVE_US1,
+            required: req(&[Capability::DnsControl]),
+            run: dkim_sign_verify,
+        },
+        Scenario {
+            id: "per-domain-tls",
+            title: "Per-domain egress TLS policy enforced",
+            tags: LIVE_US1,
+            required: req(&[Capability::TlsInspect]),
+            run: per_domain_tls,
+        },
+        // US2
+        Scenario {
+            id: "verp-rewrite",
+            title: "Return-path rewritten to VERP bounce address",
+            tags: live(Story::Us2),
+            required: req(&[Capability::TlsInspect]),
+            run: verp_rewrite,
+        },
+        Scenario {
+            id: "verp-bounce-suppress",
+            title: "Forced bounce auto-suppresses recipient; SMTP-time reject",
+            tags: live(Story::Us2),
+            required: req(&[Capability::ValkeyRead]),
+            run: verp_bounce_suppress,
+        },
+        Scenario {
+            id: "bounce-rules-action",
+            title: "Bounce classification maps to suppress vs retry",
+            tags: live(Story::Us2),
+            required: req(&[Capability::PostgresRead]),
+            run: bounce_rules_action,
+        },
+        // US3
+        Scenario {
+            id: "inbound-maildir",
+            title: "Maildir delivery writes templated path with secure modes",
+            tags: live(Story::Us3),
+            required: req(&[Capability::MaildirRead]),
+            run: inbound_maildir,
+        },
+        Scenario {
+            id: "inbound-webhook-signed",
+            title: "Webhook delivery is signed and retried on non-2xx",
+            tags: live(Story::Us3),
+            required: req(&[Capability::WebhookReceiver]),
+            run: inbound_webhook_signed,
+        },
+        Scenario {
+            id: "rspamd-enrich",
+            title: "Spam headers added per verdict and route mode",
+            tags: live(Story::Us3),
+            required: req(&[Capability::Rspamd]),
+            run: rspamd_enrich,
+        },
+        Scenario {
+            id: "rspamd-fail-open",
+            title: "Scanner down: mail never blocked (fail-open)",
+            tags: live(Story::Us3),
+            required: req(&[Capability::Rspamd]),
+            run: rspamd_fail_open,
+        },
+        // US4
+        Scenario {
+            id: "reload-no-drop",
+            title: "Reload does not drop in-flight sessions",
+            tags: live(Story::Us4),
+            required: req(&[]),
+            run: reload_no_drop,
+        },
+        Scenario {
+            id: "restart-reapply",
+            title: "Restart returns on new config with no policy error",
+            tags: live(Story::Us4),
+            required: req(&[]),
+            run: restart_reapply,
+        },
+        // US6 (cluster)
+        Scenario {
+            id: "cluster-config-propagation",
+            title: "Config change on one node adopted by all",
+            tags: cluster(Story::Us6),
+            required: req_cluster(&[]),
+            run: cluster_config_propagation,
+        },
+        Scenario {
+            id: "cluster-secret-materialization",
+            title: "Per-node 0600 secrets; snapshot has no plaintext",
+            tags: cluster(Story::Us6),
+            required: req_cluster(&[]),
+            run: cluster_secret_materialization,
+        },
+        // US7 (cluster)
+        Scenario {
+            id: "cluster-aggregate-throttle",
+            title: "Per-domain limit caps aggregate rate across nodes",
+            tags: cluster(Story::Us7),
+            required: req_cluster(&[Capability::MetricsRead]),
+            run: cluster_aggregate_throttle,
+        },
+        Scenario {
+            id: "cluster-source-pinning",
+            title: "One message stays on one source across retries",
+            tags: cluster(Story::Us7),
+            required: req_cluster(&[Capability::TlsInspect]),
+            run: cluster_source_pinning,
+        },
+        // US8 (cluster)
+        Scenario {
+            id: "cluster-degraded-gating",
+            title: "Config writes gated when Postgres down; reconcile on return",
+            tags: cluster(Story::Us8),
+            required: req_cluster(&[Capability::FaultInjectHostDown]),
+            run: cluster_degraded_gating,
+        },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::stub::StubProvider;
+    use crate::registry::validate_registry;
+
+    #[test]
+    fn registry_is_valid() {
+        let scenarios = all();
+        validate_registry(&scenarios).expect("registry must validate");
+        assert!(scenarios.len() >= 20, "expected the full catalog");
+    }
+
+    #[test]
+    fn provider_contract_passes_against_stub() {
+        let p = StubProvider::new();
+        provider_contract(&p).expect("contract must pass against stub");
+    }
+
+    #[test]
+    fn capability_skip_scenario_passes() {
+        let p = StubProvider::new();
+        capability_skip(&p).expect("capability-skip must pass");
+    }
+
+    #[test]
+    fn ids_match_catalog_count() {
+        // 2 meta + 6 US1 + 3 US2 + 4 US3 + 2 US4 + 2 US6 + 2 US7 + 1 US8 = 22
+        assert_eq!(all().len(), 22);
+    }
+}

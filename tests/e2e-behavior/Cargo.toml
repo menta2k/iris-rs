@@ -1,0 +1,40 @@
+[package]
+name = "e2e-behavior"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lints]
+workspace = true
+
+# Behavioral e2e harness for spec 005. The library holds the provider abstraction,
+# scenario registry, observation/DKIM/diagnostics helpers (all unit-testable without
+# live infra). The `standalone` and `cluster` test targets are libtest-mimic runners
+# whose live scenarios are capability-gated and skip when their infra is absent.
+
+[lib]
+name = "e2e_behavior"
+path = "src/lib.rs"
+
+[[test]]
+name = "standalone"
+path = "tests/standalone.rs"
+harness = false
+
+[[test]]
+name = "cluster"
+path = "tests/cluster.rs"
+harness = false
+
+[dependencies]
+tokio = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+sha2 = { workspace = true }
+hmac = { workspace = true }
+base64 = { workspace = true }
+# Crate-local (not in workspace.dependencies):
+libtest-mimic = "0.8"
