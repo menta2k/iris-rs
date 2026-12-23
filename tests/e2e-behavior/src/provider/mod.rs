@@ -374,6 +374,13 @@ pub trait EnvironmentProvider: Send + Sync {
         path: &str,
         body: serde_json::Value,
     ) -> Result<serde_json::Value, ProviderError>;
+
+    /// Capture a diagnostic bundle (loaded policy + kumod log + metrics, secrets redacted)
+    /// for a failed scenario, rendered as text (FR-031). The default is `None` — providers
+    /// without a live environment (the stub) have nothing to capture; live providers override.
+    fn capture_diagnostics(&self, _scenario_id: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What to observe. Each maps to one `Observation` variant and one capability.

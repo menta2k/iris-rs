@@ -59,8 +59,18 @@ pub fn run_pass(pass: Pass) -> ! {
         let kind = s.tags.tokens().join(",");
         let p = provider.clone();
         let runf = s.run;
+        let sid = s.id;
         let mut trial = Trial::test(s.id, move || {
-            runf(&*p).map_err(|e| Failed::from(format!("{e:#}")))
+            runf(&*p).map_err(|e| {
+                // On a behavioral failure, attach a diagnostic bundle (loaded policy, kumod
+                // log, metrics; secrets redacted) so the failure is self-diagnosing (FR-031).
+                let mut msg = format!("{e:#}");
+                if let Some(bundle) = p.capture_diagnostics(sid) {
+                    msg.push_str("\n\n");
+                    msg.push_str(&bundle);
+                }
+                Failed::from(msg)
+            })
         })
         .with_kind(kind);
         if matches!(selection, Selection::Skipped(_)) {

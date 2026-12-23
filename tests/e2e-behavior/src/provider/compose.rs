@@ -763,4 +763,56 @@ impl EnvironmentProvider for ComposeProvider {
             Ok(())
         })
     }
+
+    fn capture_diagnostics(&self, scenario_id: &str) -> Option<String> {
+        let mut bundle = crate::diag::DiagnosticBundle::new(scenario_id);
+        // Loaded policy: the exact Lua kumod is running.
+        if let Ok(policy) = self.compose(&[
+            "exec",
+            "-T",
+            &self.kumod_service,
+            "cat",
+            "/policy/iris_generated.lua",
+        ]) {
+            bundle.with_loaded_policy(policy);
+        }
+        // Recent kumod log lines.
+        if let Ok(log) = self.compose(&["logs", "--no-color", "--tail", "80", &self.kumod_service])
+        {
+            bundle.with_kumod_log(log);
+        }
+        // Metrics / config state: iris's applied-config record (checksum + epoch) — the
+        // kumod image ships no HTTP client and its :8000 metrics port is container-local, so
+        // this applied-config summary stands in as the "which config is live" diagnostic.
+        if let Ok(applied) = self.iris_get(0, "/kumo-config/applied") {
+            bundle.with_metrics(serde_json::to_string_pretty(&applied).unwrap_or_default());
+        }
+        Some(bundle.render())
+    }
+}
+
+#[cfg(test)]
+mod diag_capture {
+    use super::*;
+    use crate::provider::EnvironmentProvider;
+
+    /// Capture one real DiagnosticBundle from the live compose stack and write it to
+    /// `E2E_DIAG_OUT` (spec 005 T044). Ignored by default — run explicitly against a running
+    /// stack: `E2E_DIAG_OUT=<path> cargo test -p e2e-behavior --lib -- --ignored diag_capture`.
+    #[test]
+    #[ignore = "requires the live compose stack; run explicitly for the T044 sample bundle"]
+    fn capture_sample_diagnostic_bundle() {
+        let provider =
+            ComposeProvider::new(crate::registry::Pass::Standalone).expect("ComposeProvider::new");
+        let bundle = provider
+            .capture_diagnostics("sample-intentional-failure")
+            .expect("compose provider renders a diagnostic bundle");
+        assert!(bundle.contains("diagnostic bundle"));
+        if let Ok(out) = std::env::var("E2E_DIAG_OUT") {
+            std::fs::write(&out, &bundle).expect("write diagnostic bundle");
+            eprintln!("wrote diagnostic bundle to {out}");
+        } else {
+            eprintln!("{bundle}");
+        }
+    }
 }
