@@ -143,6 +143,15 @@ impl EnvironmentProvider for SshProvider {
     fn iris_delete(&self, _node: usize, _path: &str) -> Result<(), ProviderError> {
         pending("iris_delete")
     }
+
+    fn iris_patch(
+        &self,
+        _node: usize,
+        _path: &str,
+        _body: serde_json::Value,
+    ) -> Result<serde_json::Value, ProviderError> {
+        pending("iris_patch")
+    }
 }
 
 #[allow(dead_code)]

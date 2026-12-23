@@ -103,6 +103,12 @@ impl ComposeProvider {
         if std::env::var("E2E_FAILOPEN").is_ok() {
             caps = caps.with(Capability::FailOpenScan);
         }
+        // SMTP listener AUTH: reconfigures + restarts the shared submission listener,
+        // so it is opt-in via E2E_SMTP_AUTH (the stack wiring — kumod-as-root + the
+        // sourced 0600 auth env file — is always present).
+        if std::env::var("E2E_SMTP_AUTH").is_ok() {
+            caps = caps.with(Capability::SmtpAuth);
+        }
 
         let rt = Runtime::new().map_err(|e| ProviderError::Environment(e.to_string()))?;
         let http = Client::builder()
@@ -561,6 +567,34 @@ impl EnvironmentProvider for ComposeProvider {
             if !resp.status().is_success() {
                 return Err(ProviderError::Environment(format!(
                     "POST {path} -> {}",
+                    resp.status()
+                )));
+            }
+            resp.json().await.or_else(|_| Ok(serde_json::json!({})))
+        })
+    }
+
+    fn iris_patch(
+        &self,
+        node: usize,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, ProviderError> {
+        let base = self.api_base(node)?.to_string();
+        let token = self.token(node);
+        let http = self.http.clone();
+        self.rt.block_on(async move {
+            let mut req = http.patch(format!("{base}{path}")).json(&body);
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| ProviderError::Environment(e.to_string()))?;
+            if !resp.status().is_success() {
+                return Err(ProviderError::Environment(format!(
+                    "PATCH {path} -> {}",
                     resp.status()
                 )));
             }

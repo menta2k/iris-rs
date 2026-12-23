@@ -14,6 +14,27 @@ const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
 /// to KumoMTA's `enable_tls` enum (`Opportunistic`, `Required`, `Disabled`, …),
 /// case-insensitively. Unknown values pass through unchanged so an already-valid
 /// kumod enum (or a future value) is preserved rather than silently mangled.
+/// Render a string as a safely-escaped Lua single-quoted string literal, so a
+/// value like an SMTP-AUTH username can never break out of the quotes or inject
+/// Lua. Escapes backslash, single quote, and control characters.
+fn lua_str(value: String) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\{}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
 fn tls_enum(value: String) -> String {
     match value.trim().to_ascii_lowercase().as_str() {
         "opportunistic" => "Opportunistic",
@@ -32,6 +53,7 @@ fn environment() -> Environment<'static> {
     env.set_lstrip_blocks(true);
     env.set_trim_blocks(true);
     env.add_filter("tls_enum", tls_enum);
+    env.add_filter("lua_str", lua_str);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
     env
@@ -55,6 +77,7 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
             dkim_signers => snap.dkim_signers,
             tls_policies => snap.tls_policies,
             inbound_routes => snap.inbound_routes,
+            smtp_auth_users => snap.smtp_auth_users,
             global => snap.global,
         })
         .map_err(|e| DomainError::internal(format!("policy render: {e}")))?;

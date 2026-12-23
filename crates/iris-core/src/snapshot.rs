@@ -197,6 +197,13 @@ pub struct ConfigSnapshot {
     pub tls_policies: Vec<TlsPolicyEntry>,
     // Inbound (US5):
     pub inbound_routes: Vec<InboundRouteEntry>,
+    // SMTP listener AUTH (FR-006): usernames of the enabled injection credentials a
+    // require-auth listener authenticates. Passwords are NEVER in the snapshot — each
+    // node materializes them from its own encrypted store to a 0600 env file by index,
+    // exactly like webhook signing secrets. Empty (and omitted from the serialized
+    // snapshot) unless a listener requires auth, so the default render is unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub smtp_auth_users: Vec<String>,
     // Cluster propagation (spec 003): the published epoch (== leader term at
     // publish) and the minimum renderer format required to render this snapshot.
     pub epoch: u64,
@@ -214,6 +221,7 @@ impl Default for ConfigSnapshot {
             dkim_signers: Vec::new(),
             tls_policies: Vec::new(),
             inbound_routes: Vec::new(),
+            smtp_auth_users: Vec::new(),
             epoch: 0,
             policy_format: CURRENT_POLICY_FORMAT,
         }
@@ -339,6 +347,8 @@ impl ConfigSnapshot {
                 .cmp(&b.match_rank())
                 .then_with(|| a.domain.cmp(&b.domain))
         });
+        self.smtp_auth_users.sort();
+        self.smtp_auth_users.dedup();
         self
     }
 }

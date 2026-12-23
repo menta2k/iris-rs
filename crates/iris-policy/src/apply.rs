@@ -8,8 +8,8 @@ use std::sync::Arc;
 use iris_core::repo::NewAuditEntry;
 use iris_core::{
     AuditRepository, ConfigStateRepository, DkimRepository, DomainError, DomainResult,
-    InboundRepository, OutboundRepository, RenderedPolicy, ResolvedGlobalSettings,
-    TlsPolicyRepository, VerpSettings,
+    InboundRepository, InjectionRepository, OutboundRepository, RenderedPolicy,
+    ResolvedGlobalSettings, TlsPolicyRepository, VerpSettings,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
@@ -44,6 +44,7 @@ pub struct PolicyService {
     dkim: Option<Arc<dyn DkimRepository>>,
     tls: Option<Arc<dyn TlsPolicyRepository>>,
     inbound: Option<Arc<dyn InboundRepository>>,
+    injection: Option<Arc<dyn InjectionRepository>>,
     log_hook_url: String,
     rspamd_url: String,
     suppression_redis_url: String,
@@ -83,6 +84,7 @@ impl PolicyService {
             dkim: None,
             tls: None,
             inbound: None,
+            injection: None,
             log_hook_url: String::new(),
             rspamd_url: String::new(),
             suppression_redis_url: String::new(),
@@ -205,6 +207,14 @@ impl PolicyService {
         self
     }
 
+    /// Provide the injection-credential repository so a require-auth listener can
+    /// enumerate the usernames kumod should accept over SMTP AUTH (FR-006).
+    #[must_use]
+    pub fn with_injection(mut self, injection: Arc<dyn InjectionRepository>) -> Self {
+        self.injection = Some(injection);
+        self
+    }
+
     fn global(&self) -> ResolvedGlobalSettings {
         // US7 resolves bounce_domain from the DB; defaults for now. The log-hook
         // URL is injected from runtime config at construction.
@@ -233,6 +243,7 @@ impl PolicyService {
             self.dkim.as_deref(),
             self.tls.as_deref(),
             self.inbound.as_deref(),
+            self.injection.as_deref(),
             self.global(),
         )
         .await

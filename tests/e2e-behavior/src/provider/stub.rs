@@ -141,6 +141,15 @@ impl EnvironmentProvider for StubProvider {
     fn iris_delete(&self, _node: usize, _path: &str) -> Result<(), ProviderError> {
         Ok(())
     }
+
+    fn iris_patch(
+        &self,
+        _node: usize,
+        _path: &str,
+        _body: serde_json::Value,
+    ) -> Result<serde_json::Value, ProviderError> {
+        Ok(serde_json::json!({}))
+    }
 }
 
 #[allow(dead_code)]

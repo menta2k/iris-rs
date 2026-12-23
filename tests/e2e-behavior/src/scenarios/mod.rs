@@ -190,7 +190,397 @@ macro_rules! pending_scenario {
     };
 }
 
-pending_scenario!(listener_bind_tls_auth, "listener-bind-tls-auth");
+/// A rustls certificate verifier that accepts anything — used ONLY by the test SMTP
+/// client to STARTTLS into kumod's self-signed listener cert (a throwaway test fixture).
+/// The test is asserting AUTH enforcement, not certificate trust.
+#[derive(Debug)]
+struct NoCertVerify(std::sync::Arc<tokio_rustls::rustls::crypto::CryptoProvider>);
+
+impl tokio_rustls::rustls::client::danger::ServerCertVerifier for NoCertVerify {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &tokio_rustls::rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[tokio_rustls::rustls::pki_types::CertificateDer<'_>],
+        _server_name: &tokio_rustls::rustls::pki_types::ServerName<'_>,
+        _ocsp: &[u8],
+        _now: tokio_rustls::rustls::pki_types::UnixTime,
+    ) -> Result<tokio_rustls::rustls::client::danger::ServerCertVerified, tokio_rustls::rustls::Error>
+    {
+        Ok(tokio_rustls::rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &tokio_rustls::rustls::pki_types::CertificateDer<'_>,
+        _dss: &tokio_rustls::rustls::DigitallySignedStruct,
+    ) -> Result<
+        tokio_rustls::rustls::client::danger::HandshakeSignatureValid,
+        tokio_rustls::rustls::Error,
+    > {
+        Ok(tokio_rustls::rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &tokio_rustls::rustls::pki_types::CertificateDer<'_>,
+        _dss: &tokio_rustls::rustls::DigitallySignedStruct,
+    ) -> Result<
+        tokio_rustls::rustls::client::danger::HandshakeSignatureValid,
+        tokio_rustls::rustls::Error,
+    > {
+        Ok(tokio_rustls::rustls::client::danger::HandshakeSignatureValid::assertion())
+    }
+    fn supported_verify_schemes(&self) -> Vec<tokio_rustls::rustls::SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}
+
+/// Result of driving a STARTTLS+AUTH SMTP dialogue against a require-auth listener.
+struct AuthProbe {
+    /// Capabilities advertised on the plaintext EHLO (before STARTTLS).
+    plain_caps: String,
+    /// Capabilities advertised on the EHLO issued inside TLS.
+    tls_caps: String,
+    /// Reply code digit for an unauthenticated RCPT to an external domain (inside TLS).
+    unauth_rcpt: char,
+    /// Reply code digit for `AUTH PLAIN` with a WRONG password (must be rejected).
+    wrong_auth: char,
+    /// Reply code digit for `AUTH PLAIN` with the configured credential.
+    auth_code: char,
+    /// Reply code digit for a RCPT to an external domain AFTER authenticating.
+    authed_rcpt: char,
+}
+
+/// A connection upgraded to TLS via STARTTLS, with the capabilities seen before/after.
+type TlsHalves = (
+    tokio::io::ReadHalf<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>,
+    tokio::io::WriteHalf<tokio_rustls::client::TlsStream<tokio::net::TcpStream>>,
+);
+
+/// Read one (possibly multi-line) SMTP reply; return its lines.
+async fn smtp_reply<R: tokio::io::AsyncBufReadExt + Unpin>(
+    r: &mut R,
+) -> anyhow::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    loop {
+        let mut l = String::new();
+        anyhow::ensure!(
+            r.read_line(&mut l).await? > 0,
+            "connection closed by server"
+        );
+        let t = l.trim_end().to_string();
+        let cont = t.len() >= 4 && t.as_bytes()[3] == b'-';
+        lines.push(t);
+        if !cont {
+            break;
+        }
+    }
+    Ok(lines)
+}
+
+fn reply_code(lines: &[String]) -> char {
+    lines.last().and_then(|s| s.chars().next()).unwrap_or('0')
+}
+
+/// Open a fresh connection, do plaintext EHLO, STARTTLS, and the handshake. Returns the
+/// TLS stream halves plus the plaintext and in-TLS EHLO capability strings (uppercased).
+async fn connect_starttls(addr: &str) -> anyhow::Result<(TlsHalves, String, String)> {
+    use tokio::io::{AsyncWriteExt, BufReader};
+    use tokio::net::TcpStream;
+
+    let tcp = TcpStream::connect(addr)
+        .await
+        .with_context(|| format!("connect {addr}"))?;
+    let (r, mut w) = tokio::io::split(tcp);
+    let mut br = BufReader::new(r);
+    smtp_reply(&mut br).await?; // banner
+    w.write_all(b"EHLO probe.test\r\n").await?;
+    let plain_caps = smtp_reply(&mut br).await?.join(" ").to_uppercase();
+
+    w.write_all(b"STARTTLS\r\n").await?;
+    let st = smtp_reply(&mut br).await?;
+    anyhow::ensure!(
+        reply_code(&st) == '2',
+        "STARTTLS not accepted (listener TLS not configured?): {st:?}"
+    );
+    let tcp = br.into_inner().unsplit(w);
+
+    let provider = std::sync::Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| anyhow::anyhow!("tls config: {e}"))?
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(NoCertVerify(provider)))
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(config));
+    let server_name = tokio_rustls::rustls::pki_types::ServerName::try_from("localhost")
+        .map_err(|e| anyhow::anyhow!("server name: {e}"))?;
+    let tls = connector
+        .connect(server_name, tcp)
+        .await
+        .context("STARTTLS handshake")?;
+    let (r, mut w) = tokio::io::split(tls);
+    let mut br = BufReader::new(r);
+    w.write_all(b"EHLO probe.test\r\n").await?;
+    let tls_caps = smtp_reply(&mut br).await?.join(" ").to_uppercase();
+    // Return the raw read half; callers wrap it in their own BufReader.
+    Ok((((br.into_inner()), w), plain_caps, tls_caps))
+}
+
+/// Drive the behavioral AUTH probe. kumod caches each `get_listener_domain` relay
+/// decision per-domain FOR THE CONNECTION, so the unauthenticated-relay-denied check and
+/// the authenticated-relay-allowed check run on SEPARATE connections (which also mirrors
+/// a real attacker vs. a real submission client). Connection 1 proves TLS-gating + that an
+/// unauthenticated peer cannot relay; connection 2 proves a wrong password is rejected, a
+/// correct one authenticates, and the authenticated session may then relay.
+async fn run_auth_probe(addr: &str, auth_b64: &str, wrong_b64: &str) -> anyhow::Result<AuthProbe> {
+    use tokio::io::{AsyncWriteExt, BufReader};
+
+    // Connection 1: capabilities + unauthenticated relay attempt.
+    let ((r, mut w), plain_caps, tls_caps) = connect_starttls(addr).await?;
+    let mut br = BufReader::new(r);
+    w.write_all(b"MAIL FROM:<sender@sender.test>\r\n").await?;
+    smtp_reply(&mut br).await?;
+    w.write_all(b"RCPT TO:<unauth@sink.test>\r\n").await?;
+    let unauth_rcpt = reply_code(&smtp_reply(&mut br).await?);
+    let _ = w.write_all(b"QUIT\r\n").await;
+
+    // Connection 2: wrong password rejected, correct password authenticates + relays.
+    let ((r, mut w), _, _) = connect_starttls(addr).await?;
+    let mut br = BufReader::new(r);
+    w.write_all(format!("AUTH PLAIN {wrong_b64}\r\n").as_bytes())
+        .await?;
+    let wrong_auth = reply_code(&smtp_reply(&mut br).await?);
+    w.write_all(b"RSET\r\n").await?;
+    smtp_reply(&mut br).await?;
+    w.write_all(format!("AUTH PLAIN {auth_b64}\r\n").as_bytes())
+        .await?;
+    let auth_code = reply_code(&smtp_reply(&mut br).await?);
+    w.write_all(b"MAIL FROM:<sender@sender.test>\r\n").await?;
+    smtp_reply(&mut br).await?;
+    w.write_all(b"RCPT TO:<authed@sink.test>\r\n").await?;
+    let authed_rcpt = reply_code(&smtp_reply(&mut br).await?);
+    let _ = w.write_all(b"QUIT\r\n").await;
+
+    Ok(AuthProbe {
+        plain_caps,
+        tls_caps,
+        unauth_rcpt,
+        wrong_auth,
+        auth_code,
+        authed_rcpt,
+    })
+}
+
+/// listener-bind-tls-auth (FR-006): when a listener is configured to require SMTP AUTH,
+/// the running server (a) advertises AUTH PLAIN only inside TLS — never on the cleartext
+/// EHLO, (b) REJECTS relay from an unauthenticated peer, and (c) ACCEPTS relay once the
+/// peer authenticates with a configured credential. Proves kumod actually enforces iris's
+/// `require_auth` listener setting — not just that iris stores it. AUTH is offered only
+/// after STARTTLS (the release-safe behavior; the cleartext-AUTH option is a kumod
+/// dev-build-only field iris does not emit). Requires the `SmtpAuth` capability (it
+/// reconfigures + restarts the shared submission listener), so it skips otherwise.
+fn listener_bind_tls_auth(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use base64::Engine as _;
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let user = format!("e2e-auth-{nonce}");
+    let pass = format!("pw-{nonce}-secret");
+
+    // 1. Create a managed injection credential kumod should accept over SMTP AUTH.
+    let created = p
+        .iris_post(
+            0,
+            "/injection-credentials",
+            serde_json::json!({ "name": user, "username": user, "password": pass, "max_recipients": 100 }),
+        )
+        .context("create injection credential")?;
+    let cred_id = created
+        .get("data")
+        .and_then(|d| d.get("id"))
+        .or_else(|| created.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    // 2. Find the submission listener and capture its original auth/relay/TLS config.
+    let listeners = p.iris_get(0, "/listeners")?;
+    let arr = listeners
+        .get("data")
+        .and_then(|d| d.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let listener = arr
+        .iter()
+        .find(|l| l.get("port").and_then(serde_json::Value::as_i64) == Some(2525))
+        .cloned()
+        .context("no submission listener on port 2525")?;
+    let lid = listener
+        .get("id")
+        .and_then(|v| v.as_str())
+        .context("listener id")?
+        .to_string();
+    // The update API requires a non-empty hostname; the stored one may be blank
+    // (rendered as 'localhost' by default), so fall back to 'localhost'.
+    let hostname = listener
+        .get("hostname")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("localhost")
+        .to_string();
+    // Build a full NewListener body. When enabling auth we also enable TLS pointing at
+    // the bind-mounted test cert, since kumod offers AUTH only inside TLS.
+    let body = |require_auth: bool,
+                relay: serde_json::Value,
+                tls_enabled: bool,
+                cert: &str,
+                key: &str|
+     -> serde_json::Value {
+        serde_json::json!({
+            "name": listener.get("name").cloned().unwrap_or_default(),
+            "bind": listener.get("bind").cloned().unwrap_or_else(|| "0.0.0.0".into()),
+            "port": 2525,
+            "hostname": hostname,
+            "relay_allowlist": relay,
+            "tls_enabled": tls_enabled,
+            "tls_cert_path": cert,
+            "tls_key_path": key,
+            "require_auth": require_auth,
+            "max_message_size": listener.get("max_message_size").cloned().unwrap_or(serde_json::json!(0)),
+            "enabled": true,
+        })
+    };
+    let original_relay = listener
+        .get("relay_allowlist")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
+    let original_auth = listener
+        .get("require_auth")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let original_tls = listener
+        .get("tls_enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let original_cert = listener
+        .get("tls_cert_path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let original_key = listener
+        .get("tls_key_path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let addr = p.endpoints()?.smtp_inject;
+    let auth_b64 = base64::engine::general_purpose::STANDARD.encode(format!("\0{user}\0{pass}"));
+
+    // 3. Require auth + TLS (so STARTTLS/AUTH is available) and drop the relay allowlist.
+    p.iris_patch(
+        0,
+        &format!("/listeners/{lid}"),
+        body(
+            true,
+            serde_json::json!([]),
+            true,
+            "/certs/listener.crt",
+            "/certs/listener.key",
+        ),
+    )
+    .context("enable require_auth + TLS on the listener")?;
+
+    let result = (|| -> anyhow::Result<()> {
+        p.apply_and_reload(0)?;
+        p.restart(0)?; // re-exec kumod: rebind the listener + source the credential env file
+        for _ in 0..30 {
+            if TcpStream::connect(&addr).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("tokio runtime")?;
+        let wrong_b64 =
+            base64::engine::general_purpose::STANDARD.encode(format!("\0{user}\0wrong-{nonce}"));
+        let probe = rt.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                run_auth_probe(&addr, &auth_b64, &wrong_b64),
+            )
+            .await
+            .context("auth probe timed out")?
+        })?;
+
+        // (a) AUTH is offered only inside TLS — never on the cleartext EHLO.
+        anyhow::ensure!(
+            probe.plain_caps.contains("STARTTLS"),
+            "plaintext EHLO did not advertise STARTTLS: {}",
+            probe.plain_caps
+        );
+        anyhow::ensure!(
+            !probe.plain_caps.contains("AUTH"),
+            "cleartext EHLO advertised AUTH (credentials must be TLS-gated): {}",
+            probe.plain_caps
+        );
+        anyhow::ensure!(
+            probe.tls_caps.contains("AUTH") && probe.tls_caps.contains("PLAIN"),
+            "EHLO inside TLS did not advertise AUTH PLAIN: {}",
+            probe.tls_caps
+        );
+        // (b) Unauthenticated relay to an external domain is refused.
+        anyhow::ensure!(
+            probe.unauth_rcpt == '5',
+            "unauthenticated relay was NOT rejected (got {} reply)",
+            probe.unauth_rcpt
+        );
+        // (c) A wrong password is rejected — the materialized credential is really checked.
+        anyhow::ensure!(
+            probe.wrong_auth == '5',
+            "AUTH PLAIN with a WRONG password was NOT rejected (got {} reply)",
+            probe.wrong_auth
+        );
+        // (d) AUTH with the correct credential succeeds and the same relay is then accepted.
+        anyhow::ensure!(
+            probe.auth_code == '2',
+            "AUTH PLAIN with the configured credential was rejected (got {} reply)",
+            probe.auth_code
+        );
+        anyhow::ensure!(
+            probe.authed_rcpt == '2',
+            "authenticated relay was rejected (got {} reply)",
+            probe.authed_rcpt
+        );
+        Ok(())
+    })();
+
+    // Restore the listener + remove the test credential, then re-apply/restart.
+    let _ = p.iris_patch(
+        0,
+        &format!("/listeners/{lid}"),
+        body(
+            original_auth,
+            original_relay,
+            original_tls,
+            &original_cert,
+            &original_key,
+        ),
+    );
+    if !cred_id.is_empty() {
+        let _ = p.iris_delete(0, &format!("/injection-credentials/{cred_id}"));
+    }
+    let _ = p.apply_and_reload(0);
+    let _ = p.restart(0);
+    result
+}
 
 /// vmta-ehlo-proxy-tls (FR-008): a message routed to a VMTA that declares a SOCKS5
 /// `proxy_server` egresses THROUGH that proxy and announces the VMTA's configured EHLO
@@ -746,9 +1136,9 @@ pub fn all() -> Vec<Scenario> {
         },
         Scenario {
             id: "listener-bind-tls-auth",
-            title: "Listener binds with configured TLS mode and AUTH",
+            title: "Listener enforces SMTP AUTH when configured",
             tags: LIVE_US1,
-            required: req(&[Capability::TlsInspect]),
+            required: req(&[Capability::SmtpAuth]),
             run: listener_bind_tls_auth,
         },
         Scenario {

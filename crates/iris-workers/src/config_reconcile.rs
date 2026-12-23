@@ -138,6 +138,60 @@ impl SecretMaterializer for WebhookSecretMaterializer {
     }
 }
 
+/// The SMTP-AUTH credential materializer (FR-006): for each username a require-auth
+/// listener accepts (`snapshot.smtp_auth_users`), decrypt this node's stored password
+/// and write it to a `0600` env file as `IRIS_SMTP_PW_<index>`, which the generated
+/// policy's `smtp_server_auth_plain` handler reads via `os.getenv`. Indexed by the
+/// SAME position the template uses (`loop.index0` over `smtp_auth_users`). Plaintext
+/// touches only that file; it is never rendered or logged. If no path is configured
+/// (`env_path` empty) or no listener requires auth (empty `smtp_auth_users`), this is
+/// a no-op.
+// Holds a `Cipher` (key material) which deliberately does not implement Debug.
+#[allow(missing_debug_implementations)]
+pub struct InjectionCredentialMaterializer {
+    injection: Arc<dyn iris_core::InjectionRepository>,
+    cipher: Cipher,
+    env_path: String,
+}
+
+impl InjectionCredentialMaterializer {
+    #[must_use]
+    pub fn new(
+        injection: Arc<dyn iris_core::InjectionRepository>,
+        cipher: Cipher,
+        env_path: String,
+    ) -> Self {
+        Self {
+            injection,
+            cipher,
+            env_path,
+        }
+    }
+}
+
+#[async_trait]
+impl SecretMaterializer for InjectionCredentialMaterializer {
+    async fn materialize(&self, snapshot: &ConfigSnapshot) -> DomainResult<()> {
+        if self.env_path.is_empty() || snapshot.smtp_auth_users.is_empty() {
+            return Ok(());
+        }
+        let mut entries: Vec<(String, String)> = Vec::new();
+        for (i, username) in snapshot.smtp_auth_users.iter().enumerate() {
+            let material = self
+                .injection
+                .auth_material(username)
+                .await?
+                .ok_or_else(|| {
+                    DomainError::conflict(format!(
+                    "no credential material for SMTP AUTH user {username}; cannot activate policy"
+                ))
+                })?;
+            entries.push((format!("IRIS_SMTP_PW_{i}"), material.password_enc));
+        }
+        write_env_file(&self.cipher, &entries, Path::new(&self.env_path))
+    }
+}
+
 /// Per-node config reconcile worker. Holds the node's convergence state in memory
 /// (last adopted epoch + last installed init-checksum, for reload-vs-restart).
 #[allow(missing_debug_implementations)]

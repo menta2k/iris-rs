@@ -114,6 +114,9 @@ services:
     volumes:
       - policy1:/policy
       - ./kumod/entrypoint.sh:/entrypoint.sh:ro
+      # Self-signed throwaway cert for the SMTP-AUTH listener TLS test (T017). Not a
+      # secret — a test fixture so STARTTLS is available and AUTH can be offered.
+      - ./kumod/certs:/certs:ro
     environment:
       KUMOD_POLICY: /policy/iris_generated.lua
       # Run kumod as root so it can read the DKIM private keys iris materializes
@@ -157,6 +160,9 @@ services:
       # iris and kumod are separate containers here; materialize DKIM keys onto the
       # shared /policy volume so kumod can read them (default path is host-local).
       IRIS_DKIM_KEY_DIR: /policy/dkim
+      # SMTP-AUTH credential passwords are materialized to this 0600 env file on the
+      # shared volume; the kumod entrypoint sources it at (re)start (FR-006).
+      IRIS_KUMOMTA_SMTP_AUTH_ENV_PATH: /policy/smtp_auth.env
       IRIS_RSPAMD_BASE_URL: http://10.70.0.10:11333
       IRIS_RSPAMD_STUB: "false"
       IRIS_RSPAMD_MODE: report

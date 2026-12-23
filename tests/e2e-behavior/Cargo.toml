@@ -36,5 +36,6 @@ anyhow = { workspace = true }
 sha2 = { workspace = true }
 hmac = { workspace = true }
 base64 = { workspace = true }
+tokio-rustls = { workspace = true }
 # Crate-local (not in workspace.dependencies):
 libtest-mimic = "0.8"

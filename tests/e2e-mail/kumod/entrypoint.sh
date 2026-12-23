@@ -28,6 +28,11 @@ KCLI=/opt/kumomta/sbin/kcli
 
 KUMOD_USER="${KUMOD_USER:-kumod}"
 SPOOL="${KUMOD_SPOOL:-/var/spool/kumomta}"
+# 0600 env file iris materializes SMTP-AUTH credential passwords to (IRIS_SMTP_PW_<n>),
+# sourced into kumod's environment at (re)start so the generated smtp_server_auth_plain
+# handler can read them via os.getenv. A listener auth change is an init-block change,
+# so it arrives as a RESTART — which re-execs kumod with the freshly-sourced values.
+SMTP_AUTH_ENV="${SMTP_AUTH_ENV:-/policy/smtp_auth.env}"
 
 prep_spool() {
   # The iris-generated policy defines spools under $SPOOL; ensure they exist and
@@ -44,6 +49,14 @@ wait_for_policy() {
 }
 
 start_kumod() {
+  # Source the materialized SMTP-AUTH passwords (if any) into kumod's environment.
+  if [ -f "$SMTP_AUTH_ENV" ]; then
+    echo "kumod-supervisor: sourcing SMTP-AUTH env $SMTP_AUTH_ENV"
+    set -a
+    # shellcheck disable=SC1090
+    . "$SMTP_AUTH_ENV"
+    set +a
+  fi
   echo "kumod-supervisor: starting kumod --policy $POLICY (user $KUMOD_USER)"
   "$KUMOD" --policy "$POLICY" --user "$KUMOD_USER" &
   KUMOD_PID=$!

@@ -260,6 +260,11 @@ pub struct KumoConfig {
     /// materialization (no signed webhook routes, or the operator wires it another
     /// way). The VERP key is NOT written here — it is operator-set env (FR-008).
     pub webhook_secret_env_path: String,
+    /// Where each node materializes the SMTP-AUTH credential passwords as a `0600`
+    /// env file (FR-006), which kumod reads to populate `IRIS_SMTP_PW_<index>` for
+    /// the generated `smtp_server_auth_plain` handler. Empty disables materialization
+    /// (no require-auth listener, or the operator wires it another way).
+    pub smtp_auth_env_path: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -509,6 +514,7 @@ impl Default for KumoConfig {
             log_transport: "http".into(),
             log_stream_name: "iris.mail.events".into(),
             webhook_secret_env_path: String::new(),
+            smtp_auth_env_path: String::new(),
         }
     }
 }
@@ -700,6 +706,9 @@ impl Config {
         }
         if let Ok(v) = var("IRIS_KUMOMTA_WEBHOOK_SECRET_ENV_PATH") {
             self.kumomta.webhook_secret_env_path = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_SMTP_AUTH_ENV_PATH") {
+            self.kumomta.smtp_auth_env_path = v;
         }
         // rspamd: base URL and enforce/report mode for the filtering integration.
         if let Ok(v) = var("IRIS_RSPAMD_BASE_URL") {

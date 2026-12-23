@@ -110,6 +110,11 @@ async fn main() -> anyhow::Result<()> {
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
+    // Plain (uncached) injection repo for config assembly + credential materialization
+    // (the apply/reconcile read path, not the hot /inject path which uses the cache
+    // built below). Only reads usernames + encrypted passwords at apply time.
+    let injection_for_policy: Arc<dyn iris_core::repo::InjectionRepository> =
+        Arc::new(PgInjectionRepository::new(pool.clone()));
     let rspamd = Arc::new(PgRspamdRepository::new(pool.clone()));
     let monitoring = Arc::new(PgMonitoringRepository::new(pool.clone()));
     let mailbox_fetcher = Arc::new(iris_monitoring::StubFetcher::new());
@@ -161,6 +166,7 @@ async fn main() -> anyhow::Result<()> {
     )
     .with_deliverability(dkim.clone(), tls.clone())
     .with_inbound(inbound.clone())
+    .with_injection(injection_for_policy.clone())
     .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
     .with_rspamd_url(if cfg.rspamd.stub {
         String::new()
@@ -211,7 +217,14 @@ async fn main() -> anyhow::Result<()> {
                 inbound.clone(),
                 build_cipher(&cfg)?,
                 cfg.kumomta.webhook_secret_env_path.clone(),
-            )));
+            )))
+            .with_materializer(Arc::new(
+                iris_workers::InjectionCredentialMaterializer::new(
+                    injection_for_policy.clone(),
+                    build_cipher(&cfg)?,
+                    cfg.kumomta.smtp_auth_env_path.clone(),
+                ),
+            ));
     }
     let policy = Arc::new(policy_service);
 
@@ -275,6 +288,10 @@ async fn main() -> anyhow::Result<()> {
     let inbound_for_reconcile = inbound.clone();
     let webhook_cipher_for_reconcile = build_cipher(&cfg)?;
     let webhook_env_path = cfg.kumomta.webhook_secret_env_path.clone();
+    // Injection repo + cipher for the SMTP-AUTH credential materializer (FR-006).
+    let injection_for_reconcile = injection_for_policy.clone();
+    let smtp_auth_cipher_for_reconcile = build_cipher(&cfg)?;
+    let smtp_auth_env_path = cfg.kumomta.smtp_auth_env_path.clone();
 
     // Node registry (003): per-node identity + adopted config epoch. Shared by the
     // /cluster/status drift view and the reconcile worker. Only surfaced to the API
@@ -422,7 +439,14 @@ async fn main() -> anyhow::Result<()> {
             inbound_for_reconcile,
             webhook_cipher_for_reconcile,
             webhook_env_path,
-        )));
+        )))
+        .with_materializer(Arc::new(
+            iris_workers::InjectionCredentialMaterializer::new(
+                injection_for_reconcile,
+                smtp_auth_cipher_for_reconcile,
+                smtp_auth_env_path,
+            ),
+        ));
         let interval = Duration::from_secs(CONFIG_RECONCILE_INTERVAL_SECS);
         // The sender is leaked so the loop never sees a shutdown; the detached
         // task runs until the process exits.

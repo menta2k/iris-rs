@@ -4,7 +4,8 @@
 
 use iris_core::{
     ConfigSnapshot, DkimRepository, DkimSigner, DomainResult, InboundRepository, InboundRouteEntry,
-    OutboundRepository, ResolvedGlobalSettings, TlsPolicyEntry, TlsPolicyRepository,
+    InjectionRepository, OutboundRepository, ResolvedGlobalSettings, TlsPolicyEntry,
+    TlsPolicyRepository,
 };
 
 /// Conventional on-disk path for a domain's deployed DKIM private key. The base directory
@@ -31,6 +32,7 @@ pub async fn assemble(
     dkim: Option<&dyn DkimRepository>,
     tls: Option<&dyn TlsPolicyRepository>,
     inbound: Option<&dyn InboundRepository>,
+    injection: Option<&dyn InjectionRepository>,
     global: ResolvedGlobalSettings,
 ) -> DomainResult<ConfigSnapshot> {
     let dkim_signers = match dkim {
@@ -81,15 +83,33 @@ pub async fn assemble(
         None => Vec::new(),
     };
 
+    let listeners = outbound.list_listeners().await?;
+
+    // SMTP AUTH (FR-006): only when a listener actually requires auth do we expose
+    // the set of credential usernames kumod should accept. Passwords never enter the
+    // snapshot — only usernames, and only when needed — so the default render (no
+    // require-auth listener) is byte-identical.
+    let smtp_auth_users = match injection {
+        Some(repo) if listeners.iter().any(|l| l.require_auth) => repo
+            .list()
+            .await?
+            .into_iter()
+            .filter(|c| c.enabled)
+            .map(|c| c.username)
+            .collect(),
+        _ => Vec::new(),
+    };
+
     let snapshot = ConfigSnapshot {
         global,
-        listeners: outbound.list_listeners().await?,
+        listeners,
         vmtas: outbound.list_vmtas().await?,
         vmta_groups: outbound.list_vmta_groups().await?,
         routing_rules: outbound.list_routing_rules().await?,
         dkim_signers,
         tls_policies,
         inbound_routes,
+        smtp_auth_users,
         ..ConfigSnapshot::default()
     };
     Ok(snapshot.sorted())

@@ -23,7 +23,9 @@ pub mod rspamd;
 pub mod service_control;
 
 pub use acme::{AcmeRenewer, AcmeRenewerWorker};
-pub use config_reconcile::{ConfigReconciler, DkimMaterializer, WebhookSecretMaterializer};
+pub use config_reconcile::{
+    ConfigReconciler, DkimMaterializer, InjectionCredentialMaterializer, WebhookSecretMaterializer,
+};
 // The trait moved to iris-core (shared by the reconcile worker and the standalone
 // apply path); keep re-exporting it here for callers that used iris_workers::SecretMaterializer.
 pub use dmarc::{DmarcIngestor, DmarcWorker};

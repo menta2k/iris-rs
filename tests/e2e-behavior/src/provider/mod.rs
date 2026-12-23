@@ -56,6 +56,11 @@ pub enum Capability {
     /// has no timeout, so a stopped (hanging) scanner stalls reception past the window; see the
     /// fail-open FINDING. Advertised only when the operator asserts a fast-failing scanner-down.
     FailOpenScan,
+    /// The stack can exercise listener SMTP AUTH: the kumod build accepts
+    /// `smtp_auth_mechanisms_without_tls` and the credential-materialization wiring
+    /// (0600 env file sourced into kumod) is in place. Advertised only on opt-in,
+    /// since it reconfigures and restarts the shared submission listener.
+    SmtpAuth,
 }
 
 impl Capability {
@@ -79,6 +84,7 @@ impl Capability {
             Capability::DkimSigner => "dkim-signer",
             Capability::ScanEnrichment => "scan-enrichment",
             Capability::FailOpenScan => "fail-open-scan",
+            Capability::SmtpAuth => "smtp-auth",
         }
     }
 }
@@ -348,6 +354,15 @@ pub trait EnvironmentProvider: Send + Sync {
 
     /// DELETE an iris API path (used by scenario teardown to remove created resources).
     fn iris_delete(&self, node: usize, path: &str) -> Result<(), ProviderError>;
+
+    /// PATCH JSON to an iris API path and parse the JSON reply (partial updates,
+    /// e.g. toggling a listener's `require_auth`).
+    fn iris_patch(
+        &self,
+        node: usize,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, ProviderError>;
 }
 
 /// What to observe. Each maps to one `Observation` variant and one capability.

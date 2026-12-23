@@ -76,6 +76,14 @@ kumo.on('init', function()
     tls_certificate = '{{ l.tls_cert_path }}',
     tls_private_key = '{{ l.tls_key_path }}',
 {%- endif %}
+{%- if l.require_auth %}
+    -- FR-006: this listener requires SMTP AUTH. Offer PLAIN; kumod advertises it only
+    -- inside TLS (after STARTTLS), so credentials never cross the wire in clear. The
+    -- credential check is the smtp_server_auth_plain handler below, backed by the
+    -- materialized 0600 secrets. (The cleartext-AUTH option is a kumod dev-build-only
+    -- field and is deliberately not emitted, so this loads on release builds.)
+    smtp_auth_mechanisms = { 'PLAIN' },
+{%- endif %}
 {%- if l.max_message_size and l.max_message_size > 0 %}
     max_message_size = {{ l.max_message_size }},
 {%- endif %}
@@ -96,6 +104,37 @@ kumo.on('init', function()
 {%- endif %}
 end)
 --#iris:init-end
+{%- if smtp_auth_users %}
+
+-- FR-006: SMTP AUTH PLAIN credential check for require-auth listeners. The accepted
+-- usernames come from the desired-state snapshot; each password is read from the
+-- node-local 0600 env file the credential materializer wrote (IRIS_SMTP_PW_<index>),
+-- so no plaintext secret is ever rendered into this policy. A missing/blank stored
+-- password or an empty supplied password always rejects.
+local IRIS_SMTP_AUTH = {
+{%- for u in smtp_auth_users %}
+  [ {{ u | lua_str }} ] = os.getenv('IRIS_SMTP_PW_{{ loop.index0 }}') or '',
+{%- endfor %}
+}
+kumo.on('smtp_server_auth_plain', function(authz, authc, password)
+  local want = IRIS_SMTP_AUTH[authc]
+  if want == nil or want == '' or password == '' then
+    return false
+  end
+  return password == want
+end)
+{%- if not (global.verp.enabled and global.suppression_redis_url) %}
+-- FR-006: let an authenticated submission session relay anywhere. (When VERP is also
+-- enabled, this grant is folded into the unified get_listener_domain handler below so
+-- only one registration exists.)
+kumo.on('get_listener_domain', function(domain, listener, conn_meta)
+  if conn_meta and (conn_meta:get_meta('authz_id') or conn_meta:get_meta('authn_id')) then
+    return kumo.make_listener_domain { relay_to = true }
+  end
+  return nil
+end)
+{%- endif %}
+{%- endif %}
 {%- if global.rspamd_url %}
 
 -- Inbound spam scanning: POST the message to rspamd with From/Rcpt/Deliver-To
@@ -232,9 +271,16 @@ local function iris_verp_rewrite(msg)
   local mac = kumo.digest.hmac_sha256({ key_data = IRIS_VERP_SECRET }, mid)
   msg:set_sender(string.format('b+%s.%s@%s', string.sub(tostring(mac), 1, IRIS_VERP_HMAC_LEN), mid, iris_bounce_domain(msg)))
 end
--- Accept inbound mail to the bounce domain(s) for relay; the reception hook
--- routes it to the DSN capture queue below.
-kumo.on('get_listener_domain', function(domain, listener)
+-- Relay authorization (single get_listener_domain handler — only one may register):
+-- an authenticated submission session (FR-006) may relay anywhere; the VERP bounce
+-- domain(s) are accepted for the DSN capture queue. Returns nil otherwise, so a
+-- non-trusted, unauthenticated peer is still denied relay by default.
+kumo.on('get_listener_domain', function(domain, listener, conn_meta)
+{%- if smtp_auth_users %}
+  if conn_meta and (conn_meta:get_meta('authz_id') or conn_meta:get_meta('authn_id')) then
+    return kumo.make_listener_domain { relay_to = true }
+  end
+{%- endif %}
   if IRIS_BOUNCE_DOMAINS[domain] then
     return kumo.make_listener_domain { relay_to = true }
   end
