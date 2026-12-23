@@ -256,8 +256,108 @@ fn verp_rewrite(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
 }
 pending_scenario!(inbound_maildir, "inbound-maildir");
 pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
-pending_scenario!(rspamd_enrich, "rspamd-enrich");
-pending_scenario!(rspamd_fail_open, "rspamd-fail-open");
+
+/// Create an inbound scan route for `sink.test` with the given spam_scan mode, apply, and return
+/// its id (so the caller can delete it in teardown).
+fn create_scan_route(p: &dyn EnvironmentProvider, mode: &str) -> anyhow::Result<String> {
+    let created = p
+        .iris_post(
+            0,
+            "/inbound-routes",
+            serde_json::json!({
+                "domain": "sink.test",
+                "kind": "forward",
+                "destination": "relay.test",
+                "spam_scan": mode,
+                "enabled": true,
+            }),
+        )
+        .context("create inbound scan route")?;
+    let id = created
+        .get("data")
+        .and_then(|d| d.get("id"))
+        .and_then(|v| v.as_str())
+        .context("inbound-route reply missing id")?
+        .to_string();
+    p.apply_and_reload(0)?;
+    Ok(id)
+}
+
+/// Delete an inbound route and re-apply so the stack returns to its prior policy.
+fn delete_scan_route(p: &dyn EnvironmentProvider, id: &str) {
+    let _ = p.iris_delete(0, &format!("/inbound-routes/{id}"));
+    let _ = p.apply_and_reload(0);
+}
+
+/// rspamd-enrich (FR-015): with a scan route in `tag` mode and a programmed verdict, a delivered
+/// message carries the `X-Spam-Score` / `X-Rspamd-Action` enrichment headers matching the verdict.
+fn rspamd_enrich(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    let verdict = FailureInjection::ScannerVerdict {
+        action: "add header".into(),
+        score: 7.5,
+        symbol: "E2E_ENRICH".into(),
+    };
+    let route = create_scan_route(p, "tag")?;
+    let result = (|| -> anyhow::Result<()> {
+        p.force_failure(&verdict)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let to = format!("enrich-{nonce}@sink.test");
+        p.inject("sender@sender.test", &to, &[], "enrich me\r\n")?;
+        for _ in 0..30 {
+            if let Ok(Observation::Message { data }) = p.observe(&ObserveQuery::Message {
+                message_id: to.clone(),
+            }) {
+                anyhow::ensure!(
+                    data.contains("X-Spam-Score:"),
+                    "no X-Spam-Score header on delivered message"
+                );
+                anyhow::ensure!(
+                    data.contains("X-Rspamd-Action: add header"),
+                    "X-Rspamd-Action header missing or wrong verdict"
+                );
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        bail!("no delivered message recorded for {to} within 30s")
+    })();
+    let _ = p.clear_failure(&verdict);
+    delete_scan_route(p, &route);
+    result
+}
+
+/// rspamd-fail-open (FR-016): with a scan route in `enforce` mode and the scanner unreachable,
+/// mail is still delivered — a down scanner must never block or drop a message.
+fn rspamd_fail_open(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    let route = create_scan_route(p, "enforce")?;
+    let result = (|| -> anyhow::Result<()> {
+        p.force_failure(&FailureInjection::ScannerDown)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let to = format!("failopen-{nonce}@sink.test");
+        p.inject("sender@sender.test", &to, &[], "scanner is down\r\n")?;
+        for _ in 0..30 {
+            if p.observe(&ObserveQuery::Wire {
+                message_id: to.clone(),
+            })
+            .is_ok()
+            {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        bail!("message was blocked/dropped while scanner was down (should fail open)")
+    })();
+    // Always bring the scanner back before leaving.
+    let _ = p.clear_failure(&FailureInjection::ScannerDown);
+    delete_scan_route(p, &route);
+    result
+}
 
 /// Poll the Valkey suppression cache for `suppress:<rcpt>`; returns whether it appeared within
 /// `tries` seconds.
@@ -637,14 +737,22 @@ pub fn all() -> Vec<Scenario> {
             id: "rspamd-enrich",
             title: "Spam headers added per verdict and route mode",
             tags: live(Story::Us3),
-            required: req(&[Capability::Rspamd]),
+            required: req(&[
+                Capability::Rspamd,
+                Capability::TlsInspect,
+                Capability::ScanEnrichment,
+            ]),
             run: rspamd_enrich,
         },
         Scenario {
             id: "rspamd-fail-open",
             title: "Scanner down: mail never blocked (fail-open)",
             tags: live(Story::Us3),
-            required: req(&[Capability::Rspamd]),
+            required: req(&[
+                Capability::Rspamd,
+                Capability::TlsInspect,
+                Capability::FailOpenScan,
+            ]),
             run: rspamd_fail_open,
         },
         // US4

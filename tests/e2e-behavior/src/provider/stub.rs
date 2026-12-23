@@ -99,6 +99,11 @@ impl EnvironmentProvider for StubProvider {
         Ok(())
     }
 
+    fn clear_failure(&self, f: &FailureInjection) -> Result<(), ProviderError> {
+        self.state.lock().unwrap().failures.retain(|x| x != f);
+        Ok(())
+    }
+
     fn observe(&self, query: &ObserveQuery) -> Result<Observation, ProviderError> {
         let cap = query.required_capability();
         if !self.caps.contains(cap) {
@@ -131,6 +136,10 @@ impl EnvironmentProvider for StubProvider {
         _body: serde_json::Value,
     ) -> Result<serde_json::Value, ProviderError> {
         Ok(serde_json::json!({ "stub": true, "accepted": true }))
+    }
+
+    fn iris_delete(&self, _node: usize, _path: &str) -> Result<(), ProviderError> {
+        Ok(())
     }
 }
 

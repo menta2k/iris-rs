@@ -120,6 +120,9 @@ impl EnvironmentProvider for SshProvider {
     fn force_failure(&self, _f: &FailureInjection) -> Result<(), ProviderError> {
         pending("force_failure")
     }
+    fn clear_failure(&self, _f: &FailureInjection) -> Result<(), ProviderError> {
+        pending("clear_failure")
+    }
     fn observe(&self, _query: &ObserveQuery) -> Result<Observation, ProviderError> {
         pending("observe")
     }
@@ -136,6 +139,9 @@ impl EnvironmentProvider for SshProvider {
         _body: serde_json::Value,
     ) -> Result<serde_json::Value, ProviderError> {
         pending("iris_post")
+    }
+    fn iris_delete(&self, _node: usize, _path: &str) -> Result<(), ProviderError> {
+        pending("iris_delete")
     }
 }
 

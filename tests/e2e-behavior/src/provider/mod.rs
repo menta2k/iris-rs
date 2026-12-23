@@ -47,6 +47,15 @@ pub enum Capability {
     /// The kumod build exposes a working DKIM signer (e.g. `kumo.dkim.rsa_sha256`), so an
     /// iris-generated DKIM-signing policy loads and signs instead of erroring.
     DkimSigner,
+    /// The stack is configured with rspamd scan enrichment ON (header stamping and/or a
+    /// result-row stream), so a scan produces an observable artifact. The default e2e-mail stack
+    /// runs rspamd in report mode with no result stream, so it does NOT advertise this.
+    ScanEnrichment,
+    /// Scanner-down fail-open can actually be observed in-window: mail is delivered promptly while
+    /// the scanner is unreachable. The default stack does NOT satisfy this — its rspamd HTTP client
+    /// has no timeout, so a stopped (hanging) scanner stalls reception past the window; see the
+    /// fail-open FINDING. Advertised only when the operator asserts a fast-failing scanner-down.
+    FailOpenScan,
 }
 
 impl Capability {
@@ -68,6 +77,8 @@ impl Capability {
             Capability::TlsInspect => "tls-inspect",
             Capability::VerpEnabled => "verp-enabled",
             Capability::DkimSigner => "dkim-signer",
+            Capability::ScanEnrichment => "scan-enrichment",
+            Capability::FailOpenScan => "fail-open-scan",
         }
     }
 }
@@ -202,7 +213,7 @@ impl Stage {
 }
 
 /// A failure the scenario asks the provider to inject (data-model.md: FailureInjection).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum FailureInjection {
     /// Program the controllable SMTP sink to answer `code message` for `recipient` at `stage`
     /// (maps 1:1 to the sink's `POST /behavior`). A 5xx code drives a permanent bounce; a 4xx
@@ -217,6 +228,13 @@ pub enum FailureInjection {
     ScannerDown,
     /// Take the Postgres host down (requires FaultInjectHostDown).
     PostgresDown,
+    /// Program the rspamd scanner's verdict (score/action/symbol) for the next scans
+    /// (requires Rspamd). Not strictly a failure — also used to drive enrichment.
+    ScannerVerdict {
+        action: String,
+        score: f64,
+        symbol: String,
+    },
 }
 
 impl FailureInjection {
@@ -264,7 +282,9 @@ impl FailureInjection {
     pub fn required_capability(&self) -> Option<Capability> {
         match self {
             FailureInjection::PostgresDown => Some(Capability::FaultInjectHostDown),
-            FailureInjection::ScannerDown => Some(Capability::Rspamd),
+            FailureInjection::ScannerDown | FailureInjection::ScannerVerdict { .. } => {
+                Some(Capability::Rspamd)
+            }
             _ => None,
         }
     }
@@ -305,6 +325,10 @@ pub trait EnvironmentProvider: Send + Sync {
     /// Inject a failure condition.
     fn force_failure(&self, f: &FailureInjection) -> Result<(), ProviderError>;
 
+    /// Reverse a previously-injected failure (restart a stopped service, reset the sink or the
+    /// scanner verdict). Scenarios call this in teardown so the shared environment is left healthy.
+    fn clear_failure(&self, f: &FailureInjection) -> Result<(), ProviderError>;
+
     /// Read an observation of the given kind. Returns `CapabilityAbsent` to request a skip.
     fn observe(&self, query: &ObserveQuery) -> Result<Observation, ProviderError>;
 
@@ -321,6 +345,9 @@ pub trait EnvironmentProvider: Send + Sync {
         path: &str,
         body: serde_json::Value,
     ) -> Result<serde_json::Value, ProviderError>;
+
+    /// DELETE an iris API path (used by scenario teardown to remove created resources).
+    fn iris_delete(&self, node: usize, path: &str) -> Result<(), ProviderError>;
 }
 
 /// What to observe. Each maps to one `Observation` variant and one capability.

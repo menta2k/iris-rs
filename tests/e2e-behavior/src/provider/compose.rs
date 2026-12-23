@@ -35,6 +35,7 @@ pub struct ComposeProvider {
     kumod_service: String,
     endpoints: Endpoints,
     sink_url: String,
+    rspamd_ctrl: String,
     admin_user: String,
     admin_pass: String,
     caps: CapabilitySet,
@@ -92,6 +93,16 @@ impl ComposeProvider {
         if std::env::var("E2E_DKIM").is_ok() {
             caps = caps.with(Capability::DkimSigner);
         }
+        // Scan enrichment (header stamping / result stream) is opt-in: the default stack runs
+        // rspamd in report mode with no result stream, so enrichment produces no observable.
+        if std::env::var("E2E_SCAN").is_ok() {
+            caps = caps.with(Capability::ScanEnrichment);
+        }
+        // Fail-open-under-scanner-outage is only observable in-window on a stack whose scanner-down
+        // fails fast (the default `compose stop` hangs; iris's scanner client has no timeout).
+        if std::env::var("E2E_FAILOPEN").is_ok() {
+            caps = caps.with(Capability::FailOpenScan);
+        }
 
         let rt = Runtime::new().map_err(|e| ProviderError::Environment(e.to_string()))?;
         let http = Client::builder()
@@ -112,6 +123,7 @@ impl ComposeProvider {
                 http_inject: std::env::var("E2E_HTTP_INJECT").ok(),
             },
             sink_url: env_or("E2E_SINK_URL", "http://127.0.0.1:8025"),
+            rspamd_ctrl: env_or("E2E_RSPAMD_CTRL", "http://127.0.0.1:11333"),
             admin_user: env_or("E2E_ADMIN_USER", "admin@example.com"),
             admin_pass: env_or("E2E_ADMIN_PASS", "change-me-now"),
             caps,
@@ -393,6 +405,55 @@ impl EnvironmentProvider for ComposeProvider {
             FailureInjection::PostgresDown => {
                 self.compose(&["stop", "pg"])?;
             }
+            FailureInjection::ScannerVerdict {
+                action,
+                score,
+                symbol,
+            } => {
+                let url = format!("{}/verdict", self.rspamd_ctrl);
+                let http = self.http.clone();
+                let payload = serde_json::json!({
+                    "action": action, "score": score, "symbol": symbol,
+                });
+                self.rt.block_on(async move {
+                    http.post(url)
+                        .json(&payload)
+                        .send()
+                        .await
+                        .map_err(|e| ProviderError::Environment(e.to_string()))?;
+                    Ok::<(), ProviderError>(())
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear_failure(&self, f: &FailureInjection) -> Result<(), ProviderError> {
+        match f {
+            FailureInjection::SinkResponse { .. } => {
+                let url = format!("{}/reset", self.sink_url);
+                let http = self.http.clone();
+                self.rt.block_on(async move {
+                    let _ = http.post(url).send().await;
+                    Ok::<(), ProviderError>(())
+                })?;
+            }
+            FailureInjection::ScannerDown => {
+                self.compose(&["start", "rspamd"])?;
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            FailureInjection::PostgresDown => {
+                self.compose(&["start", "pg"])?;
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            FailureInjection::ScannerVerdict { .. } => {
+                let url = format!("{}/reset", self.rspamd_ctrl);
+                let http = self.http.clone();
+                self.rt.block_on(async move {
+                    let _ = http.post(url).send().await;
+                    Ok::<(), ProviderError>(())
+                })?;
+            }
         }
         Ok(())
     }
@@ -504,6 +565,29 @@ impl EnvironmentProvider for ComposeProvider {
                 )));
             }
             resp.json().await.or_else(|_| Ok(serde_json::json!({})))
+        })
+    }
+
+    fn iris_delete(&self, node: usize, path: &str) -> Result<(), ProviderError> {
+        let base = self.api_base(node)?.to_string();
+        let token = self.token(node);
+        let http = self.http.clone();
+        self.rt.block_on(async move {
+            let mut req = http.delete(format!("{base}{path}"));
+            if let Some(t) = token {
+                req = req.bearer_auth(t);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| ProviderError::Environment(e.to_string()))?;
+            if !resp.status().is_success() {
+                return Err(ProviderError::Environment(format!(
+                    "DELETE {path} -> {}",
+                    resp.status()
+                )));
+            }
+            Ok(())
         })
     }
 }
