@@ -29,6 +29,9 @@ SCENARIOS="
   scenarios/m4_logging.sh
   scenarios/m4b_require_tls.sh
   scenarios/m5_rspamd.sh
+  scenarios/m6_verp.sh
+  scenarios/m7_inbound.sh
+  scenarios/m8_scan.sh
   scenarios/proxy_crossnode.sh
 "
 for s in $SCENARIOS; do

@@ -11,7 +11,9 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 use iris_core::{DomainResult, RenderedPolicy};
 
+mod admin;
 mod live;
+mod metrics;
 pub use live::{Hook, LiveKumoMta};
 
 /// Result of applying a policy to the MTA.

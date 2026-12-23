@@ -25,8 +25,8 @@ use iris_policy::PolicyService;
 use iris_redis::{Consumer, SuppressionCache};
 use iris_secrets::Cipher;
 use iris_workers::{
-    ConfigReconciler, DbErrorSink, IngestSettings, LogIngestor, LogStreamWorker, MailEventSink,
-    Supervisor,
+    ConfigReconciler, DbErrorSink, DsnIngestor, DsnWorker, IngestSettings, LogIngestor,
+    LogStreamWorker, MailEventSink, Supervisor,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -103,6 +103,10 @@ async fn main() -> anyhow::Result<()> {
     let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), supp_cache));
     let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
     let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
+    // Clones for the DSN stream worker (spec 004 US1); the originals move into
+    // the service registry below.
+    let dsn_bounces = bounces.clone();
+    let dsn_suppressions = suppressions.clone();
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -132,17 +136,22 @@ async fn main() -> anyhow::Result<()> {
             has_restart_hook,
         ))
     } else {
-        Arc::new(iris_mta::LiveKumoMta::new(
-            cfg.kumomta.config_path.clone(),
-            iris_mta::Hook {
-                url: cfg.kumomta.reload_url.clone(),
-                command: cfg.kumomta.reload_command.clone(),
-            },
-            iris_mta::Hook {
-                url: cfg.kumomta.restart_url.clone(),
-                command: cfg.kumomta.restart_command.clone(),
-            },
-        ))
+        Arc::new(
+            iris_mta::LiveKumoMta::new(
+                cfg.kumomta.config_path.clone(),
+                iris_mta::Hook {
+                    url: cfg.kumomta.reload_url.clone(),
+                    command: cfg.kumomta.reload_command.clone(),
+                },
+                iris_mta::Hook {
+                    url: cfg.kumomta.restart_url.clone(),
+                    command: cfg.kumomta.restart_command.clone(),
+                },
+            )
+            // kumod's HTTP admin listener (where /metrics lives) — used to list
+            // per-route scheduled queues on the Operations console.
+            .with_admin_url(cfg.kumomta.base_url.clone()),
+        )
     };
     let policy = Arc::new(
         PolicyService::new(
@@ -158,7 +167,31 @@ async fn main() -> anyhow::Result<()> {
             String::new()
         } else {
             cfg.rspamd.base_url.clone()
-        }),
+        })
+        // kumod reads the suppression list from the same Valkey iris's
+        // SuppressionCache writes to (a cluster bootstraps from one seed node).
+        .with_suppression_redis(
+            if cfg.data.redis.cluster {
+                redis_cluster_nodes(&cfg).into_iter().next().unwrap_or_default()
+            } else {
+                redis_url(&cfg)
+            },
+            cfg.data.redis.cluster,
+        )
+        // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
+        // config renders no VERP policy.
+        .with_verp(cfg.verp.to_resolved())
+        // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
+        .with_egress_tuning(
+            cfg.throughput.cluster_throttles && cfg.cluster.enabled,
+            cfg.throughput.pinned_pools.clone(),
+            cfg.throughput.to_path_tuning(),
+            cfg.throughput.to_shaping(),
+        )
+        // 004 US3: mail-event log transport (http default / redis_stream direct).
+        .with_log_transport(cfg.kumomta.resolve_log_transport())
+        // 004 US5: rspamd scan enrichment (verdict headers + result stream).
+        .with_scan_enrichment(cfg.rspamd.to_scan_enrichment()),
     );
 
     // US1/FR-001: kumod delivers from the applied on-disk policy, independent of
@@ -215,6 +248,12 @@ async fn main() -> anyhow::Result<()> {
     // configured key; it only ever decrypts to a local 0600 file (003 US3).
     let dkim_for_reconcile = dkim.clone();
     let cipher_for_reconcile = build_cipher(&cfg)?;
+    // Inbound repo + cipher for the webhook-secret materializer (004 US4). Clone
+    // before `inbound` moves into Services; the cipher only decrypts to a local
+    // 0600 env file kumod reads (FR-032). Empty path => materializer is a no-op.
+    let inbound_for_reconcile = inbound.clone();
+    let webhook_cipher_for_reconcile = build_cipher(&cfg)?;
+    let webhook_env_path = cfg.kumomta.webhook_secret_env_path.clone();
 
     // Node registry (003): per-node identity + adopted config epoch. Shared by the
     // /cluster/status drift view and the reconcile worker. Only surfaced to the API
@@ -299,6 +338,11 @@ async fn main() -> anyhow::Result<()> {
     // Best-effort: if Redis is unavailable the control plane still serves.
     spawn_log_stream(&cfg, &supervisor, mail, state.events.clone()).await;
 
+    // DSN stream worker (spec 004 US1): drain `iris.dsn.events` (the stream the
+    // generated VERP policy XADDs async bounces to), verify each VERP return-path,
+    // and auto-suppress verified hard bounces. Best-effort like log-stream.
+    spawn_dsn(&cfg, &supervisor, dsn_bounces, dsn_suppressions).await;
+
     // Config-propagation reconcile worker (spec 003 US1). Cluster-only: with
     // clustering disabled the leader applies inline and there is nothing to
     // reconcile, so single-node behaviour is unchanged. When enabled, every node
@@ -352,6 +396,11 @@ async fn main() -> anyhow::Result<()> {
         .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
             dkim_for_reconcile,
             cipher_for_reconcile,
+        )))
+        .with_materializer(Arc::new(iris_workers::WebhookSecretMaterializer::new(
+            inbound_for_reconcile,
+            webhook_cipher_for_reconcile,
+            webhook_env_path,
         )));
         let interval = Duration::from_secs(CONFIG_RECONCILE_INTERVAL_SECS);
         // The sender is leaked so the loop never sees a shutdown; the detached
@@ -493,13 +542,13 @@ fn build_node_registration(cfg: &Config, node_id: &str) -> iris_core::NodeRegist
             },
             bind: l.bind.clone(),
             port: i32::from(l.port),
+            hostname: l.hostname.clone(),
             relay_allowlist: l.relay_allowlist.clone(),
-            role: l.role.clone(),
-            tls_mode: if l.tls_mode.is_empty() {
-                "opportunistic".into()
-            } else {
-                l.tls_mode.clone()
-            },
+            tls_enabled: l.tls_enabled,
+            tls_cert_path: l.tls_cert_path.clone(),
+            tls_key_path: l.tls_key_path.clone(),
+            require_auth: l.require_auth,
+            max_message_size: l.max_message_size,
             enabled: l.enabled,
         })
         .collect();
@@ -611,6 +660,59 @@ async fn spawn_log_stream(
     let ingestor = LogIngestor::new(mail, suppressor, IngestSettings::default()).with_events(sink);
     supervisor.spawn(Arc::new(LogStreamWorker::new(consumer, ingestor)));
     tracing::info!("log-stream worker started");
+}
+
+/// DSN stream worker (spec 004 US1): consume `iris.dsn.events`, verify each VERP
+/// return-path, and auto-suppress verified hard bounces. Best-effort: if Redis is
+/// unavailable the control plane still serves. With VERP enabled, a bounce whose
+/// return-path does not verify against the secret is recorded but never suppresses
+/// (SC-002); with VERP disabled, the legacy recipient-embedded decode is used.
+async fn spawn_dsn(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    bounces: Arc<PgBounceRepository>,
+    suppressions: Arc<PgSuppressionRepository>,
+) {
+    let conn = match redis_connect(cfg).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("dsn worker disabled: redis unavailable ({e})");
+            return;
+        }
+    };
+    let consumer_name = if cfg.data.redis.consumer_name.is_empty() {
+        "iris-1".to_string()
+    } else {
+        cfg.data.redis.consumer_name.clone()
+    };
+    let consumer =
+        match Consumer::connect(conn, "iris.dsn.events", "iris", consumer_name).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("dsn worker disabled: consumer group error ({e})");
+                return;
+            }
+        };
+    let mut ingestor = DsnIngestor::new(bounces, suppressions, true);
+    // The VERP authenticator key is operator-set (FR-008): iris reads it from its
+    // own environment to VERIFY incoming bounce return-paths — the same key kumod
+    // reads from `IRIS_VERP_SECRET` to GENERATE them. It is never stored in config
+    // nor rendered into the policy. Absent key with VERP enabled => bounces are
+    // still processed, but the forged-bounce check is off (logged).
+    let verp_secret = std::env::var("IRIS_VERP_SECRET").ok().filter(|s| !s.is_empty());
+    if cfg.verp.enabled {
+        match verp_secret {
+            Some(secret) => {
+                ingestor = ingestor.with_verp_secret(secret, usize::from(cfg.verp.hmac_len));
+            }
+            None => tracing::warn!(
+                "verp enabled but IRIS_VERP_SECRET is unset; bounce-authenticator \
+                 verification is disabled (forged bounces will not be rejected)"
+            ),
+        }
+    }
+    supervisor.spawn(Arc::new(DsnWorker::new(consumer, ingestor)));
+    tracing::info!(verp = cfg.verp.enabled, "dsn worker started");
 }
 
 /// Build the secret cipher from the configured hex key, falling back to a fixed

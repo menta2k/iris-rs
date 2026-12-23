@@ -27,9 +27,13 @@ fn listener(bind: &str) -> Listener {
         kind: "inbound-mx".into(),
         bind: bind.into(),
         port: 2525,
+        hostname: "mx.example.com".into(),
         relay_allowlist: vec![],
-        role: "mx".into(),
-        tls_mode: "opportunistic".into(),
+        tls_enabled: false,
+        tls_cert_path: String::new(),
+        tls_key_path: String::new(),
+        require_auth: false,
+        max_message_size: 0,
         enabled: true,
     }
 }

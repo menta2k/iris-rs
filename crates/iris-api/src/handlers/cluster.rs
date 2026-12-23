@@ -3,6 +3,7 @@
 //! (`/cluster/buffer`), gated by `cluster:read`. See contracts/cluster-api.yaml.
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::Json;
 use iris_cluster::{LeadershipState, RegisterOutcome, Role};
 use iris_core::entity::{Listener, NodeRegistration};
@@ -53,13 +54,21 @@ pub struct ListenerSpec {
     pub bind: String,
     pub port: i32,
     #[serde(default)]
-    pub role: String,
+    pub hostname: String,
     #[serde(default)]
     pub name: String,
     #[serde(default = "default_listener_kind")]
     pub kind: String,
-    #[serde(default = "default_tls_mode")]
-    pub tls_mode: String,
+    #[serde(default)]
+    pub tls_enabled: bool,
+    #[serde(default)]
+    pub tls_cert_path: String,
+    #[serde(default)]
+    pub tls_key_path: String,
+    #[serde(default)]
+    pub require_auth: bool,
+    #[serde(default)]
+    pub max_message_size: i64,
     #[serde(default)]
     pub relay_allowlist: Vec<String>,
     #[serde(default = "default_true")]
@@ -68,9 +77,6 @@ pub struct ListenerSpec {
 
 fn default_listener_kind() -> String {
     "inbound-mx".into()
-}
-fn default_tls_mode() -> String {
-    "opportunistic".into()
 }
 fn default_true() -> bool {
     true
@@ -88,9 +94,13 @@ impl ListenerSpec {
             kind: self.kind,
             bind: self.bind,
             port: self.port,
+            hostname: self.hostname,
             relay_allowlist: self.relay_allowlist,
-            role: self.role,
-            tls_mode: self.tls_mode,
+            tls_enabled: self.tls_enabled,
+            tls_cert_path: self.tls_cert_path,
+            tls_key_path: self.tls_key_path,
+            require_auth: self.require_auth,
+            max_message_size: self.max_message_size,
             enabled: self.enabled,
         }
     }
@@ -123,6 +133,18 @@ fn status_json(enabled: bool, st: &LeadershipState) -> Value {
             ],
         }
     })
+}
+
+/// Leader-only health probe for an external load balancer (unauthenticated: it
+/// reveals only whether this node is the quorum leader). Returns `200` on the
+/// leader and `503` on a follower/learner or when leadership is unknown, so a
+/// balancer can route writes (apply is leader-only) to the current leader and
+/// re-route automatically on failover.
+pub async fn leader_health(State(s): State<AppState>) -> StatusCode {
+    match s.services() {
+        Ok(svc) if svc.leadership.state().is_leader() => StatusCode::OK,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 
 pub async fn cluster_status(

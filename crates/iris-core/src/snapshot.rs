@@ -29,6 +29,151 @@ pub struct ResolvedGlobalSettings {
     /// Base URL of the rspamd scanner the generated policy calls for inbound
     /// spam scanning (`<url>/checkv2`). Empty disables the rspamd client.
     pub rspamd_url: String,
+    /// Valkey/Redis seed URL the generated policy reads the suppression list
+    /// from (the same store iris's `SuppressionCache` writes `suppress:<addr>`
+    /// keys to). Empty disables the SMTP-time suppression gate (the default).
+    #[serde(default)]
+    pub suppression_redis_url: String,
+    /// Whether [`suppression_redis_url`](Self::suppression_redis_url) addresses
+    /// a Redis/Valkey Cluster (kumod bootstraps topology from the seed).
+    #[serde(default)]
+    pub suppression_redis_cluster: bool,
+    /// Spec 004 US1: outbound VERP return-path rewrite + bounce capture. All
+    /// fields default empty/off so an unconfigured render stays byte-identical.
+    #[serde(default)]
+    pub verp: VerpSettings,
+    /// Spec 004 US3: mail-event log transport selection. Default (`Http`) keeps
+    /// the existing HTTP log hook; `RedisStream` writes records straight to the
+    /// shared stream the `log-stream` worker already consumes.
+    #[serde(default)]
+    pub log_transport: LogTransport,
+    /// Spec 004 US2 (SC-003): when true (and clustering + the redis seed are
+    /// configured), the generated policy configures distributed Redis throttles so
+    /// per-domain / per-source send limits are enforced in aggregate across nodes.
+    /// Single-node default (`false`) is unchanged.
+    #[serde(default)]
+    pub cluster_throttles: bool,
+    /// Spec 004 US2 (SC-004): names of egress pools whose source (IP) is pinned
+    /// per message by a stable weighted hash of the message id. Empty = no pinning
+    /// (default); only pools with ≥2 sources are meaningfully affected.
+    #[serde(default)]
+    pub pinned_pools: Vec<String>,
+    /// Spec 004 US2 (SC-005): per-source connection limit + egress-path timeouts.
+    /// All unset = documented defaults; emits nothing extra when fully default.
+    #[serde(default)]
+    pub path_tuning: EgressPathTuning,
+    /// Spec 004 US2 (SC-005): per-destination traffic shaping + IP warmup via
+    /// kumod's shaping automation. Disabled (default) renders nothing.
+    #[serde(default)]
+    pub shaping: ShapingSettings,
+    /// Spec 004 US5 (SC-007/SC-008): rspamd scan enrichment — verdict headers and
+    /// a streamed result row. Only engages for scanning-on routes; default is inert.
+    #[serde(default)]
+    pub scan_enrichment: ScanEnrichment,
+}
+
+/// Rspamd scan-enrichment settings (spec 004 US5). `add_headers` controls whether
+/// the `X-Spam*`/`X-Rspamd-Action` headers are stamped on scanned inbound mail;
+/// `result_stream`, when set, receives one JSON result row per scan. Both inert by
+/// default, so the default policy is byte-identical.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScanEnrichment {
+    #[serde(default)]
+    pub add_headers: bool,
+    #[serde(default)]
+    pub result_stream: String,
+}
+
+/// Traffic-shaping automation settings (spec 004 US2). When `enabled`, the policy
+/// sets up kumod's shaping helper from the listed shaping files and, when a redis
+/// seed is present, publishes/subscribes shaping automation across the cluster.
+/// Disabled (default) renders no shaping, so the default policy is byte-identical.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ShapingSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Shaping rule files (TOML/JSON/HJSON) kumod loads for base per-site rules +
+    /// warmup overrides. At least one is required when enabled (validated upstream).
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Traffic-shaping-automation daemon URL for `publish`/`subscribe`. Empty =
+    /// file-based shaping only (no cross-node automation).
+    #[serde(default)]
+    pub tsa_url: String,
+}
+
+/// Per-source connection limit and egress-path timeouts (spec 004 US2). Every
+/// field is optional; an all-default value renders no tuning block, so the default
+/// policy stays byte-identical.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EgressPathTuning {
+    /// Max simultaneous connections per egress source; `None`/0 = kumod default.
+    #[serde(default)]
+    pub max_connections_per_source: u32,
+    /// Timeout strings (kumod duration syntax, e.g. "60s"); empty = kumod default.
+    #[serde(default)]
+    pub connect_timeout: String,
+    #[serde(default)]
+    pub greeting_timeout: String,
+    #[serde(default)]
+    pub mail_from_timeout: String,
+    #[serde(default)]
+    pub rcpt_to_timeout: String,
+    #[serde(default)]
+    pub data_timeout: String,
+    #[serde(default)]
+    pub idle_timeout: String,
+}
+
+impl EgressPathTuning {
+    /// True when at least one field is set, i.e. a tuning block should render.
+    #[must_use]
+    pub fn any_set(&self) -> bool {
+        self.max_connections_per_source > 0
+            || !self.connect_timeout.is_empty()
+            || !self.greeting_timeout.is_empty()
+            || !self.mail_from_timeout.is_empty()
+            || !self.rcpt_to_timeout.is_empty()
+            || !self.data_timeout.is_empty()
+            || !self.idle_timeout.is_empty()
+    }
+}
+
+/// Resolved VERP settings (spec 004 US1). `enabled == false` (the default) emits
+/// no VERP code into the policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VerpSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Bounce domain used when no per-from-domain mapping matches.
+    #[serde(default)]
+    pub default_bounce_domain: String,
+    /// Per-from-domain → bounce-domain overrides, sorted by `from_domain`.
+    #[serde(default)]
+    pub domain_map: Vec<BounceDomainMapping>,
+    /// Hex-char length of the return-path authenticator (clamped 8..=64 at use).
+    #[serde(default)]
+    pub hmac_len: u8,
+}
+
+/// A per-from-domain bounce-domain override (spec 004 US1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BounceDomainMapping {
+    pub from_domain: String,
+    pub bounce_domain: String,
+}
+
+/// Mail-event log transport (spec 004 US3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LogTransport {
+    /// Existing HTTP log hook (unchanged default behavior).
+    #[default]
+    Http,
+    /// Write records directly to the shared Redis/Valkey stream.
+    RedisStream {
+        /// Stream name; the `log-stream` worker consumes `iris.mail.events`.
+        stream: String,
+    },
 }
 
 /// The complete set of active configuration the renderer reads. Collections are
@@ -106,6 +251,30 @@ pub struct InboundRouteEntry {
     pub kind: String,
     pub destination: String,
     pub spam_scan: String,
+    /// Spec 004 US4: when true, a `webhook` route signs each POST with an
+    /// HMAC-SHA256 over the body. The secret itself is NEVER in the snapshot or the
+    /// rendered policy (both are published cluster-wide); kumod reads it at runtime
+    /// from `IRIS_WEBHOOK_SECRET_<route-index>`, which each node materializes from
+    /// its encrypted store (FR-032, same discipline as the VERP secret and DKIM).
+    #[serde(default)]
+    pub webhook_sign: bool,
+    /// How `domain` is matched against an inbound recipient: `"address"` compares
+    /// the full `user@domain`, `"domain"` (default) compares the domain only.
+    /// Address routes take precedence over domain routes (FR-033).
+    #[serde(default)]
+    pub match_kind: String,
+}
+
+impl InboundRouteEntry {
+    /// Sort/precedence rank: address-match routes (0) before domain-match (1).
+    #[must_use]
+    pub fn match_rank(&self) -> u8 {
+        if self.match_kind == "address" {
+            0
+        } else {
+            1
+        }
+    }
 }
 
 /// A DKIM signer the renderer emits (key material is deployed to `key_path`).
@@ -146,7 +315,13 @@ impl ConfigSnapshot {
             .sort_by(|a, b| a.priority.cmp(&b.priority).then(a.id.cmp(&b.id)));
         self.dkim_signers.sort_by(|a, b| a.domain.cmp(&b.domain));
         self.tls_policies.sort_by(|a, b| a.domain.cmp(&b.domain));
-        self.inbound_routes.sort_by(|a, b| a.domain.cmp(&b.domain));
+        // Address-match routes sort before domain-match ones so exact-recipient
+        // routes take precedence at delivery time (FR-033); then by match value.
+        self.inbound_routes.sort_by(|a, b| {
+            a.match_rank()
+                .cmp(&b.match_rank())
+                .then_with(|| a.domain.cmp(&b.domain))
+        });
         self
     }
 }

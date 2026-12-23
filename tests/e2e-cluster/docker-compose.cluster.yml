@@ -39,7 +39,7 @@ x-iris: &iris
     IRIS_SESSION_SECRET: dev-session-secret-change-me
     IRIS_SECRET_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     IRIS_CLUSTER_ENABLED: "true"
-    IRIS_CLUSTER_SECRET: dev-cluster-secret-change-me
+    IRIS_CLUSTER_SECRET: dev-cluster-secret-change-me-0123456789abcdef
     IRIS_CLUSTER_PEERS: iris-1@iris-1:7000,iris-2@iris-2:7000,iris-3@iris-3:7000
     IRIS_CLUSTER_BIND: 0.0.0.0:7000
     IRIS_CLUSTER_DATA_DIR: /tmp/iris-cluster
@@ -133,6 +133,9 @@ services:
   # kumod build exercise it end-to-end.
   proxy-server:
     image: serjs/go-socks5-proxy:latest
+    # Open proxy on the trusted, isolated docker network (no auth needed).
+    environment:
+      REQUIRE_AUTH: "false"
     restart: unless-stopped
 
   haproxy:

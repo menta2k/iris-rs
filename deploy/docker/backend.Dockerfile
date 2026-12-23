@@ -1,7 +1,10 @@
 # iris-rs backend (the `iris` control-plane binary).
 # Multi-stage: build with the pinned stable toolchain, run on a slim base.
 
-FROM rust:1-slim AS builder
+# Pin the builder to bookworm so its glibc matches the bookworm runtime below
+# (a bare rust:1-slim now resolves to trixie/glibc 2.39, which the bookworm
+# runtime cannot load).
+FROM rust:1-slim-bookworm AS builder
 WORKDIR /src
 
 # System deps for building (TLS, etc.).

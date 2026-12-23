@@ -9,7 +9,7 @@ use iris_core::repo::NewAuditEntry;
 use iris_core::{
     AuditRepository, ConfigStateRepository, DkimRepository, DomainError, DomainResult,
     InboundRepository, OutboundRepository, RenderedPolicy, ResolvedGlobalSettings,
-    TlsPolicyRepository,
+    TlsPolicyRepository, VerpSettings,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
@@ -46,6 +46,15 @@ pub struct PolicyService {
     inbound: Option<Arc<dyn InboundRepository>>,
     log_hook_url: String,
     rspamd_url: String,
+    suppression_redis_url: String,
+    suppression_redis_cluster: bool,
+    verp: VerpSettings,
+    cluster_throttles: bool,
+    pinned_pools: Vec<String>,
+    path_tuning: iris_core::EgressPathTuning,
+    shaping: iris_core::ShapingSettings,
+    scan_enrichment: iris_core::ScanEnrichment,
+    log_transport: iris_core::LogTransport,
 }
 
 impl std::fmt::Debug for PolicyService {
@@ -72,7 +81,63 @@ impl PolicyService {
             inbound: None,
             log_hook_url: String::new(),
             rspamd_url: String::new(),
+            suppression_redis_url: String::new(),
+            suppression_redis_cluster: false,
+            verp: VerpSettings::default(),
+            cluster_throttles: false,
+            pinned_pools: Vec::new(),
+            path_tuning: iris_core::EgressPathTuning::default(),
+            shaping: iris_core::ShapingSettings::default(),
+            scan_enrichment: iris_core::ScanEnrichment::default(),
+            log_transport: iris_core::LogTransport::default(),
         }
+    }
+
+    /// Select the mail-event log transport (spec 004 US3). Default
+    /// [`LogTransport::Http`] keeps the existing HTTP log hook. Builder-style.
+    #[must_use]
+    pub fn with_log_transport(mut self, transport: iris_core::LogTransport) -> Self {
+        self.log_transport = transport;
+        self
+    }
+
+    /// Configure mass-mailing throughput tuning (spec 004 US2): cluster-wide
+    /// Redis throttles (SC-003), egress pools pinned per message (SC-004), and
+    /// egress-path timeouts / connection limits (SC-005). All-default leaves the
+    /// policy byte-identical. Builder-style, immutable.
+    #[must_use]
+    pub fn with_egress_tuning(
+        mut self,
+        cluster_throttles: bool,
+        pinned_pools: Vec<String>,
+        path_tuning: iris_core::EgressPathTuning,
+        shaping: iris_core::ShapingSettings,
+    ) -> Self {
+        self.cluster_throttles = cluster_throttles;
+        self.pinned_pools = pinned_pools;
+        self.path_tuning = path_tuning;
+        self.shaping = shaping;
+        self
+    }
+
+    /// Configure outbound VERP return-path rewrite + bounce capture (spec 004
+    /// US1). A disabled [`VerpSettings`] (the default) leaves the VERP block out
+    /// of the policy entirely. Builder-style, immutable.
+    #[must_use]
+    pub fn with_verp(mut self, verp: VerpSettings) -> Self {
+        self.verp = verp;
+        self
+    }
+
+    /// Configure the Valkey/Redis the generated policy reads the suppression
+    /// list from, so suppressed recipients are rejected at SMTP time. Must be
+    /// the same store iris's `SuppressionCache` writes to. An empty URL leaves
+    /// the suppression gate out of the policy. Builder-style, immutable.
+    #[must_use]
+    pub fn with_suppression_redis(mut self, url: impl Into<String>, cluster: bool) -> Self {
+        self.suppression_redis_url = url.into();
+        self.suppression_redis_cluster = cluster;
+        self
     }
 
     /// Configure the kumod log-hook endpoint so the generated policy ships log
@@ -88,6 +153,13 @@ impl PolicyService {
     #[must_use]
     pub fn with_rspamd_url(mut self, url: impl Into<String>) -> Self {
         self.rspamd_url = url.into();
+        self
+    }
+
+    /// Spec 004 US5: rspamd scan enrichment (verdict headers + result stream).
+    #[must_use]
+    pub fn with_scan_enrichment(mut self, enrichment: iris_core::ScanEnrichment) -> Self {
+        self.scan_enrichment = enrichment;
         self
     }
 
@@ -118,6 +190,15 @@ impl PolicyService {
         ResolvedGlobalSettings {
             log_hook_url: self.log_hook_url.clone(),
             rspamd_url: self.rspamd_url.clone(),
+            suppression_redis_url: self.suppression_redis_url.clone(),
+            suppression_redis_cluster: self.suppression_redis_cluster,
+            verp: self.verp.clone(),
+            cluster_throttles: self.cluster_throttles,
+            pinned_pools: self.pinned_pools.clone(),
+            path_tuning: self.path_tuning.clone(),
+            shaping: self.shaping.clone(),
+            scan_enrichment: self.scan_enrichment.clone(),
+            log_transport: self.log_transport.clone(),
             ..ResolvedGlobalSettings::default()
         }
     }

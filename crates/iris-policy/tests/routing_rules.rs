@@ -25,6 +25,7 @@ fn sender_ip_rule(ip: &str, pool: &str) -> RoutingRule {
     RoutingRule {
         id: Uuid::new_v4(),
         priority: 5,
+        match_type: "sender_ip".into(),
         match_header: None,
         match_conditions: json!({}),
         match_recipient: None,
@@ -74,5 +75,113 @@ fn disabled_sender_ip_rule_is_not_rendered() {
     assert!(
         !c.contains("'10.70.0.60'"),
         "a disabled rule must not render:\n{c}"
+    );
+}
+
+fn recipient_rule(match_type: &str, value: &str, pool: &str) -> RoutingRule {
+    RoutingRule {
+        id: Uuid::new_v4(),
+        priority: 10,
+        match_type: match_type.into(),
+        match_header: None,
+        match_conditions: json!({}),
+        match_recipient: Some(value.into()),
+        match_sender_ip: None,
+        mailclass: String::new(),
+        egress_pool: pool.into(),
+        enabled: true,
+    }
+}
+
+#[test]
+fn recipient_email_rule_matches_full_address() {
+    // A recipient_email rule compares the WHOLE address (user@domain), not just
+    // the domain — this is the capability a domain-only match cannot express.
+    let snap = ConfigSnapshot {
+        vmtas: vec![vmta("v-x", "10.70.0.31")],
+        routing_rules: vec![recipient_rule("recipient_email", "vip@example.com", "vip")],
+        ..Default::default()
+    };
+    let c = render(&snap).unwrap().content;
+    assert!(
+        c.contains("msg:recipient().user")
+            && c.contains("msg:recipient().domain")
+            && c.contains("'vip@example.com'"),
+        "expected a full-address comparison for a recipient_email rule:\n{c}"
+    );
+    assert!(c.contains("msg:set_meta('tenant', 'vip')"), "{c}");
+}
+
+#[test]
+fn recipient_domain_rule_matches_domain_only() {
+    let snap = ConfigSnapshot {
+        vmtas: vec![vmta("v-x", "10.70.0.31")],
+        routing_rules: vec![recipient_rule("recipient_domain", "example.com", "bulk")],
+        ..Default::default()
+    };
+    let c = render(&snap).unwrap().content;
+    assert!(
+        c.contains("msg:recipient().domain == 'example.com'")
+            && !c.contains("msg:recipient().user"),
+        "a recipient_domain rule compares the domain only:\n{c}"
+    );
+}
+
+#[test]
+fn legacy_empty_match_type_still_renders_domain() {
+    // Rows created before match types existed carry an empty match_type and must
+    // keep their original domain-match behaviour.
+    let snap = ConfigSnapshot {
+        vmtas: vec![vmta("v-x", "10.70.0.31")],
+        routing_rules: vec![recipient_rule("", "legacy.example", "legacy")],
+        ..Default::default()
+    };
+    let c = render(&snap).unwrap().content;
+    assert!(
+        c.contains("msg:recipient().domain == 'legacy.example'"),
+        "empty match_type must fall back to a domain match:\n{c}"
+    );
+}
+
+#[test]
+fn mailclass_rule_chains_conditions_as_or() {
+    // A mailclass rule may carry an OR-list of {header, value} conditions; each
+    // renders its own tenant test, all pinning the same egress pool — so any one
+    // matching routes the message (parity with the original iris).
+    let snap = ConfigSnapshot {
+        vmtas: vec![vmta("v-x", "10.70.0.31")],
+        routing_rules: vec![RoutingRule {
+            id: Uuid::new_v4(),
+            priority: 1,
+            match_type: "mailclass".into(),
+            match_header: None,
+            match_conditions: json!({
+                "any": [
+                    {"header": "X-Mail-Class", "value": "bulk"},
+                    {"header": "X-Campaign", "value": "newsletter"}
+                ]
+            }),
+            match_recipient: None,
+            match_sender_ip: None,
+            mailclass: "bulk".into(),
+            egress_pool: "promo".into(),
+            enabled: true,
+        }],
+        ..Default::default()
+    };
+    let c = render(&snap).unwrap().content;
+    assert!(
+        c.contains("get_first_named_header_value('X-Mail-Class') == 'bulk'"),
+        "first condition must render:\n{c}"
+    );
+    assert!(
+        c.contains("get_first_named_header_value('X-Campaign') == 'newsletter'"),
+        "second (chained) condition must render:\n{c}"
+    );
+    // Both conditions route to the same pool.
+    assert_eq!(
+        c.matches("msg:set_meta('tenant', 'promo')").count(),
+        2,
+        "both conditions pin the same egress pool:\n{c}"
     );
 }

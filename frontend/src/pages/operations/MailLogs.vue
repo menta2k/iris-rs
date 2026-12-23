@@ -1,15 +1,30 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { listMail, streamEvents, type MailFilter, type MailRecord } from '../../services/observe'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
+import Pager from '../../components/Pager.vue'
 
+const route = useRoute()
 const rows = ref<MailRecord[]>([])
 const selected = ref<MailRecord | null>(null)
 const error = ref('')
 const live = ref(true)
 const liveCount = ref(0)
-const filter = reactive<MailFilter>({ kind: '', domain: '', recipient: '' })
+// Dashboard charts drill down here via ?kind=&domain=&recipient= query params.
+const qp = (k: string): string => {
+  const v = route.query[k]
+  return typeof v === 'string' ? v : ''
+}
+const filter = reactive<MailFilter>({
+  kind: qp('kind'),
+  domain: qp('domain'),
+  recipient: qp('recipient'),
+})
+const page = ref(1)
+const pageSize = ref(25)
+const total = ref(0)
 let stopStream: (() => void) | null = null
 
 function messageOf(e: unknown): string {
@@ -24,11 +39,32 @@ async function refresh(): Promise<void> {
       kind: filter.kind || undefined,
       domain: filter.domain || undefined,
       recipient: filter.recipient || undefined,
+      page: page.value,
+      page_size: pageSize.value,
     }
-    rows.value = (await listMail(clean)).data
+    const reply = await listMail(clean)
+    rows.value = reply.data
+    total.value = reply.meta.total
   } catch (e: unknown) {
     error.value = messageOf(e)
   }
+}
+
+/** Reset to page 1 and reload — used by the filter form and page-size change. */
+function search(): void {
+  page.value = 1
+  void refresh()
+}
+
+function onPage(p: number): void {
+  page.value = p
+  void refresh()
+}
+
+function onPageSize(n: number): void {
+  pageSize.value = n
+  page.value = 1
+  void refresh()
 }
 
 function startLive(): void {
@@ -74,14 +110,14 @@ onUnmounted(() => {
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
-    <form class="card filters" @submit.prevent="refresh">
+    <form class="card filters" @submit.prevent="search">
       <input v-model="filter.kind" placeholder="type (Delivery/Bounce/…)" />
       <input v-model="filter.domain" placeholder="domain" />
       <input v-model="filter.recipient" placeholder="recipient" />
       <button type="submit">Filter</button>
     </form>
 
-    <div class="card table-card">
+    <div class="card table-card table-scroll">
       <table>
         <thead>
           <tr>
@@ -93,7 +129,17 @@ onUnmounted(() => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in rows" :key="r.id" class="row" @click="selected = r">
+          <tr
+            v-for="r in rows"
+            :key="r.id"
+            class="row"
+            tabindex="0"
+            role="button"
+            :aria-label="`View ${r.type} record for ${r.recipient ?? 'recipient'}`"
+            @click="selected = r"
+            @keydown.enter="selected = r"
+            @keydown.space.prevent="selected = r"
+          >
             <td class="mono">{{ r.occurred_at }}</td>
             <td>{{ r.type }}</td>
             <td>{{ r.recipient ?? '—' }}</td>
@@ -107,8 +153,23 @@ onUnmounted(() => {
       </table>
     </div>
 
-    <aside v-if="selected" class="drawer">
-      <button type="button" class="close btn-ghost" @click="selected = null">×</button>
+    <Pager
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      @update:page="onPage"
+      @update:page-size="onPageSize"
+    />
+
+    <aside
+      v-if="selected"
+      v-focus-trap="{ onClose: () => (selected = null) }"
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="`${selected.type} record detail`"
+    >
+      <button type="button" class="close btn-ghost" aria-label="Close" @click="selected = null">×</button>
       <h3>{{ selected.type }} · {{ selected.kumo_id }}</h3>
       <dl>
         <dt>Recipient</dt><dd>{{ selected.recipient ?? '—' }}</dd>
@@ -143,7 +204,7 @@ onUnmounted(() => {
 }
 .table-card {
   padding: 0;
-  overflow: hidden;
+  overflow-y: visible;
 }
 .table-card :deep(th),
 .table-card :deep(td) {

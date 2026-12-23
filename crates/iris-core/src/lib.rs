@@ -3,6 +3,7 @@
 //! Transport- and storage-agnostic by design (constitution Principle VI).
 
 pub mod deliverability;
+pub mod egress;
 pub mod entity;
 pub mod error;
 pub mod logrecord;
@@ -13,8 +14,9 @@ pub mod repo;
 pub mod snapshot;
 
 pub use deliverability::{
-    classification_suppresses, classify_bounce, decode_verp, decompress_report, parse_arf,
-    parse_dmarc_xml, ArfReport,
+    classification_suppresses, classify_bounce, decode_verp, decompress_report,
+    encode_verp_return_path, parse_arf, parse_dmarc_xml, parse_final_recipient,
+    verify_verp_return_path, ArfReport, VERP_DEFAULT_HMAC_LEN,
 };
 pub use entity::{
     AcmeCertificate, AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain,
@@ -24,6 +26,7 @@ pub use entity::{
     RspamdResult, SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup,
     VmtaGroupMember, WarmupSchedule, WorkerError,
 };
+pub use egress::{fnv1a_64, pin_egress_source};
 pub use error::{DomainError, DomainResult, ErrorKind};
 pub use logrecord::{is_hard_bounce, parse_record};
 pub use model::{Email, Page, Pagination};
@@ -43,6 +46,7 @@ pub use repo::{
     UserRepository, UserUpdate, WorkerErrorRepository,
 };
 pub use snapshot::{
-    ConfigSnapshot, DkimSigner, InboundRouteEntry, NodeIdentity, RenderedPolicy,
-    ResolvedGlobalSettings, TlsPolicyEntry, CURRENT_POLICY_FORMAT,
+    BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,
+    LogTransport, NodeIdentity, RenderedPolicy, ResolvedGlobalSettings, ScanEnrichment,
+    ShapingSettings, TlsPolicyEntry, VerpSettings, CURRENT_POLICY_FORMAT,
 };

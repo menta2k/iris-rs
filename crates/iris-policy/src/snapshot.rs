@@ -62,6 +62,12 @@ pub async fn assemble(
                 kind: r.kind,
                 destination: r.destination,
                 spam_scan: r.spam_scan,
+                webhook_sign: r.webhook_sign,
+                match_kind: if r.match_kind.is_empty() {
+                    "domain".into()
+                } else {
+                    r.match_kind
+                },
             })
             .collect(),
         None => Vec::new(),

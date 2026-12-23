@@ -21,7 +21,7 @@ use iris_core::{
 };
 use iris_mta::MtaAdapter;
 use iris_policy::render_for_node;
-use iris_secrets::{write_key_file, Cipher};
+use iris_secrets::{write_env_file, write_key_file, Cipher};
 
 /// Materializes the secret files the adopted snapshot references, locally and
 /// per-node (spec 003 US3, FR-020/021). Called before render/install; an error
@@ -74,6 +74,74 @@ impl SecretMaterializer for DkimMaterializer {
     }
 }
 
+/// The webhook-secret materializer (spec 004 US4, FR-032): for each signed webhook
+/// route the adopted snapshot references, decrypt this node's stored signing secret
+/// and write it to a `0600` env file as `IRIS_WEBHOOK_SECRET_<n>`, which kumod reads
+/// via `EnvironmentFile=`. The env-var index `<n>` is the route's position in the
+/// snapshot's `inbound_routes` list — exactly the index the policy template emits.
+/// Plaintext touches only that file; it is never rendered or logged. If no path is
+/// configured (`env_path` empty) or the snapshot has no signed webhook routes, this
+/// is a no-op.
+// Holds a `Cipher` (key material) which deliberately does not implement Debug.
+#[allow(missing_debug_implementations)]
+pub struct WebhookSecretMaterializer {
+    inbound: Arc<dyn iris_core::InboundRepository>,
+    cipher: Cipher,
+    env_path: String,
+}
+
+impl WebhookSecretMaterializer {
+    #[must_use]
+    pub fn new(
+        inbound: Arc<dyn iris_core::InboundRepository>,
+        cipher: Cipher,
+        env_path: impl Into<String>,
+    ) -> Self {
+        Self {
+            inbound,
+            cipher,
+            env_path: env_path.into(),
+        }
+    }
+}
+
+#[async_trait]
+impl SecretMaterializer for WebhookSecretMaterializer {
+    async fn materialize(&self, snapshot: &ConfigSnapshot) -> DomainResult<()> {
+        if self.env_path.is_empty() {
+            return Ok(());
+        }
+        // (domain → encrypted secret) for enabled signed webhook routes. Not
+        // short-circuited on empty: a signed route in the snapshot with no stored
+        // secret must surface below as an abort, not be silently skipped.
+        let material = self.inbound.webhook_signing_material().await?;
+        let by_domain: BTreeMap<&str, &str> = material
+            .iter()
+            .map(|(d, s)| (d.as_str(), s.as_str()))
+            .collect();
+
+        // Index by position in the snapshot's inbound_routes — the SAME index the
+        // policy template assigns to IRIS_WEBHOOK_SECRET_<n> (template loop.index0).
+        let mut entries: Vec<(String, String)> = Vec::new();
+        for (i, route) in snapshot.inbound_routes.iter().enumerate() {
+            if route.kind != "webhook" || !route.webhook_sign {
+                continue;
+            }
+            let encrypted = by_domain.get(route.domain.as_str()).ok_or_else(|| {
+                DomainError::conflict(format!(
+                    "no signing secret for webhook route {}; cannot activate policy",
+                    route.domain
+                ))
+            })?;
+            entries.push((format!("IRIS_WEBHOOK_SECRET_{i}"), (*encrypted).to_string()));
+        }
+        if entries.is_empty() {
+            return Ok(());
+        }
+        write_env_file(&self.cipher, &entries, Path::new(&self.env_path))
+    }
+}
+
 /// Per-node config reconcile worker. Holds the node's convergence state in memory
 /// (last adopted epoch + last installed init-checksum, for reload-vs-restart).
 #[allow(missing_debug_implementations)]
@@ -83,7 +151,7 @@ pub struct ConfigReconciler {
     mta: Arc<dyn MtaAdapter>,
     node_id: String,
     supported_format: i32,
-    materializer: Option<Arc<dyn SecretMaterializer>>,
+    materializers: Vec<Arc<dyn SecretMaterializer>>,
     adopted_epoch: i64,
     last_init_checksum: Option<String>,
 }
@@ -103,17 +171,19 @@ impl ConfigReconciler {
             mta,
             node_id: node_id.into(),
             supported_format,
-            materializer: None,
+            materializers: Vec::new(),
             adopted_epoch: 0,
             last_init_checksum: None,
         }
     }
 
-    /// Attach a secret materializer (003 US3): secrets the adopted snapshot
-    /// references are written locally before render/install.
+    /// Attach a secret materializer (003 US3 / 004 US4): secrets the adopted
+    /// snapshot references are written locally before render/install. May be called
+    /// more than once; each materializer runs in attach order (e.g. DKIM keys, then
+    /// webhook signing secrets). Any one failing aborts the adopt.
     #[must_use]
     pub fn with_materializer(mut self, materializer: Arc<dyn SecretMaterializer>) -> Self {
-        self.materializer = Some(materializer);
+        self.materializers.push(materializer);
         self
     }
 
@@ -189,7 +259,7 @@ impl ConfigReconciler {
         // the policy references key paths that must exist on this node before the
         // referencing signer activates. A failure here aborts the adopt — the node
         // keeps its previous policy rather than installing one with missing keys.
-        if let Some(materializer) = &self.materializer {
+        for materializer in &self.materializers {
             if let Err(e) = materializer.materialize(&snapshot).await {
                 tracing::error!(node_id = %self.node_id, error = %e,
                     "config: secret materialization failed; keeping current policy");

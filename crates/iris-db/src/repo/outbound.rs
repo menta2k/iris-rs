@@ -35,9 +35,13 @@ fn row_to_listener(r: &sqlx::postgres::PgRow) -> Listener {
         kind: r.get("kind"),
         bind: r.get("bind"),
         port: r.get("port"),
+        hostname: r.get("hostname"),
         relay_allowlist: r.get("relay_allowlist"),
-        role: r.get("role"),
-        tls_mode: r.get("tls_mode"),
+        tls_enabled: r.get("tls_enabled"),
+        tls_cert_path: r.get("tls_cert_path"),
+        tls_key_path: r.get("tls_key_path"),
+        require_auth: r.get("require_auth"),
+        max_message_size: r.get("max_message_size"),
         enabled: r.get("enabled"),
     }
 }
@@ -59,6 +63,7 @@ fn row_to_routing(r: &sqlx::postgres::PgRow) -> RoutingRule {
     RoutingRule {
         id: r.get("id"),
         priority: r.get("priority"),
+        match_type: r.get("match_type"),
         match_header: r.get("match_header"),
         match_conditions: r.get("match_conditions"),
         match_recipient: r.get("match_recipient"),
@@ -111,28 +116,47 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn create_listener(&self, n: NewListener) -> DomainResult<Listener> {
         let r = sqlx::query(
-            "INSERT INTO listeners (name, kind, bind, port, relay_allowlist, role, tls_mode, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+            "INSERT INTO listeners (name, kind, bind, port, hostname, relay_allowlist,
+                 tls_enabled, tls_cert_path, tls_key_path, require_auth, max_message_size, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *",
         )
-        .bind(&n.name).bind(&n.kind).bind(&n.bind).bind(n.port)
-        .bind(&n.relay_allowlist).bind(&n.role).bind(&n.tls_mode).bind(n.enabled)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
+        .bind(&n.name)
+        .bind(&n.kind)
+        .bind(&n.bind)
+        .bind(n.port)
+        .bind(&n.hostname)
+        .bind(&n.relay_allowlist)
+        .bind(n.tls_enabled)
+        .bind(&n.tls_cert_path)
+        .bind(&n.tls_key_path)
+        .bind(n.require_auth)
+        .bind(n.max_message_size)
+        .bind(n.enabled)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(row_to_listener(&r))
     }
 
     async fn update_listener(&self, id: Uuid, n: NewListener) -> DomainResult<Listener> {
         let r = sqlx::query(
-            "UPDATE listeners SET name=$2, kind=$3, bind=$4, port=$5, relay_allowlist=$6,
-             role=$7, tls_mode=$8, enabled=$9, updated_at=now() WHERE id=$1 RETURNING *",
+            "UPDATE listeners SET name=$2, kind=$3, bind=$4, port=$5, hostname=$6,
+             relay_allowlist=$7, tls_enabled=$8, tls_cert_path=$9, tls_key_path=$10,
+             require_auth=$11, max_message_size=$12, enabled=$13, updated_at=now()
+             WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(&n.name)
         .bind(&n.kind)
         .bind(&n.bind)
         .bind(n.port)
+        .bind(&n.hostname)
         .bind(&n.relay_allowlist)
-        .bind(&n.role)
-        .bind(&n.tls_mode)
+        .bind(n.tls_enabled)
+        .bind(&n.tls_cert_path)
+        .bind(&n.tls_key_path)
+        .bind(n.require_auth)
+        .bind(n.max_message_size)
         .bind(n.enabled)
         .fetch_optional(&self.pool)
         .await
@@ -292,11 +316,12 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn create_routing_rule(&self, n: NewRoutingRule) -> DomainResult<RoutingRule> {
         let r = sqlx::query(
-            "INSERT INTO routing_rules (priority, match_header, match_conditions, match_recipient,
-             match_sender_ip, mailclass, egress_pool, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+            "INSERT INTO routing_rules (priority, match_type, match_header, match_conditions,
+             match_recipient, match_sender_ip, mailclass, egress_pool, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
         )
         .bind(n.priority)
+        .bind(&n.match_type)
         .bind(&n.match_header)
         .bind(&n.match_conditions)
         .bind(&n.match_recipient)
@@ -312,12 +337,13 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn update_routing_rule(&self, id: Uuid, n: NewRoutingRule) -> DomainResult<RoutingRule> {
         let r = sqlx::query(
-            "UPDATE routing_rules SET priority=$2, match_header=$3, match_conditions=$4,
-             match_recipient=$5, match_sender_ip=$6, mailclass=$7, egress_pool=$8, enabled=$9,
+            "UPDATE routing_rules SET priority=$2, match_type=$3, match_header=$4, match_conditions=$5,
+             match_recipient=$6, match_sender_ip=$7, mailclass=$8, egress_pool=$9, enabled=$10,
              updated_at=now() WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(n.priority)
+        .bind(&n.match_type)
         .bind(&n.match_header)
         .bind(&n.match_conditions)
         .bind(&n.match_recipient)

@@ -23,7 +23,9 @@ pub mod rspamd;
 pub mod service_control;
 
 pub use acme::{AcmeRenewer, AcmeRenewerWorker};
-pub use config_reconcile::{ConfigReconciler, DkimMaterializer, SecretMaterializer};
+pub use config_reconcile::{
+    ConfigReconciler, DkimMaterializer, SecretMaterializer, WebhookSecretMaterializer,
+};
 pub use dmarc::{DmarcIngestor, DmarcWorker};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;

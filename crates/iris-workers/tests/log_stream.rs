@@ -175,3 +175,36 @@ async fn auto_suppress_can_be_disabled() {
     assert!(!out.suppressed);
     assert!(sup.entries.lock().unwrap().is_empty());
 }
+
+// Spec 004 US3 / FR-021: the redis-direct log transport XADDs `record` =
+// `message:get_data()`, the SAME bytes the HTTP path POSTs (and the bridge then
+// XADDs). The consumer reads the `record` field and parses it identically for
+// both transports, so switching transport changes nothing downstream. This mirrors
+// the consumer's own parse step (serde_json::from_str on the `record` field).
+#[tokio::test]
+async fn redis_direct_record_ingests_identically_to_http_path() {
+    use iris_core::parse_record;
+
+    let repo = Arc::new(FakeMailRepo::default());
+    let sup = Arc::new(FakeSuppressor::default());
+    let ing = ingestor(repo.clone(), sup.clone(), IngestSettings::default());
+
+    // A kumo log record exactly as `message:get_data()` serializes it — the single
+    // `record` field value both transports put on the stream.
+    let record_field =
+        r#"{"type":"Bounce","id":"xport-1","recipient":"gone@dead.example","response":"550 no such user"}"#;
+
+    // The consumer does exactly this: from_str on the `record` field, then ingest.
+    let value: serde_json::Value = serde_json::from_str(record_field).unwrap();
+    // parse_record accepts the same shape (no transport-specific field).
+    assert!(parse_record(&value).is_ok());
+    let out = ing.ingest(&value).await.unwrap();
+
+    assert!(out.inserted, "record persisted regardless of transport");
+    assert!(out.suppressed, "hard bounce auto-suppressed as on the HTTP path");
+    assert_eq!(*repo.count.lock().unwrap(), 1);
+    assert_eq!(
+        sup.entries.lock().unwrap().get("gone@dead.example").map(String::as_str),
+        Some("hard-bounce"),
+    );
+}

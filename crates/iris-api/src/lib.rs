@@ -9,6 +9,7 @@ pub mod caching;
 pub mod envelope;
 pub mod error;
 pub mod handlers;
+pub mod pagination;
 pub mod routes;
 pub mod state;
 
@@ -229,6 +230,10 @@ pub fn build_router(state: AppState) -> Router {
             "/dashboard/summary",
             get(handlers::operations::dashboard_summary),
         )
+        .route(
+            "/dashboard/stats",
+            get(handlers::operations::dashboard_stats),
+        )
         .route("/queues", get(handlers::operations::list_queues))
         .route("/queues/action", post(handlers::operations::queue_action))
         .route(
@@ -305,6 +310,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/inject", post(handlers::injection::inject))
         // 002-cluster-ha US6: operator-facing cluster health (read-only).
+        .route(
+            "/cluster/leader-health",
+            get(handlers::cluster::leader_health),
+        )
         .route("/cluster/status", get(handlers::cluster::cluster_status))
         .route("/cluster/buffer", get(handlers::cluster::cluster_buffer))
         // 003 US2: node self-registration (leader-only; RBAC cluster:write).

@@ -9,6 +9,7 @@ workspace = true
 [dependencies]
 iris-core = { workspace = true }
 async-trait = "0.1"
+serde_json = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }

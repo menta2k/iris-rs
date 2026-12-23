@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../services/http'
 import { useAuthStore } from '../stores/auth'
 import PageHeader from '../components/PageHeader.vue'
+import DashboardStats from '../components/DashboardStats.vue'
 
 interface Summary {
   total_messages: number
@@ -11,8 +12,34 @@ interface Summary {
   probes: number
 }
 
+interface ClusterNode {
+  healthy: boolean
+}
+interface ConfigNode {
+  config_state: string
+}
+interface ClusterStatus {
+  enabled: boolean
+  leader_id: string | null
+  has_quorum: boolean
+  term: number
+  nodes: ClusterNode[]
+  config_nodes?: ConfigNode[]
+  published_epoch?: number
+}
+
+interface QueueInfo {
+  name: string
+  messages: number
+  status: string
+}
+
 const auth = useAuthStore()
 const summary = ref<Summary | null>(null)
+const cluster = ref<ClusterStatus | null>(null)
+/** Total messages across all MTA queues; null while unknown/unavailable. */
+const queued = ref<number | null>(null)
+const activeQueues = ref(0)
 const error = ref('')
 
 onMounted(async () => {
@@ -22,7 +49,36 @@ onMounted(async () => {
   } catch (e: unknown) {
     error.value = e instanceof ApiError ? e.message : 'Failed to load dashboard'
   }
+  // Queue depth is best-effort: needs queue:read and a reachable MTA. Hide the
+  // tile rather than fail the dashboard when either is missing.
+  if (auth.can('queue:read')) {
+    try {
+      const reply = await apiFetch<{ data: QueueInfo[] }>('/queues')
+      queued.value = reply.data.reduce((sum, q) => sum + q.messages, 0)
+      activeQueues.value = reply.data.filter((q) => q.status === 'active').length
+    } catch {
+      queued.value = null
+    }
+  }
+  // Cluster health is best-effort: hide the panel if it's unavailable or the
+  // user can't read it, without failing the rest of the dashboard.
+  try {
+    const reply = await apiFetch<{ data: ClusterStatus }>('/cluster/status')
+    cluster.value = reply.data
+  } catch {
+    cluster.value = null
+  }
 })
+
+const healthyNodes = computed(() => cluster.value?.nodes.filter((n) => n.healthy).length ?? 0)
+const totalNodes = computed(() => cluster.value?.nodes.length ?? 0)
+const inSyncNodes = computed(
+  () => cluster.value?.config_nodes?.filter((n) => n.config_state === 'in_sync').length ?? 0,
+)
+const totalConfigNodes = computed(() => cluster.value?.config_nodes?.length ?? 0)
+const configDrift = computed(
+  () => totalConfigNodes.value > 0 && inSyncNodes.value < totalConfigNodes.value,
+)
 
 const tiles: { key: keyof Summary; label: string; glyph: string; tone: string }[] = [
   { key: 'total_messages', label: 'Messages', glyph: '✉', tone: 'primary' },
@@ -72,8 +128,61 @@ const shortcuts = computed(() =>
         </div>
         <span class="avatar" :class="`tone-${t.tone}`">{{ t.glyph }}</span>
       </div>
+      <router-link v-if="queued !== null" to="/operations/console" class="tile card queue-tile">
+        <div class="tile-text">
+          <span class="label">Queued now</span>
+          <span class="value">{{ queued.toLocaleString() }}</span>
+          <span class="sub">{{ activeQueues }} active queue{{ activeQueues === 1 ? '' : 's' }}</span>
+        </div>
+        <span class="avatar tone-success">⧗</span>
+      </router-link>
     </div>
     <p v-else-if="!error" class="loading">Loading summary…</p>
+
+    <h3 class="section-title">Statistics</h3>
+    <DashboardStats />
+
+    <template v-if="cluster">
+      <h3 class="section-title">Cluster</h3>
+      <router-link to="/operations/cluster" class="cluster card">
+        <template v-if="cluster.enabled">
+          <div class="c-stat">
+            <span class="label">Leader</span>
+            <span class="value mono">{{ cluster.leader_id ?? '—' }}</span>
+          </div>
+          <div class="c-stat">
+            <span class="label">Quorum</span>
+            <span :class="['badge', cluster.has_quorum ? 'badge-ok' : 'badge-bad']">
+              {{ cluster.has_quorum ? 'present' : 'lost' }}
+            </span>
+          </div>
+          <div class="c-stat">
+            <span class="label">Nodes healthy</span>
+            <span :class="['badge', healthyNodes === totalNodes ? 'badge-ok' : 'badge-warn']">
+              {{ healthyNodes }}/{{ totalNodes }}
+            </span>
+          </div>
+          <div v-if="totalConfigNodes" class="c-stat">
+            <span class="label">Config in sync</span>
+            <span :class="['badge', configDrift ? 'badge-warn' : 'badge-ok']">
+              {{ inSyncNodes }}/{{ totalConfigNodes }}
+            </span>
+          </div>
+          <div v-if="cluster.published_epoch !== undefined" class="c-stat">
+            <span class="label">Epoch</span>
+            <span class="value mono">{{ cluster.published_epoch }}</span>
+          </div>
+        </template>
+        <template v-else>
+          <div class="c-stat">
+            <span class="label">Mode</span>
+            <span class="badge badge-ok">single-node</span>
+          </div>
+          <span class="single-note">This node is its own permanent leader.</span>
+        </template>
+        <span class="c-link" aria-hidden="true">View details →</span>
+      </router-link>
+    </template>
 
     <h3 class="section-title">Jump to</h3>
     <div class="shortcuts">
@@ -145,6 +254,21 @@ const shortcuts = computed(() =>
   background: rgba(0, 186, 209, 0.16);
   color: var(--color-info);
 }
+.tone-success {
+  background: rgba(40, 199, 111, 0.16);
+  color: var(--color-success);
+}
+.sub {
+  color: var(--color-ink-faint);
+  font-size: 0.75rem;
+}
+.queue-tile {
+  text-decoration: none;
+  transition: border-color 0.12s ease;
+}
+.queue-tile:hover {
+  border-color: var(--color-brand-400);
+}
 .loading {
   color: var(--color-ink-faint);
   font-size: 0.875rem;
@@ -152,6 +276,47 @@ const shortcuts = computed(() =>
 
 .section-title {
   margin: 2.1rem 0 0.9rem;
+}
+
+/* Compact cluster panel — a single card linking to full Cluster Health. */
+.cluster {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  flex-wrap: wrap;
+  padding: 1.1rem 1.4rem;
+  text-decoration: none;
+  color: inherit;
+  transition: background 0.12s ease;
+}
+.cluster:hover {
+  background: rgba(225, 222, 245, 0.05);
+  text-decoration: none;
+}
+.c-stat {
+  display: grid;
+  gap: 0.3rem;
+}
+.c-stat .label {
+  color: var(--color-ink-soft);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.c-stat .value {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--color-ink);
+}
+.single-note {
+  color: var(--color-ink-soft);
+  font-size: 0.875rem;
+}
+.c-link {
+  margin-left: auto;
+  color: var(--color-brand-300);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .shortcuts {
   display: grid;

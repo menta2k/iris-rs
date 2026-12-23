@@ -1682,9 +1682,12 @@ dependencies = [
  "async-trait",
  "chrono",
  "flate2",
+ "hex",
+ "hmac",
  "quick-xml",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -1740,6 +1743,7 @@ dependencies = [
  "iris-core",
  "reqwest",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]
@@ -1782,6 +1786,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "iris-core",
+ "serde_json",
  "tokio",
 ]
 

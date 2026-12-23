@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
@@ -15,6 +15,7 @@ const password = ref('')
 const code = ref('')
 const mfaToken = ref('')
 const error = ref('')
+const errorRef = ref<HTMLElement | null>(null)
 const busy = ref(false)
 
 function messageOf(e: unknown): string {
@@ -22,6 +23,13 @@ function messageOf(e: unknown): string {
     return e.message
   }
   return e instanceof Error ? e.message : 'Unexpected error'
+}
+
+/** Surface a failure and move keyboard/SR focus to the alert. */
+async function fail(e: unknown): Promise<void> {
+  error.value = messageOf(e)
+  await nextTick()
+  errorRef.value?.focus()
 }
 
 async function submitCredentials(): Promise<void> {
@@ -36,7 +44,7 @@ async function submitCredentials(): Promise<void> {
       await router.push('/')
     }
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    await fail(e)
   } finally {
     busy.value = false
   }
@@ -49,7 +57,7 @@ async function submitMfa(): Promise<void> {
     await auth.verifyMfa(mfaToken.value, code.value)
     await router.push('/')
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    await fail(e)
   } finally {
     busy.value = false
   }
@@ -100,7 +108,7 @@ async function submitMfa(): Promise<void> {
         <button type="submit" class="full" :disabled="busy">Verify</button>
       </form>
 
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-if="error" ref="errorRef" class="error" role="alert" tabindex="-1">{{ error }}</p>
     </div>
   </div>
 </template>

@@ -180,6 +180,111 @@ fn apply_dmarc_field(
     }
 }
 
+// ---------------------------------------------------------------------------
+// VERP return-path authenticator (spec 004 US1, FR-001/002/005).
+//
+// Outbound mail's envelope return-path is rewritten to
+// `b+<hmac16>.<msgid>@<bounce_domain>`, where `<hmac16>` is the first `hmac_len`
+// hex chars of HMAC-SHA256(key = server VERP secret, msg = kumo message id) and
+// `<msgid>` is the kumo message id. On bounce receipt the authenticator is
+// recomputed over the embedded msgid and compared in constant time, so a forged
+// or tampered return-path never correlates to a message (FR-002, SC-002).
+// ---------------------------------------------------------------------------
+
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+/// Default number of hex chars of the authenticator kept in the return-path.
+pub const VERP_DEFAULT_HMAC_LEN: usize = 16;
+/// Local-part prefix identifying an iris VERP bounce address.
+const VERP_PREFIX: &str = "b+";
+
+/// Compute the full hex HMAC-SHA256 of `msgid` under `secret`.
+fn verp_hmac_hex(secret: &[u8], msgid: &str) -> String {
+    // HMAC accepts a key of any length; construction cannot fail.
+    let mut mac = <Hmac<Sha256>>::new_from_slice(secret).expect("HMAC accepts any key length");
+    mac.update(msgid.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Constant-time equality for two byte slices (no early exit on mismatch).
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Build the VERP return-path for an outbound message (FR-001).
+///
+/// `hmac_len` is clamped to the 8..=64 hex-char range; pass
+/// [`VERP_DEFAULT_HMAC_LEN`] for the default.
+#[must_use]
+pub fn encode_verp_return_path(
+    msgid: &str,
+    secret: &[u8],
+    bounce_domain: &str,
+    hmac_len: usize,
+) -> String {
+    let n = hmac_len.clamp(8, 64);
+    let full = verp_hmac_hex(secret, msgid);
+    let auth = &full[..n.min(full.len())];
+    format!("{VERP_PREFIX}{auth}.{msgid}@{bounce_domain}")
+}
+
+/// Verify a received VERP return-path and recover the originating message id
+/// (FR-005). Returns `None` when the address is not an iris VERP address or the
+/// authenticator does not verify (forged/tampered — FR-002, SC-002).
+#[must_use]
+pub fn verify_verp_return_path(return_path: &str, secret: &[u8], hmac_len: usize) -> Option<String> {
+    let n = hmac_len.clamp(8, 64);
+    let local = return_path.split('@').next()?;
+    let rest = local.strip_prefix(VERP_PREFIX)?;
+    // Authenticator is exactly `n` hex chars, then `.`, then the msgid (which may
+    // itself contain dots — split by the fixed authenticator length, not on `.`).
+    if rest.len() < n + 1 {
+        return None;
+    }
+    let (auth, dot_msgid) = rest.split_at(n);
+    let msgid = dot_msgid.strip_prefix('.')?;
+    if msgid.is_empty() {
+        return None;
+    }
+    let expected = verp_hmac_hex(secret, msgid);
+    let expected_auth = expected.get(..n)?;
+    if ct_eq(auth.as_bytes(), expected_auth.as_bytes()) {
+        Some(msgid.to_string())
+    } else {
+        None
+    }
+}
+
+/// Recover the failed recipient from a DSN body's `Final-Recipient` (or
+/// `Original-Recipient`) header (spec 004 US1). The header value is
+/// `<addr-type>; <address>`, e.g. `rfc822; user@example.com`. Returns `None`
+/// when absent — the HMAC VERP address encodes the message id, not the
+/// recipient, so the failed address is recovered from the bounce body.
+#[must_use]
+pub fn parse_final_recipient(raw: &str) -> Option<String> {
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("final-recipient:") || lower.starts_with("original-recipient:") {
+            let value = line.split_once(':')?.1;
+            // Strip the optional "<addr-type>;" prefix.
+            let addr = value.rsplit(';').next().unwrap_or(value).trim();
+            let addr = addr.trim_matches(|c| c == '<' || c == '>').trim();
+            if addr.contains('@') {
+                return Some(addr.to_string());
+            }
+        }
+    }
+    None
+}
+
 /// Decompress a DMARC report attachment: gzip (magic `1f 8b`) is inflated,
 /// otherwise the bytes are assumed to already be XML. (ZIP support is deferred.)
 ///

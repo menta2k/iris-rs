@@ -22,9 +22,13 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             },
             bind: "0.0.0.0".into(),
             port: 2500 + i,
+            hostname: format!("mx-{i:02}.example.com"),
             relay_allowlist: vec!["10.0.0.0/8".into()],
-            role: "submission".into(),
-            tls_mode: "opportunistic".into(),
+            tls_enabled: false,
+            tls_cert_path: String::new(),
+            tls_key_path: String::new(),
+            require_auth: false,
+            max_message_size: 0,
             enabled: true,
         })
         .collect();
@@ -64,6 +68,8 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             kind: "maildir".into(),
             destination: "/var/mail".into(),
             spam_scan: "tag".into(),
+            webhook_sign: false,
+            match_kind: "domain".into(),
         })
         .collect();
 
@@ -93,6 +99,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             }],
         }],
         routing_rules: vec![RoutingRule {
+            match_type: "recipient_domain".into(),
             id: Uuid::nil(),
             priority: 100,
             match_header: None,

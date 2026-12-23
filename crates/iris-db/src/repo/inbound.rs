@@ -28,19 +28,22 @@ fn row_to_route(r: &sqlx::postgres::PgRow) -> InboundRoute {
         kind: r.get("type"),
         destination: r.get("destination"),
         spam_scan: r.get("spam_scan"),
+        match_kind: r.get("match_kind"),
+        webhook_sign: r.get("webhook_sign"),
+        webhook_secret_enc: r.get("webhook_secret"),
         enabled: r.get("enabled"),
     }
 }
 fn validate(n: &NewInboundRoute) -> DomainResult<()> {
-    if !matches!(n.kind.as_str(), "maildir" | "forward" | "webhook") {
-        return Err(DomainError::validation(
-            "type must be maildir|forward|webhook",
-        ));
+    n.validate()
+}
+/// Default an empty match_kind to `domain` before binding.
+fn match_kind_or_default(m: &str) -> &str {
+    if m.is_empty() {
+        "domain"
+    } else {
+        m
     }
-    if !matches!(n.spam_scan.as_str(), "off" | "tag" | "enforce") {
-        return Err(DomainError::validation("spam_scan must be off|tag|enforce"));
-    }
-    Ok(())
 }
 #[async_trait]
 impl InboundRepository for PgInboundRepository {
@@ -54,13 +57,16 @@ impl InboundRepository for PgInboundRepository {
     async fn create(&self, n: NewInboundRoute) -> DomainResult<InboundRoute> {
         validate(&n)?;
         let r = sqlx::query(
-            "INSERT INTO inbound_routes (domain, type, destination, spam_scan, enabled)
-             VALUES ($1,$2,$3,$4,$5) RETURNING *",
+            "INSERT INTO inbound_routes (domain, type, destination, spam_scan, match_kind, webhook_sign, webhook_secret, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
         )
         .bind(&n.domain)
         .bind(&n.kind)
         .bind(&n.destination)
         .bind(&n.spam_scan)
+        .bind(match_kind_or_default(&n.match_kind))
+        .bind(n.webhook_sign)
+        .bind(&n.webhook_secret_enc)
         .bind(n.enabled)
         .fetch_one(&self.pool)
         .await
@@ -71,13 +77,17 @@ impl InboundRepository for PgInboundRepository {
         validate(&n)?;
         let r = sqlx::query(
             "UPDATE inbound_routes SET domain=$2, type=$3, destination=$4, spam_scan=$5,
-             enabled=$6, updated_at=now() WHERE id=$1 RETURNING *",
+             match_kind=$6, webhook_sign=$7, webhook_secret=$8, enabled=$9, updated_at=now()
+             WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(&n.domain)
         .bind(&n.kind)
         .bind(&n.destination)
         .bind(&n.spam_scan)
+        .bind(match_kind_or_default(&n.match_kind))
+        .bind(n.webhook_sign)
+        .bind(&n.webhook_secret_enc)
         .bind(n.enabled)
         .fetch_optional(&self.pool)
         .await
@@ -101,6 +111,24 @@ impl InboundRepository for PgInboundRepository {
                 .await
                 .map_err(map_sqlx)?;
         Ok(r.as_ref().map(row_to_route))
+    }
+    async fn webhook_signing_material(&self) -> DomainResult<Vec<(String, String)>> {
+        let rows = sqlx::query(
+            "SELECT domain, webhook_secret FROM inbound_routes
+             WHERE type='webhook' AND webhook_sign=true AND enabled=true
+               AND webhook_secret <> '' ORDER BY domain",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                let d: String = r.get("domain");
+                let s: String = r.get("webhook_secret");
+                (d, s)
+            })
+            .collect())
     }
 }
 

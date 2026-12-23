@@ -154,5 +154,11 @@ services:
       IRIS_RSPAMD_MODE: report
       # kumod ships log records here; the bridge XADDs them to iris.mail.events.
       IRIS_KUMOMTA_LOG_HOOK_URL: http://10.70.0.11:4242/log
+      # VERP (spec 004 US1) is OFF by default so it does not perturb M1/M2.
+      # Uncomment these + run with E2E_VERP=1 to exercise scenarios/m6_verp.sh.
+      # IRIS_VERP_ENABLED: "true"
+      # IRIS_VERP_DEFAULT_BOUNCE_DOMAIN: bounce.test
+      # IRIS_VERP_SECRET: e2e-verp-secret
+      # IRIS_VERP_HMAC_LEN: "16"
     ports:
       - "8080:8080"

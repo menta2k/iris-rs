@@ -64,7 +64,7 @@ async fn operator_config_lifecycle_journey() {
             "POST",
             "/api/v1/listeners",
             Some(&t),
-            Some(json!({ "name": "mx", "kind": "inbound-mx", "port": 25 })),
+            Some(json!({ "name": "mx", "kind": "inbound-mx", "port": 25, "hostname": "mx.example.com" })),
         )
         .await;
     assert_eq!(status, 201);

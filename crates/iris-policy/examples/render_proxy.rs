@@ -14,6 +14,7 @@ fn header_rule(priority: i32, value: &str, pool: &str) -> RoutingRule {
     RoutingRule {
         id: Uuid::new_v4(),
         priority,
+        match_type: "mailclass".into(),
         match_header: Some("X-Mail-Class".into()),
         match_conditions: json!({ "equals": value }),
         match_recipient: None,

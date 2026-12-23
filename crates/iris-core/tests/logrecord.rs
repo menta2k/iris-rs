@@ -29,6 +29,22 @@ fn parses_a_delivery_record() {
 }
 
 #[test]
+fn captures_message_size() {
+    let base = json!({ "type": "Reception", "id": "s-1", "size": 20_480 });
+    assert_eq!(parse_record(&base).unwrap().size_bytes, Some(20_480));
+
+    // `size_bytes` is accepted as an alias.
+    let alias = json!({ "type": "Reception", "id": "s-2", "size_bytes": 512 });
+    assert_eq!(parse_record(&alias).unwrap().size_bytes, Some(512));
+
+    // Absent or negative size → None.
+    let none = json!({ "type": "Reception", "id": "s-3" });
+    assert_eq!(parse_record(&none).unwrap().size_bytes, None);
+    let neg = json!({ "type": "Reception", "id": "s-4", "size": -5 });
+    assert_eq!(parse_record(&neg).unwrap().size_bytes, None);
+}
+
+#[test]
 fn parses_a_bounce_with_classification() {
     let v = json!({
         "type": "Bounce",

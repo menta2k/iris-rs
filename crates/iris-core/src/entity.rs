@@ -50,9 +50,17 @@ pub struct Listener {
     pub kind: String, // "inbound-mx" | "submission"
     pub bind: String,
     pub port: i32,
+    /// EHLO/MX hostname this listener announces (rendered as `hostname`).
+    pub hostname: String,
     pub relay_allowlist: Vec<String>,
-    pub role: String,
-    pub tls_mode: String,
+    /// When set, the listener offers STARTTLS using the cert/key below.
+    pub tls_enabled: bool,
+    pub tls_cert_path: String,
+    pub tls_key_path: String,
+    /// Require SMTP AUTH on this listener (submission).
+    pub require_auth: bool,
+    /// Max accepted message size in bytes; 0 means no explicit cap.
+    pub max_message_size: i64,
     pub enabled: bool,
 }
 
@@ -95,6 +103,10 @@ pub struct VmtaGroup {
 pub struct RoutingRule {
     pub id: Uuid,
     pub priority: i32,
+    /// What the rule matches on: `recipient_domain` | `recipient_email` |
+    /// `sender_ip` | `mailclass`. Empty means "infer from the populated legacy
+    /// column" (back-compat for rows created before match types existed).
+    pub match_type: String,
     pub match_header: Option<String>,
     pub match_conditions: Value,
     pub match_recipient: Option<String>,
@@ -153,6 +165,8 @@ pub struct MailRecord {
     pub response: Option<String>,
     pub next_attempt: Option<chrono::DateTime<chrono::Utc>>,
     pub occurred_at: chrono::DateTime<chrono::Utc>,
+    /// Message size in bytes as reported by KumoMTA, or `None`.
+    pub size_bytes: Option<i64>,
 }
 
 /// A recorded worker failure (`worker_error_logs`).
@@ -274,6 +288,13 @@ pub struct InboundRoute {
     pub kind: String,        // maildir | forward | webhook
     pub destination: String, // path | smarthost | webhook url
     pub spam_scan: String,   // off | tag | enforce
+    pub match_kind: String,  // address | domain (address wins, FR-033)
+    pub webhook_sign: bool,  // US4: sign webhook POSTs (secret from kumod env)
+    /// AES-GCM token of the webhook signing secret (FR-032). Never serialized
+    /// (skipped), never returned by the API, never rendered into the policy — it
+    /// is decrypted only to materialize the node-local env file for kumod.
+    #[serde(skip)]
+    pub webhook_secret_enc: String,
     pub enabled: bool,
 }
 

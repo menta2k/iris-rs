@@ -15,7 +15,7 @@ use iris_core::DomainError;
 pub mod dkim;
 pub mod materialize;
 pub use dkim::{generate as generate_dkim_key, GeneratedDkimKey};
-pub use materialize::write_key_file;
+pub use materialize::{write_env_file, write_key_file};
 
 const NONCE_LEN: usize = 12; // 96-bit GCM nonce
 const KEY_LEN: usize = 32; // 256-bit key

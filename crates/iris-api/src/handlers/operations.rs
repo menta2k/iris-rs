@@ -32,6 +32,17 @@ pub async fn dashboard_summary(
     Ok(Json(json!({ "data": summary })))
 }
 
+/// Rich aggregate statistics for the dashboard charts (delivery rates, per-VMTA
+/// and per-domain outcomes, classification reasons, volume-over-time, sizes).
+pub async fn dashboard_stats(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::DashboardRead)?;
+    let stats = s.services()?.dashboard.stats().await?;
+    Ok(Json(json!({ "data": stats })))
+}
+
 // ---- Queues + service control ----
 
 pub async fn list_queues(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {

@@ -161,9 +161,13 @@ pub struct NewListener {
     pub kind: String,
     pub bind: String,
     pub port: i32,
+    pub hostname: String,
     pub relay_allowlist: Vec<String>,
-    pub role: String,
-    pub tls_mode: String,
+    pub tls_enabled: bool,
+    pub tls_cert_path: String,
+    pub tls_key_path: String,
+    pub require_auth: bool,
+    pub max_message_size: i64,
     pub enabled: bool,
 }
 
@@ -192,6 +196,7 @@ pub struct NewVmtaGroup {
 #[derive(Debug, Clone)]
 pub struct NewRoutingRule {
     pub priority: i32,
+    pub match_type: String,
     pub match_header: Option<String>,
     pub match_conditions: Value,
     pub match_recipient: Option<String>,
@@ -376,6 +381,9 @@ pub struct NewMailRecord {
     pub response: Option<String>,
     pub next_attempt: Option<chrono::DateTime<chrono::Utc>>,
     pub occurred_at: chrono::DateTime<chrono::Utc>,
+    /// Message size in bytes, as reported by KumoMTA (`size`). `None` when the
+    /// record carries no size.
+    pub size_bytes: Option<i64>,
 }
 
 /// Filters for the Mail Logs query.
@@ -543,7 +551,70 @@ pub struct NewInboundRoute {
     pub kind: String,
     pub destination: String,
     pub spam_scan: String,
+    /// `address` | `domain` (US4, FR-033); empty defaults to `domain`.
+    pub match_kind: String,
+    /// US4: sign webhook POSTs with an HMAC (secret materialized to kumod env).
+    pub webhook_sign: bool,
+    /// AES-GCM token of the webhook signing secret (FR-032), already encrypted by
+    /// the caller. Empty when unsigned. Required (non-empty) when a webhook route
+    /// sets `webhook_sign`. Never logged or rendered.
+    pub webhook_secret_enc: String,
     pub enabled: bool,
+}
+
+impl NewInboundRoute {
+    /// Validate an inbound route's delivery fields at the boundary (spec 004 US4,
+    /// data-model **InboundRouteDelivery**): the action is one of the known kinds,
+    /// exactly that action's required destination shape is present (an absolute
+    /// `maildir_path`, or a parseable http(s) `webhook_url`), and the scan/match
+    /// enums are valid. A signed webhook route MUST carry an (already-encrypted)
+    /// signing secret; the plaintext is handled out-of-band and never seen here.
+    ///
+    /// # Errors
+    /// Returns a validation error describing the first field that is invalid.
+    pub fn validate(&self) -> crate::DomainResult<()> {
+        use crate::DomainError;
+        if !matches!(self.kind.as_str(), "maildir" | "forward" | "webhook") {
+            return Err(DomainError::validation("type must be maildir|forward|webhook"));
+        }
+        if !matches!(self.spam_scan.as_str(), "off" | "tag" | "enforce") {
+            return Err(DomainError::validation("spam_scan must be off|tag|enforce"));
+        }
+        if !matches!(self.match_kind.as_str(), "" | "address" | "domain") {
+            return Err(DomainError::validation("match_kind must be address|domain"));
+        }
+        match self.kind.as_str() {
+            "maildir" => {
+                if !self.destination.starts_with('/') {
+                    return Err(DomainError::validation(
+                        "maildir destination must be an absolute path",
+                    ));
+                }
+            }
+            "webhook" => {
+                let ok = self.destination.starts_with("http://")
+                    || self.destination.starts_with("https://");
+                if !ok {
+                    return Err(DomainError::validation(
+                        "webhook destination must be an http(s) URL",
+                    ));
+                }
+                if self.webhook_sign && self.webhook_secret_enc.is_empty() {
+                    return Err(DomainError::validation(
+                        "a signed webhook route requires a signing secret",
+                    ));
+                }
+            }
+            _ => {}
+        }
+        // Only webhook routes may carry a signing secret.
+        if self.kind != "webhook" && !self.webhook_secret_enc.is_empty() {
+            return Err(DomainError::validation(
+                "only webhook routes may set a signing secret",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Inbound-route persistence + dispatch lookup.
@@ -555,6 +626,13 @@ pub trait InboundRepository: Send + Sync {
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
     /// Select the route serving `domain`, if any (dispatch decision).
     async fn route_for(&self, domain: &str) -> DomainResult<Option<InboundRoute>>;
+    /// `(domain, encrypted_secret)` for every enabled signed webhook route, used by
+    /// the per-node secret materializer to write the `0600` env file kumod reads
+    /// (FR-032). The plaintext never leaves the materializer. Default returns none
+    /// so stub/non-DB repos need not implement it.
+    async fn webhook_signing_material(&self) -> DomainResult<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
 }
 
 /// rspamd filter-result persistence.
@@ -709,10 +787,65 @@ pub struct DashboardSummary {
     pub probes: i64,
 }
 
+/// A `{ label, count }` row from a GROUP BY aggregation.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LabeledCount {
+    pub label: String,
+    pub count: i64,
+}
+
+/// Delivered vs failed counts for one dimension value (domain or VMTA).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OutcomeBreakdown {
+    pub label: String,
+    pub delivered: i64,
+    pub bounced: i64,
+    pub deferred: i64,
+    pub total: i64,
+}
+
+/// A time bucket of mail volume split by outcome.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VolumeBucket {
+    pub bucket: chrono::DateTime<chrono::Utc>,
+    pub delivered: i64,
+    pub bounced: i64,
+    pub other: i64,
+}
+
+/// A message-size histogram bin (`max_bytes = None` is the open-ended top bin).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SizeBin {
+    pub label: String,
+    pub max_bytes: Option<i64>,
+    pub count: i64,
+}
+
+/// Rich dashboard statistics for the charts section.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct DashboardStats {
+    /// Count per record type (Delivery, Bounce, …) — the delivery-rate breakdown.
+    pub by_type: Vec<LabeledCount>,
+    /// Top destination domains by volume, with per-outcome split.
+    pub top_domains: Vec<OutcomeBreakdown>,
+    /// Per-VMTA (egress source) volume, with per-outcome split.
+    pub by_vmta: Vec<OutcomeBreakdown>,
+    /// Failure / classification reasons (includes rspamd `spam_block`).
+    pub by_classification: Vec<LabeledCount>,
+    /// Volume over time, split by outcome.
+    pub volume: Vec<VolumeBucket>,
+    /// Message-size histogram.
+    pub size_histogram: Vec<SizeBin>,
+    /// Average message size in bytes over records that report one (0 when none).
+    pub avg_size_bytes: i64,
+}
+
 /// Dashboard aggregate reads.
 #[async_trait]
 pub trait DashboardRepository: Send + Sync {
     async fn summary(&self) -> DomainResult<DashboardSummary>;
+    /// Rich aggregate statistics for the dashboard charts.
+    async fn stats(&self) -> DomainResult<DashboardStats>;
 }
 
 // ---- US8: injection repository ----
