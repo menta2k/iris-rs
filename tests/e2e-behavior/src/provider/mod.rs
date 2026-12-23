@@ -44,6 +44,9 @@ pub enum Capability {
     TlsInspect,
     /// The environment has VERP enabled (sender rewrite + bounce-domain capture active).
     VerpEnabled,
+    /// The kumod build exposes a working DKIM signer (e.g. `kumo.dkim.rsa_sha256`), so an
+    /// iris-generated DKIM-signing policy loads and signs instead of erroring.
+    DkimSigner,
 }
 
 impl Capability {
@@ -64,6 +67,7 @@ impl Capability {
             Capability::FaultInjectHostDown => "fault-inject-host-down",
             Capability::TlsInspect => "tls-inspect",
             Capability::VerpEnabled => "verp-enabled",
+            Capability::DkimSigner => "dkim-signer",
         }
     }
 }
@@ -177,6 +181,8 @@ pub enum Observation {
         mail_from: Option<String>,
         tls: Option<String>,
     },
+    /// The full raw DATA (headers + body) a delivered message carried, as the sink recorded it.
+    Message { data: String },
 }
 
 /// The SMTP stage at which the controllable sink applies a programmed response.
@@ -346,6 +352,9 @@ pub enum ObserveQuery {
     Wire {
         message_id: String,
     },
+    Message {
+        message_id: String,
+    },
 }
 
 impl ObserveQuery {
@@ -360,6 +369,7 @@ impl ObserveQuery {
             ObserveQuery::PostgresScalar { .. } => Capability::PostgresRead,
             ObserveQuery::LoadedPolicyChecksum { .. } => Capability::RealKumod,
             ObserveQuery::Wire { .. } => Capability::TlsInspect,
+            ObserveQuery::Message { .. } => Capability::TlsInspect,
         }
     }
 }

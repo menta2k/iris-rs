@@ -86,6 +86,12 @@ impl ComposeProvider {
         if std::env::var("E2E_VERP").is_ok() {
             caps = caps.with(Capability::VerpEnabled);
         }
+        // DKIM signing is opt-in: only advertise it when the kumod image is known to expose a
+        // working signer (this project's default e2e kumod does NOT — its policy errors on
+        // `kumo.dkim.rsa_sha256`), signalled to the harness via E2E_DKIM.
+        if std::env::var("E2E_DKIM").is_ok() {
+            caps = caps.with(Capability::DkimSigner);
+        }
 
         let rt = Runtime::new().map_err(|e| ProviderError::Environment(e.to_string()))?;
         let http = Client::builder()
@@ -191,6 +197,26 @@ impl ComposeProvider {
                 .await
                 .map_err(|e| ProviderError::Observation(e.to_string()))
         })
+    }
+
+    /// The most recent sink record whose recipient list contains `recipient`.
+    fn sink_record_for(&self, recipient: &str) -> Result<serde_json::Value, ProviderError> {
+        let msgs = self.sink_get_messages()?;
+        msgs.as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .rev()
+                    .find(|m| {
+                        m.get("rcpts")
+                            .and_then(|r| r.as_array())
+                            .map(|rcpts| rcpts.iter().any(|x| x.as_str() == Some(recipient)))
+                            .unwrap_or(false)
+                    })
+                    .cloned()
+            })
+            .ok_or_else(|| {
+                ProviderError::Observation(format!("no sink record for recipient {recipient}"))
+            })
     }
 
     /// Minimal SMTP submission over a plain TCP connection (real traffic to kumod :2525).
@@ -404,33 +430,26 @@ impl EnvironmentProvider for ComposeProvider {
                 })
             }
             ObserveQuery::Wire { message_id } => {
-                let msgs = self.sink_get_messages()?;
-                let rec = msgs.as_array().and_then(|arr| {
-                    arr.iter().rev().find(|m| {
-                        m.get("rcpts")
-                            .and_then(|r| r.as_array())
-                            .map(|rcpts| {
-                                rcpts
-                                    .iter()
-                                    .any(|x| x.as_str() == Some(message_id.as_str()))
-                            })
-                            .unwrap_or(false)
-                    })
-                });
-                match rec {
-                    Some(m) => Ok(Observation::WireRecord {
-                        ehlo: m.get("ehlo").and_then(|v| v.as_str()).map(String::from),
-                        source_ip: m.get("peer_ip").and_then(|v| v.as_str()).map(String::from),
-                        mail_from: m
-                            .get("mail_from")
-                            .and_then(|v| v.as_str())
-                            .map(String::from),
-                        tls: m.get("tls").and_then(|v| v.as_str()).map(String::from),
-                    }),
-                    None => Err(ProviderError::Observation(format!(
-                        "no sink record for recipient {message_id}"
-                    ))),
-                }
+                let m = self.sink_record_for(message_id)?;
+                Ok(Observation::WireRecord {
+                    ehlo: m.get("ehlo").and_then(|v| v.as_str()).map(String::from),
+                    source_ip: m.get("peer_ip").and_then(|v| v.as_str()).map(String::from),
+                    mail_from: m
+                        .get("mail_from")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    tls: m.get("tls").and_then(|v| v.as_str()).map(String::from),
+                })
+            }
+            ObserveQuery::Message { message_id } => {
+                let m = self.sink_record_for(message_id)?;
+                Ok(Observation::Message {
+                    data: m
+                        .get("data")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                })
             }
             other => Err(ProviderError::Observation(format!(
                 "observation {other:?} not supported by this stack"

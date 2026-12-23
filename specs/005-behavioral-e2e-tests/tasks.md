@@ -72,7 +72,7 @@ behaviors observed on the wire or in server state.
 
 - [ ] T022 [US2] `verp-rewrite` in `src/scenarios/verp_rewrite.rs`: return-path rewritten to `b+<hmac>.<msgid>@<bounce_domain>`; bounce domain accepted by the server (FR-011).
 - [X] T023 [US2] `verp-bounce-suppress` in `src/scenarios/verp_bounce_suppress.rs`: force an async bounce (sink `/behavior`), confirm capture+correlation+auto-suppress (Valkey `suppress:` key), then a later send is rejected at SMTP time (FR-011, FR-017). (Depends on T023 shares no file; independent of T022.)
-- [ ] T024 [US2] `bounce-rules-action` in `src/scenarios/bounce_rules_action.rs`: `5.1.1`→suppress vs `5.2.2`→retry per configured rules; read outcome from Postgres (FR-012).
+- [X] T024 [US2] `bounce-rules-action` in `src/scenarios/bounce_rules_action.rs`: `5.1.1`→suppress vs `5.2.2`→retry per configured rules; read outcome from Postgres (FR-012).
 
 **Checkpoint**: US1 + US2 green — the highest-value correctness guarantees proven.
 

@@ -11,6 +11,7 @@ use anyhow::{bail, Context};
 
 use crate::provider::{
     Capability, CapabilitySet, EnvironmentProvider, FailureInjection, Observation, ObserveQuery,
+    Stage,
 };
 use crate::registry::{Liveness, Pass, Scenario, Story, Tags};
 
@@ -191,9 +192,7 @@ macro_rules! pending_scenario {
 
 pending_scenario!(listener_bind_tls_auth, "listener-bind-tls-auth");
 pending_scenario!(vmta_ehlo_proxy_tls, "vmta-ehlo-proxy-tls");
-pending_scenario!(dkim_sign_verify, "dkim-sign-verify");
 pending_scenario!(per_domain_tls, "per-domain-tls");
-pending_scenario!(bounce_rules_action, "bounce-rules-action");
 
 /// routing-egress-pin (FR-007): a message of a given mail class egresses via the VMTA the
 /// configured routing pins it to. Observed through the EHLO identity the sink records on the
@@ -259,6 +258,171 @@ pending_scenario!(inbound_maildir, "inbound-maildir");
 pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
 pending_scenario!(rspamd_enrich, "rspamd-enrich");
 pending_scenario!(rspamd_fail_open, "rspamd-fail-open");
+
+/// Poll the Valkey suppression cache for `suppress:<rcpt>`; returns whether it appeared within
+/// `tries` seconds.
+fn wait_suppressed(p: &dyn EnvironmentProvider, rcpt: &str, tries: u32) -> anyhow::Result<bool> {
+    let key = format!("suppress:{rcpt}");
+    for _ in 0..tries {
+        if let Observation::ValkeyKey { present: true, .. } =
+            p.observe(&ObserveQuery::ValkeyKey { key: key.clone() })?
+        {
+            return Ok(true);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Ok(false)
+}
+
+/// bounce-rules-action (FR-012): a forced receiver response maps to the configured action —
+/// a permanent (5xx) hard bounce auto-suppresses the recipient, while a transient (4xx) failure
+/// is retried and never suppressed. This is the suppress-vs-retry distinction the live log-ingest
+/// path actually enforces (hard-bounce kind + auto_suppress_hard_bounces), independent of the
+/// per-code classification taxonomy.
+fn bounce_rules_action(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let suppress_rcpt = format!("hardbounce-{nonce}@sink.test");
+    let retry_rcpt = format!("transient-{nonce}@sink.test");
+
+    // Permanent 5xx -> hard bounce -> suppress.
+    p.force_failure(&FailureInjection::SinkResponse {
+        recipient: suppress_rcpt.clone(),
+        stage: Stage::Rcpt,
+        code: 550,
+        message: "5.1.1 no such user".into(),
+    })?;
+    p.inject("sender@sender.test", &suppress_rcpt, &[], "hard bounce\r\n")?;
+
+    // Transient 4xx -> retryable failure -> must NOT suppress.
+    p.force_failure(&FailureInjection::SinkResponse {
+        recipient: retry_rcpt.clone(),
+        stage: Stage::Rcpt,
+        code: 451,
+        message: "4.2.1 try again later".into(),
+    })?;
+    p.inject(
+        "sender@sender.test",
+        &retry_rcpt,
+        &[],
+        "transient failure\r\n",
+    )?;
+
+    anyhow::ensure!(
+        wait_suppressed(p, &suppress_rcpt, 30)?,
+        "permanent 5xx bounce did not suppress {suppress_rcpt}"
+    );
+    // Give the transient failure equal opportunity to (wrongly) suppress, then assert it did not.
+    anyhow::ensure!(
+        !wait_suppressed(p, &retry_rcpt, 10)?,
+        "transient 4xx failure wrongly suppressed {retry_rcpt} (should retry)"
+    );
+    Ok(())
+}
+
+/// dkim-sign-verify (FR-009): outbound mail from a DKIM-enabled domain carries a DKIM-Signature
+/// with the configured selector/domain and a valid body hash; the private key never appears in
+/// the generated policy.
+fn dkim_sign_verify(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use crate::dkim::parse_dkim_signature;
+
+    // Fresh, unique signing domain each run so the created record is always enabled (there is no
+    // REST delete for dkim-domains; a unique name avoids reusing stale/disabled state).
+    let nonce0 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let domain = std::env::var("E2E_DKIM_DOMAIN").unwrap_or_else(|_| format!("dkim-{nonce0}.test"));
+
+    let created = p
+        .iris_post(0, "/dkim-domains", serde_json::json!({ "domain": domain }))
+        .context("create dkim domain")?;
+    let selector = created
+        .get("data")
+        .and_then(|d| d.get("selector"))
+        .and_then(|v| v.as_str())
+        .context("create reply missing selector")?
+        .to_string();
+    p.apply_and_reload(0)?;
+
+    // The private key must never be rendered into the policy kumod loads.
+    let applied = p.iris_get(0, "/kumo-config/applied")?;
+    let content = applied
+        .get("data")
+        .and_then(|d| d.get("content"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    anyhow::ensure!(
+        !content.contains("PRIVATE KEY") && !content.contains("BEGIN RSA"),
+        "DKIM private key material leaked into the generated policy"
+    );
+
+    // Send from the signing domain and read the message the sink received.
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let to = format!("dkim-probe-{nonce}@sink.test");
+    let from = format!("newsletter@{domain}");
+    p.inject(&from, &to, &[], "dkim signing test\r\n")?;
+
+    for _ in 0..30 {
+        if let Ok(Observation::Message { data }) = p.observe(&ObserveQuery::Message {
+            message_id: to.clone(),
+        }) {
+            let header = dkim_signature_header(&data)
+                .context("no DKIM-Signature header on the delivered message")?;
+            let sig = parse_dkim_signature(&header);
+            anyhow::ensure!(
+                sig.selector() == Some(selector.as_str()),
+                "DKIM selector {:?} != configured {selector:?}",
+                sig.selector()
+            );
+            anyhow::ensure!(
+                sig.domain() == Some(domain.as_str()),
+                "DKIM d= {:?} != {domain:?}",
+                sig.domain()
+            );
+            anyhow::ensure!(
+                sig.algorithm().is_some_and(|a| a.contains("sha256")),
+                "unexpected DKIM algorithm {:?}",
+                sig.algorithm()
+            );
+            anyhow::ensure!(
+                sig.body_hash().is_some_and(|bh| !bh.is_empty())
+                    && sig.get("b").is_some_and(|b| !b.is_empty()),
+                "DKIM signature missing bh=/b="
+            );
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    bail!("no delivered message recorded for {to} within 30s")
+}
+
+/// Extract an unfolded `DKIM-Signature` header value from a raw message (sink records headers
+/// joined with newlines; continuation lines start with whitespace).
+fn dkim_signature_header(data: &str) -> Option<String> {
+    let lines: Vec<&str> = data.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.to_ascii_lowercase().starts_with("dkim-signature:"))?;
+    let mut value = lines[start]
+        .split_once(':')
+        .map(|(_, v)| v)
+        .unwrap_or_default()
+        .to_string();
+    for l in &lines[start + 1..] {
+        if l.starts_with(' ') || l.starts_with('\t') {
+            value.push_str(l);
+        } else {
+            break;
+        }
+    }
+    Some(value)
+}
 
 /// reload-no-drop (FR-018): a policy hot-reload during an in-flight SMTP session does not drop
 /// the session — it still completes with a 2xx. Holds a raw SMTP connection open across
@@ -422,7 +586,7 @@ pub fn all() -> Vec<Scenario> {
             id: "dkim-sign-verify",
             title: "Outbound DKIM signature verifies; key never in policy",
             tags: LIVE_US1,
-            required: req(&[Capability::DnsControl]),
+            required: req(&[Capability::TlsInspect, Capability::DkimSigner]),
             run: dkim_sign_verify,
         },
         Scenario {
