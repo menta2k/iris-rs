@@ -102,24 +102,40 @@ end)
 -- probe headers and return its verdict (action, score, sorted symbol names).
 -- Strict fail-open (FR-046): any scanner or transport error yields a benign
 -- verdict so a message is never blocked because the scanner is unavailable.
+--
+-- Safe fail-open under load: a bounded per-request timeout detects an outage, and a
+-- circuit breaker then SKIPS scanning for a cooldown so a scanner outage fails open
+-- instantly instead of making every message pay the timeout (which would pile up
+-- in-flight connections and could exhaust kumod under volume).
 local rspamd = {}
+local rspamd_breaker = { open_until = 0 }
+local RSPAMD_BENIGN = { action = 'no action', score = 0.0, symbols = {} }
+local RSPAMD_TIMEOUT = '5 seconds'
+local RSPAMD_COOLDOWN = 30 -- seconds to skip scanning after a failure
 function rspamd.check(msg)
+  -- Breaker open: fail open immediately, no scanner call, no wait.
+  if os.time() < rspamd_breaker.open_until then
+    return RSPAMD_BENIGN
+  end
   local ok, parsed = pcall(function()
-    -- Bounded timeout so a hanging/unreachable scanner fails fast and the message
-    -- fails open (FR-046) instead of stalling reception until the idle timeout.
-    local client = kumo.http.build_client { timeout = '5 seconds' }
+    local client = kumo.http.build_client { timeout = RSPAMD_TIMEOUT }
     local req = client:post('{{ global.rspamd_url }}/checkv2'):body(msg:get_data())
     local fh = msg:from_header()
     req = req:header('From', (fh and fh.email) or '')
     req = req:header('Rcpt', msg:recipient().email)
     req = req:header('Deliver-To', msg:recipient().email)
-    local response = req:timeout('5 seconds'):send()
+    local response = req:timeout(RSPAMD_TIMEOUT):send()
     if not response:status_is_success() then return nil end
     return kumo.json_parse(response:text())
   end)
   if not ok or parsed == nil then
-    return { action = 'no action', score = 0.0, symbols = {} }
+    -- Trip the breaker: subsequent messages skip scanning until the cooldown passes,
+    -- so only one probe per cooldown window pays the timeout during an outage.
+    rspamd_breaker.open_until = os.time() + RSPAMD_COOLDOWN
+    return RSPAMD_BENIGN
   end
+  -- A good verdict closes the breaker.
+  rspamd_breaker.open_until = 0
   local syms = {}
   if type(parsed.symbols) == 'table' then
     for name, _ in pairs(parsed.symbols) do syms[#syms + 1] = name end

@@ -63,7 +63,8 @@ fn scan_is_fail_open() {
     assert!(r.is_valid());
     assert!(r.content.contains("local ok, parsed = pcall(function()"), "fail-open pcall:\n{}", r.content);
     assert!(
-        r.content.contains("return { action = 'no action', score = 0.0, symbols = {} }"),
+        r.content.contains("{ action = 'no action', score = 0.0, symbols = {} }")
+            && r.content.contains("return RSPAMD_BENIGN"),
         "benign fallback:\n{}",
         r.content
     );
@@ -86,4 +87,29 @@ fn no_rspamd_no_scan_code() {
     assert!(!r.content.contains("rspamd.check"));
     assert!(!r.content.contains("X-Spam-Score"));
     assert!(!r.content.contains("checkv2"));
+}
+
+#[test]
+fn scan_is_fail_open_with_bounded_timeout_and_breaker() {
+    // Spec-005 finding: fail-open must be safe under load. The scan client/request carry a
+    // bounded timeout (detect an outage fast) AND a circuit breaker skips scanning for a
+    // cooldown after a failure, so a scanner outage fails open instantly instead of making
+    // every message wait the timeout and piling up connections.
+    let r = render(&snap(ScanEnrichment::default())).unwrap();
+    assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
+    assert!(
+        r.content.contains("build_client { timeout ="),
+        "scan client must set a bounded timeout:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains(":timeout(") && r.content.contains(":send()"),
+        "scan request must set a per-request timeout:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("rspamd_breaker"),
+        "scan must use a circuit breaker to avoid per-message stalls under outage:\n{}",
+        r.content
+    );
 }
