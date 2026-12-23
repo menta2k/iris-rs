@@ -68,10 +68,13 @@ impl RouteBody {
 }
 
 fn route_json(r: &iris_core::InboundRoute) -> Value {
+    // `type` is the historical response key; `kind` mirrors it so the UI edit form
+    // (whose field key is `kind`) pre-fills the delivery type correctly. The
+    // webhook signing secret is intentionally never returned.
     json!({
-        "id": r.id, "domain": r.domain, "type": r.kind, "destination": r.destination,
-        "spam_scan": r.spam_scan, "match_kind": r.match_kind, "webhook_sign": r.webhook_sign,
-        "enabled": r.enabled,
+        "id": r.id, "domain": r.domain, "type": r.kind, "kind": r.kind,
+        "destination": r.destination, "spam_scan": r.spam_scan, "match_kind": r.match_kind,
+        "webhook_sign": r.webhook_sign, "enabled": r.enabled,
     })
 }
 

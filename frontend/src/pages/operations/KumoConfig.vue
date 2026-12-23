@@ -4,6 +4,7 @@ import {
   applyConfig,
   configStatus,
   previewConfig,
+  serviceControl,
   type ApplyReply,
   type KumoPreview,
   type KumoStatus,
@@ -17,6 +18,8 @@ const status = ref<KumoStatus | null>(null)
 const lastApply = ref<ApplyReply | null>(null)
 const error = ref('')
 const busy = ref(false)
+const svcBusy = ref<'' | 'reload' | 'restart'>('')
+const svcNote = ref('')
 
 function messageOf(e: unknown): string {
   if (e instanceof ApiError) return e.message
@@ -46,6 +49,21 @@ async function apply(): Promise<void> {
   }
 }
 
+async function controlService(action: 'reload' | 'restart'): Promise<void> {
+  error.value = ''
+  svcNote.value = ''
+  svcBusy.value = action
+  try {
+    const reply = await serviceControl(action)
+    svcNote.value = `Service ${reply.data.action} ${reply.data.status}.`
+    await refresh()
+  } catch (e: unknown) {
+    error.value = messageOf(e)
+  } finally {
+    svcBusy.value = ''
+  }
+}
+
 onMounted(refresh)
 </script>
 
@@ -63,6 +81,25 @@ onMounted(refresh)
       </span>
     </div>
     <div v-else-if="status" class="banner banner-ok"><span>✓</span><span>Applied config is up to date.</span></div>
+
+    <div v-if="auth.can('service:control')" class="card svc">
+      <div class="svc-head">
+        <h3>Service control</h3>
+        <p class="hint">
+          Reload applies the live config without dropping connections. Restart fully bounces the KumoMTA
+          process (drops in-flight SMTP sessions).
+        </p>
+      </div>
+      <div class="svc-row">
+        <button type="button" :disabled="svcBusy !== ''" @click="controlService('reload')">
+          {{ svcBusy === 'reload' ? 'Reloading…' : 'Reload' }}
+        </button>
+        <button type="button" class="danger" :disabled="svcBusy !== ''" @click="controlService('restart')">
+          {{ svcBusy === 'restart' ? 'Restarting…' : 'Restart' }}
+        </button>
+        <span v-if="svcNote" class="ok">{{ svcNote }}</span>
+      </div>
+    </div>
 
     <div v-if="preview" class="card preview">
       <div class="meta">
@@ -118,6 +155,24 @@ onMounted(refresh)
   display: flex;
   align-items: center;
   gap: 1rem;
+}
+.svc {
+  display: grid;
+  gap: 0.75rem;
+}
+.svc-head .hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  color: var(--color-ink-soft);
+}
+.svc-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.svc-row .danger {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }
 .policy {
   max-height: 26rem;

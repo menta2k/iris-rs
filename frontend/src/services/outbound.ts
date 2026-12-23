@@ -77,3 +77,12 @@ export async function configStatus(): Promise<{ data: KumoStatus }> {
 export async function applyConfig(): Promise<ApplyReply> {
   return apiFetch<ApplyReply>('/kumo-config/apply', { method: 'POST' })
 }
+
+export interface ServiceControlReply {
+  data: { status: string; action: string }
+}
+
+/** Reload (hot) or restart the KumoMTA service process. Requires `service:control`. */
+export async function serviceControl(action: 'reload' | 'restart'): Promise<ServiceControlReply> {
+  return apiFetch<ServiceControlReply>('/service-control', { method: 'POST', body: { action } })
+}

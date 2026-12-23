@@ -1,6 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
+
+// NavSidebar calls useRoute() for active-section highlighting; the component is
+// mounted without a real router here, so provide a minimal stationary route.
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => ({ path: '/', query: {} }),
+}))
+
 import NavSidebar from '../src/components/NavSidebar.vue'
 import { useAuthStore } from '../src/stores/auth'
 import type { CurrentUser } from '../src/stores/auth'
