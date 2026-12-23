@@ -16,6 +16,9 @@ RUN apt-get update \
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
 COPY bin ./bin
+# Workspace members' manifests must all be present for cargo to load the workspace,
+# even though only the `iris` bin is built (the e2e test harness is not compiled here).
+COPY tests ./tests
 
 RUN cargo build --release --bin iris
 
