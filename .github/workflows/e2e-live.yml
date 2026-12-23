@@ -1,0 +1,69 @@
+# Opt-in live behavioral e2e (spec 005). This workflow is NOT part of default CI:
+# it never runs on push/PR. Trigger it manually from the Actions tab
+# (workflow_dispatch) when you want to exercise the standalone pass against a real
+# KumoMTA. Default CI already runs the harness library + the infra-free StubProvider
+# pass via `cargo test --workspace` in ci.yml (every live scenario skips there).
+#
+# Cluster pass: bring up tests/e2e-cluster/docker-compose.cluster.yml and run
+#   E2E_PROVIDER=compose cargo test -p e2e-behavior --test cluster
+# (set E2E_COMPOSE_FILE/E2E_COMPOSE_PROJECT to the cluster stack). Not wired here
+# because the multi-node stack is heavier; run it locally or on a dedicated runner.
+#
+# SSH provider (operator KVMs/hosts): no Docker — point the harness at live hosts:
+#   E2E_PROVIDER=ssh E2E_SSH_HOSTS=host1,host2 E2E_SSH_KEY=~/.ssh/id_ed25519 \
+#   E2E_SSH_CAPS=real-kumod,log-read,... cargo test -p e2e-behavior --test standalone
+name: e2e-live (opt-in)
+
+on:
+  workflow_dispatch:
+    inputs:
+      extra_flags:
+        description: "Extra capability opt-ins (space-separated env assignments, e.g. 'E2E_SMTP_AUTH=1 E2E_VERP=1')"
+        required: false
+        default: ""
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Bring up the standalone mail stack
+        working-directory: tests/e2e-mail
+        run: |
+          docker compose -f docker-compose.mail.yml -p iris-e2e-mail up -d --build
+      - name: Wait for iris API
+        run: |
+          for i in $(seq 1 60); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/kumo-config/preview)" = "200" ]; then
+              echo "iris up"; exit 0
+            fi
+            sleep 2
+          done
+          echo "iris did not become ready" >&2; exit 1
+      - name: Run the standalone behavioral pass
+        run: |
+          env ${{ github.event.inputs.extra_flags }} \
+            E2E_PROVIDER=compose E2E_ATTACH=1 \
+            cargo test -p e2e-behavior --test standalone -- --test-threads=1
+      - name: Capture diagnostics on failure
+        if: failure()
+        working-directory: tests/e2e-mail
+        run: |
+          docker compose -f docker-compose.mail.yml -p iris-e2e-mail logs --no-color > compose-logs.txt || true
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-live-diagnostics
+          path: tests/e2e-mail/compose-logs.txt
+          if-no-files-found: ignore
+      - name: Tear down
+        if: always()
+        working-directory: tests/e2e-mail
+        run: |
+          E2E_TEARDOWN=1 docker compose -f docker-compose.mail.yml -p iris-e2e-mail down -v || true
