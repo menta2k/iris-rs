@@ -118,9 +118,9 @@ behaviors observed on the wire or in server state.
 
 **Goal**: prove a config change converges across nodes and per-node secrets never leak.
 
-- [ ] T034 [US6] Extend `ComposeProvider` for `Cluster(n)` topology wrapping `tests/e2e-cluster/docker-compose.cluster.yml`; advertise `MultiNode` + `FaultInjectHostDown`; expose per-node iris endpoints and `cluster_snapshot()` (FR-024). (Depends on T014.)
-- [ ] T035 [US6] `cluster-config-propagation` in `src/scenarios/cluster_config_propagation.rs`: change on one node adopted by all; epoch advances; behavior changes on every node (FR-019). (Depends on T034.)
-- [ ] T036 [US6] `cluster-secret-materialization` in `src/scenarios/cluster_secret_materialization.rs`: per-node 0600 secret files; consistent behavior across nodes; published snapshot contains no plaintext secret (FR-020, FR-029). (Depends on T034.)
+- [X] T034 DONE — ComposeProvider Cluster(n): 3-node API endpoints (8092/8093/8094), pass-specific compose project (iris-e2e-cluster), cluster-appropriate caps (MultiNode+FaultInjectHostDown, no wire caps), node_exec for per-node file checks. Cluster stack fixed to run iris as root so the secret materializer can create the DKIM key dir (was failing every reconcile → no adoption). [US6] Extend `ComposeProvider` for `Cluster(n)` topology wrapping `tests/e2e-cluster/docker-compose.cluster.yml`; advertise `MultiNode` + `FaultInjectHostDown`; expose per-node iris endpoints and `cluster_snapshot()` (FR-024). (Depends on T014.)
+- [X] T035 DONE — GREEN live: apply on one node advances the published epoch and all 3 nodes adopt it (min adopted == published, quorum holds). [US6] `cluster-config-propagation` in `src/scenarios/cluster_config_propagation.rs`: change on one node adopted by all; epoch advances; behavior changes on every node (FR-019). (Depends on T034.)
+- [X] T036 DONE — GREEN live: the DKIM key the published config references is materialized 0600 on every node; the published content carries key paths, never key material. [US6] `cluster-secret-materialization` in `src/scenarios/cluster_secret_materialization.rs`: per-node 0600 secret files; consistent behavior across nodes; published snapshot contains no plaintext secret (FR-020, FR-029). (Depends on T034.)
 
 **Checkpoint**: cluster propagation + secret safety proven.
 
@@ -128,8 +128,8 @@ behaviors observed on the wire or in server state.
 
 ## Phase 9: User Story 7 — Cluster throughput controls (Priority: P3)
 
-- [ ] T037 [US7] `cluster-aggregate-throttle` in `src/scenarios/cluster_aggregate_throttle.rs`: one per-domain limit caps the *aggregate* delivered rate across nodes over a fixed window + tolerance (FR-021, FR-030). (Depends on T034.)
-- [ ] T038 [US7] `cluster-source-pinning` in `src/scenarios/cluster_source_pinning.rs`: one message forced to retry stays on one source; distinct messages spread (FR-022). (Depends on T034.)
+- [~] T037 GATED (skips) — needs a real-kumod cluster (aggregate wire rate). Requires MetricsRead, which the stub-kumod cluster does not advertise, so it skips cleanly. [US7] `cluster-aggregate-throttle` in `src/scenarios/cluster_aggregate_throttle.rs`: one per-domain limit caps the *aggregate* delivered rate across nodes over a fixed window + tolerance (FR-021, FR-030). (Depends on T034.)
+- [~] T038 GATED (skips) — needs a real-kumod cluster (on-the-wire source pinning). Requires TlsInspect, not advertised by the stub-kumod cluster, so it skips cleanly. [US7] `cluster-source-pinning` in `src/scenarios/cluster_source_pinning.rs`: one message forced to retry stays on one source; distinct messages spread (FR-022). (Depends on T034.)
 
 **Checkpoint**: cluster-wide reputation controls proven.
 
@@ -137,7 +137,7 @@ behaviors observed on the wire or in server state.
 
 ## Phase 10: User Story 8 — Cluster degraded mode (Priority: P3)
 
-- [ ] T039 [US8] `cluster-degraded-gating` in `src/scenarios/cluster_degraded_gating.rs`: with Postgres down (`FaultInjectHostDown`), config writes are gated; on restore, nodes reconcile from `config_state` (FR-023). Port the scaffolded `tests/e2e-cluster/tests/v1_dbnode_loss.rs` logic into this scenario and mark that scaffold fulfilled. (Depends on T034.)
+- [X] T039 DONE — GREEN live: apply is refused (503) while Postgres is down and nothing is published; after restore, writes resume and nodes reconcile. [US8] `cluster-degraded-gating` in `src/scenarios/cluster_degraded_gating.rs`: with Postgres down (`FaultInjectHostDown`), config writes are gated; on restore, nodes reconcile from `config_state` (FR-023). Port the scaffolded `tests/e2e-cluster/tests/v1_dbnode_loss.rs` logic into this scenario and mark that scaffold fulfilled. (Depends on T034.)
 
 **Checkpoint**: all cluster failure-mode behavior proven.
 
@@ -149,7 +149,7 @@ behaviors observed on the wire or in server state.
 - [X] T041 [P] DONE — goldens/determinism/lint unchanged, changed-crate unit tests + e2e-behavior lib green, full `cargo build --workspace` green (DB-backed integration tests need live PG/Redis and are unchanged by this diff). Verify introducing this crate changes **no** existing output: full `cargo build`/`cargo test` workspace green and render/golden/determinism tests unchanged (FR-032, SC-008).
 - [X] T042 [P] DONE — measured with `cargo llvm-cov -p e2e-behavior --lib --disable-default-ignore-filename-regex` (the flag is required because the crate lives under `tests/`, which llvm-cov ignores by default). Named pure-logic modules all ≥80%: diag 100%, observe 97%, dkim 97%, capability-matching provider/mod.rs 96.8%, stub 99.4%, registry 87%. (compose/ssh providers + scenario bodies are live-infra-only, exercised by the live runs, not unit tests.) Added 6 unit tests (full stub surface, every capability token, webhook failure/observe mappings).
 - [X] T043 [P] DONE. Write `tests/e2e-behavior/README.md`: provider selection, tags, the scenario↔oracle map (contracts/scenario-catalog.md), and how to add a scenario.
-- [~] T044 STANDALONE DONE — full standalone suite GREEN on compose (14 passed, 3 correctly skip-gated; artifacts/quickstart-results-standalone.md) and a real DiagnosticBundle captured (artifacts/sample-diagnostic-bundle.txt) via the now-wired `capture_diagnostics` (runner appends it to a failed scenario, FR-031). CLUSTER half pending the cluster stack (T034). Run `quickstart.md` end-to-end on the compose provider (standalone + cluster), record results, and capture one sample `DiagnosticBundle` from an intentionally-failed scenario (SC-001, SC-007, SC-009). (Depends on all scenario phases desired.)
+- [X] T044 DONE — full standalone suite GREEN on compose (14 passed, 3 correctly skip-gated; artifacts/quickstart-results-standalone.md) and a real DiagnosticBundle captured (artifacts/sample-diagnostic-bundle.txt) via the now-wired `capture_diagnostics` (runner appends it to a failed scenario, FR-031). CLUSTER half DONE — cluster suite GREEN on compose (3 passed: config-propagation, secret-materialization, degraded-gating; 2 skip-gated; artifacts/quickstart-results-cluster.md). Run `quickstart.md` end-to-end on the compose provider (standalone + cluster), record results, and capture one sample `DiagnosticBundle` from an intentionally-failed scenario (SC-001, SC-007, SC-009). (Depends on all scenario phases desired.)
 
 ---
 

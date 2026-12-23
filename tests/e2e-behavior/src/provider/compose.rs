@@ -57,35 +57,47 @@ impl ComposeProvider {
         // Repo root, resolved at compile time so the compose file path does not depend on the
         // test binary's working directory.
         let repo_root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        let (default_file, default_api, default_kumod) = match pass {
+        let (default_file, default_api, default_kumod, default_project) = match pass {
             Pass::Standalone => (
                 format!("{repo_root}/tests/e2e-mail/docker-compose.mail.yml"),
                 "http://127.0.0.1:8080/api/v1",
                 "kumod-1",
+                "iris-e2e-mail",
             ),
             Pass::Cluster => (
                 format!("{repo_root}/tests/e2e-cluster/docker-compose.cluster.yml"),
-                "http://127.0.0.1:8092/api/v1",
+                // Three iris nodes, each published to the host (iris-1/2/3 → 8092/8093/8094).
+                "http://127.0.0.1:8092/api/v1,http://127.0.0.1:8093/api/v1,http://127.0.0.1:8094/api/v1",
                 "kumod-1",
+                "iris-e2e-cluster",
             ),
         };
         let api_csv = env_or("E2E_IRIS_API", default_api);
         let iris_api: Vec<String> = api_csv.split(',').map(|s| s.trim().to_string()).collect();
 
-        // Capabilities reflect what the e2e-mail/e2e-cluster stacks actually expose. The mail
-        // stack has no maildir reader or webhook receiver, so those are NOT advertised here.
+        // Capabilities reflect what each stack actually exposes.
         let mut caps = CapabilitySet::new()
             .with(Capability::RealKumod)
             .with(Capability::LogRead)
             .with(Capability::ValkeyRead)
-            .with(Capability::PostgresRead)
-            .with(Capability::Rspamd)
-            .with(Capability::DnsControl)
-            .with(Capability::SocksProxy) // proxy-1/proxy-2 are in the stack
-            .with(Capability::TlsInspect) // wire facts via the sink's recorded messages
-            .with(Capability::MaildirRead) // maildir files read back via `docker exec` stat
-            .with(Capability::WebhookReceiver); // sink's /webhook endpoint captures POSTs
+            .with(Capability::PostgresRead);
+        if pass == Pass::Standalone {
+            // The mail stack: a real deliverable kumod, rspamd, SOCKS proxies, a maildir
+            // delivery host, and the sink's webhook receiver + wire records.
+            caps = caps
+                .with(Capability::Rspamd)
+                .with(Capability::DnsControl)
+                .with(Capability::SocksProxy)
+                .with(Capability::TlsInspect) // wire facts via the sink's recorded messages
+                .with(Capability::MaildirRead) // maildir files read back via `docker exec` stat
+                .with(Capability::WebhookReceiver); // sink's /webhook endpoint captures POSTs
+        }
         if pass == Pass::Cluster {
+            // The 3-node cluster runs stub kumod: iris applies + propagates config and
+            // materializes secrets, but there is no real SMTP delivery, so wire-level caps
+            // (TlsInspect/Maildir/Webhook/Rspamd) are NOT advertised — the two cluster
+            // scenarios that need on-the-wire behaviour (aggregate-throttle, source-pinning)
+            // therefore skip here and require a real-kumod cluster.
             caps = caps
                 .with(Capability::MultiNode)
                 .with(Capability::FaultInjectHostDown);
@@ -129,7 +141,7 @@ impl ComposeProvider {
             rt,
             http,
             compose_file: env_or("E2E_COMPOSE_FILE", &default_file),
-            project: env_or("E2E_COMPOSE_PROJECT", "iris-e2e-mail"),
+            project: env_or("E2E_COMPOSE_PROJECT", default_project),
             kumod_service: env_or("E2E_KUMOD_SERVICE", default_kumod),
             endpoints: Endpoints {
                 iris_api,
@@ -788,6 +800,14 @@ impl EnvironmentProvider for ComposeProvider {
             bundle.with_metrics(serde_json::to_string_pretty(&applied).unwrap_or_default());
         }
         Some(bundle.render())
+    }
+
+    fn node_exec(&self, node: usize, argv: &[&str]) -> Result<String, ProviderError> {
+        // Node index -> iris container (iris-1, iris-2, ...). The mail stack's iris is iris-1.
+        let service = format!("iris-{}", node + 1);
+        let mut args: Vec<&str> = vec!["exec", "-T", &service];
+        args.extend_from_slice(argv);
+        self.compose(&args)
     }
 }
 

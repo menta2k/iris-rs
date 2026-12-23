@@ -32,6 +32,10 @@ x-iris: &iris
   build:
     context: ../..
     dockerfile: deploy/docker/backend.Dockerfile
+  # Run as root so the per-node secret materializer can create the DKIM key directory
+  # (/opt/kumomta/etc/dkim) and write 0600 key files; the image's default `iris` user
+  # cannot, which otherwise fails every config-reconcile pass and blocks adoption.
+  user: root
   environment: &iris-env
     IRIS_DATABASE_DSN: postgres://iris:iris@pg:5432/iris?sslmode=disable
     IRIS_REDIS_CLUSTER: "true"
@@ -119,6 +123,8 @@ services:
       IRIS_NODE_HOSTNAME: mta2.example.com
       IRIS_NODE_OWNED_EGRESS_IPS: 203.0.113.12
       IRIS_NODE_PROXY_ENDPOINT: iris-2:5000
+    ports:
+      - "8093:8080"
   iris-3:
     <<: *iris
     environment:
@@ -126,6 +132,8 @@ services:
       IRIS_CLUSTER_NODE_ID: iris-3
       IRIS_NODE_HOSTNAME: mta3.example.com
       IRIS_NODE_PROXY_ENDPOINT: iris-3:5000
+    ports:
+      - "8094:8080"
 
   # A standalone SOCKS5 proxy standing in for KumoMTA's kumo-proxy, so cross-node
   # egress has a real hop to target (spec 003 US2 cross-node egress check). In

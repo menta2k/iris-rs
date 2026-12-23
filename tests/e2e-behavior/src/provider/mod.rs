@@ -381,6 +381,14 @@ pub trait EnvironmentProvider: Send + Sync {
     fn capture_diagnostics(&self, _scenario_id: &str) -> Option<String> {
         None
     }
+
+    /// Run a command inside a specific node's iris container and return its stdout. Used by
+    /// cluster scenarios to check per-node materialized secret files. Default: unsupported.
+    fn node_exec(&self, _node: usize, _argv: &[&str]) -> Result<String, ProviderError> {
+        Err(ProviderError::Environment(
+            "node_exec is not supported by this provider".to_string(),
+        ))
+    }
 }
 
 /// What to observe. Each maps to one `Observation` variant and one capability.

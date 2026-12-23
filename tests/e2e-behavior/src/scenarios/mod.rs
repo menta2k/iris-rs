@@ -1304,14 +1304,238 @@ fn restart_reapply(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     );
     Ok(())
 }
-pending_scenario!(cluster_config_propagation, "cluster-config-propagation");
-pending_scenario!(
-    cluster_secret_materialization,
-    "cluster-secret-materialization"
-);
+/// The cluster's published config epoch as seen from a node's `/cluster/status`.
+fn published_epoch(status: &serde_json::Value) -> Option<u64> {
+    status
+        .get("data")
+        .and_then(|d| d.get("published_epoch"))
+        .or_else(|| status.get("published_epoch"))
+        .and_then(|v| v.as_u64())
+}
+
+/// The lowest `adopted_epoch` across all `config_nodes` in a `/cluster/status` view —
+/// convergence is reached when this equals the published epoch.
+fn min_adopted_epoch(status: &serde_json::Value) -> Option<u64> {
+    let nodes = status
+        .get("data")
+        .and_then(|d| d.get("config_nodes"))
+        .or_else(|| status.get("config_nodes"))?
+        .as_array()?;
+    nodes
+        .iter()
+        .filter_map(|n| n.get("adopted_epoch").and_then(|v| v.as_u64()))
+        .min()
+}
+
+/// cluster-config-propagation (FR-019): a config apply on one node advances the published
+/// epoch, and every node adopts it — proven by polling each node's own `/cluster/status`
+/// until its view shows full convergence (min adopted == published) and quorum holds.
+/// Requires `MultiNode` (+ RealKumod), so it skips on a single-node provider.
+fn cluster_config_propagation(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::time::Duration;
+    let nodes = p.endpoints()?.iris_api.len();
+    anyhow::ensure!(
+        nodes >= 2,
+        "cluster propagation needs >= 2 nodes, saw {nodes}"
+    );
+
+    // Apply on node 0 (the leader forwards if node 0 is a follower); this publishes a new epoch.
+    let applied = p
+        .iris_post(0, "/kumo-config/apply", serde_json::json!({}))
+        .context("apply on node 0")?;
+    // Target epoch to converge on: whatever node 0 reports as published after the apply.
+    let status0 = p.iris_get(0, "/cluster/status").context("cluster status")?;
+    let target = published_epoch(&status0)
+        .or_else(|| applied.get("epoch").and_then(|v| v.as_u64()))
+        .context("no published_epoch in cluster status")?;
+
+    // Poll every node's own view until all report full convergence to the target epoch.
+    for _ in 0..45 {
+        let mut all_ok = true;
+        for n in 0..nodes {
+            let st = match p.iris_get(n, "/cluster/status") {
+                Ok(s) => s,
+                Err(_) => {
+                    all_ok = false;
+                    break;
+                }
+            };
+            let pub_ok = published_epoch(&st) == Some(target);
+            let adopted_ok = min_adopted_epoch(&st).map(|m| m >= target).unwrap_or(false);
+            let quorum = st
+                .get("data")
+                .and_then(|d| d.get("has_quorum"))
+                .or_else(|| st.get("has_quorum"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !(pub_ok && adopted_ok && quorum) {
+                all_ok = false;
+                break;
+            }
+        }
+        if all_ok {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    bail!("not all {nodes} nodes converged to published epoch {target} within the window")
+}
+/// cluster-secret-materialization (FR-020, FR-029): the DKIM signing key the shared config
+/// references is materialized to a node-local 0600 file on EVERY node, while the published
+/// config carries only the key *path* — the private key material never appears in it. We read
+/// the key paths the rendered policy references and verify each is a secure, non-empty file on
+/// all nodes, consistently. Requires `MultiNode` (+ RealKumod).
+fn cluster_secret_materialization(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    let nodes = p.endpoints()?.iris_api.len();
+    anyhow::ensure!(
+        nodes >= 2,
+        "cluster secret materialization needs >= 2 nodes"
+    );
+
+    // The config every node adopted, read from the applied-config API (the cluster publishes
+    // the rendered policy to the shared snapshot rather than a per-node file).
+    let applied = p
+        .iris_get(0, "/kumo-config/applied")
+        .context("read applied config")?;
+    let policy = applied
+        .get("data")
+        .and_then(|d| d.get("content"))
+        .or_else(|| applied.get("content"))
+        .and_then(|v| v.as_str())
+        .context("applied config has no rendered content")?
+        .to_string();
+
+    // FR-029: the published/rendered config must NOT contain inline private-key material.
+    anyhow::ensure!(
+        !policy.contains("PRIVATE KEY"),
+        "rendered policy leaked private key material (must reference a key_path file instead)"
+    );
+
+    // Extract the DKIM key paths the policy references (`key = '/.../*.key'`).
+    let mut key_paths: Vec<String> = Vec::new();
+    for marker in ["key = '", "key_path = '"] {
+        let mut rest = policy.as_str();
+        while let Some(i) = rest.find(marker) {
+            rest = &rest[i + marker.len()..];
+            if let Some(end) = rest.find('\'') {
+                let path = &rest[..end];
+                if path.ends_with(".key")
+                    && path.contains("/dkim/")
+                    && !key_paths.iter().any(|k| k == path)
+                {
+                    key_paths.push(path.to_string());
+                }
+                rest = &rest[end + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+    anyhow::ensure!(
+        !key_paths.is_empty(),
+        "no DKIM key_path referenced in the rendered policy — nothing to verify materialized"
+    );
+
+    // FR-020: each referenced key is materialized to a 0600, non-empty file on EVERY node.
+    for path in &key_paths {
+        for n in 0..nodes {
+            let mode = p
+                .node_exec(n, &["stat", "-c", "%a", path])
+                .with_context(|| format!("stat {path} on node {n}"))?;
+            anyhow::ensure!(
+                mode.trim() == "600",
+                "node {n}: key file {path} mode is {:?}, want 600",
+                mode.trim()
+            );
+            let size = p
+                .node_exec(n, &["stat", "-c", "%s", path])
+                .unwrap_or_default();
+            anyhow::ensure!(
+                size.trim().parse::<u64>().unwrap_or(0) > 0,
+                "node {n}: key file {path} is empty"
+            );
+        }
+    }
+    Ok(())
+}
 pending_scenario!(cluster_aggregate_throttle, "cluster-aggregate-throttle");
 pending_scenario!(cluster_source_pinning, "cluster-source-pinning");
-pending_scenario!(cluster_degraded_gating, "cluster-degraded-gating");
+/// cluster-degraded-gating (FR-023): with Postgres down, a config apply is REFUSED (nothing
+/// is published); when Postgres returns, apply succeeds again and the epoch advances — the
+/// cluster reconciles from config_state. Requires `FaultInjectHostDown` (+ MultiNode).
+fn cluster_degraded_gating(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::time::Duration;
+
+    let before = published_epoch(&p.iris_get(0, "/cluster/status").context("status")?)
+        .context("no published_epoch before outage")?;
+
+    p.force_failure(&FailureInjection::PostgresDown)
+        .context("take Postgres down")?;
+
+    let result = (|| -> anyhow::Result<()> {
+        // Apply while PG is down must NOT succeed (gated — a 503 surfaces as an Err here).
+        std::thread::sleep(Duration::from_secs(2));
+        let gated = p.iris_post(0, "/kumo-config/apply", serde_json::json!({}));
+        anyhow::ensure!(
+            gated.is_err(),
+            "apply should be refused while Postgres is down, but it succeeded: {gated:?}"
+        );
+        // Nothing should have been published: the epoch is unchanged.
+        if let Ok(st) = p.iris_get(0, "/cluster/status") {
+            if let Some(during) = published_epoch(&st) {
+                anyhow::ensure!(
+                    during == before,
+                    "published epoch advanced during the outage ({before} -> {during})"
+                );
+            }
+        }
+        Ok(())
+    })();
+
+    // Restore Postgres (also waits for it to come back) regardless of the assertion outcome.
+    p.clear_failure(&FailureInjection::PostgresDown)
+        .context("restore Postgres")?;
+    result?;
+
+    // After restore, config writes must RESUME: apply succeeds again (publish, not 503).
+    // apply is idempotent on an unchanged checksum, so the epoch does not necessarily move
+    // — the behavioral claim is that the write path is un-gated and the cluster reconciles.
+    let mut resumed = false;
+    for _ in 0..30 {
+        if p.iris_post(0, "/kumo-config/apply", serde_json::json!({}))
+            .is_ok()
+        {
+            resumed = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    anyhow::ensure!(
+        resumed,
+        "after Postgres restore, config writes did not resume (apply still refused)"
+    );
+    // And every node reconciles back to the published epoch (config_state in_sync / adopted).
+    let after = published_epoch(&p.iris_get(0, "/cluster/status").context("status")?)
+        .context("no published_epoch after restore")?;
+    anyhow::ensure!(
+        after >= before,
+        "published epoch went backwards after restore ({before} -> {after})"
+    );
+    for _ in 0..30 {
+        let st = p.iris_get(0, "/cluster/status").context("status")?;
+        let converged = min_adopted_epoch(&st).map(|m| m >= after).unwrap_or(false)
+            && st
+                .get("data")
+                .and_then(|d| d.get("has_quorum"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        if converged {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    bail!("nodes did not reconcile to epoch {after} after Postgres restore")
+}
 
 /// The full tagged registry.
 pub fn all() -> Vec<Scenario> {
