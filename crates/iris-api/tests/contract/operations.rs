@@ -30,7 +30,10 @@ async fn dashboard_and_queues() {
         "volume",
         "size_histogram",
     ] {
-        assert!(body["data"][key].is_array(), "stats.{key} should be an array");
+        assert!(
+            body["data"][key].is_array(),
+            "stats.{key} should be an array"
+        );
     }
     assert!(body["data"]["avg_size_bytes"].is_number());
 

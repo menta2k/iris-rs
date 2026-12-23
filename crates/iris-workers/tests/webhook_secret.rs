@@ -8,10 +8,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use iris_core::snapshot::InboundRouteEntry;
-use iris_core::{ConfigSnapshot, DomainResult, InboundRepository};
 use iris_core::entity::InboundRoute;
 use iris_core::repo::NewInboundRoute;
+use iris_core::snapshot::InboundRouteEntry;
+use iris_core::{ConfigSnapshot, DomainResult, InboundRepository};
 use iris_secrets::Cipher;
 use iris_workers::WebhookSecretMaterializer;
 use uuid::Uuid;
@@ -84,14 +84,20 @@ async fn env_var_index_matches_route_position_in_snapshot() {
     // UNSIGNED webhook at 2 must not produce entries. The env-var index must be the
     // position in inbound_routes (1 and 3), not a dense 0,1 over webhooks.
     let material = vec![
-        ("hook-a.example".to_string(), c.encrypt_str("secret-A").unwrap()),
-        ("hook-b.example".to_string(), c.encrypt_str("secret-B").unwrap()),
+        (
+            "hook-a.example".to_string(),
+            c.encrypt_str("secret-A").unwrap(),
+        ),
+        (
+            "hook-b.example".to_string(),
+            c.encrypt_str("secret-B").unwrap(),
+        ),
     ];
     let snap = snapshot(vec![
-        route("mail.example", "maildir", false),   // index 0
-        route("hook-a.example", "webhook", true),  // index 1 -> IRIS_WEBHOOK_SECRET_1
-        route("plain.example", "webhook", false),  // index 2 (unsigned -> skipped)
-        route("hook-b.example", "webhook", true),  // index 3 -> IRIS_WEBHOOK_SECRET_3
+        route("mail.example", "maildir", false),  // index 0
+        route("hook-a.example", "webhook", true), // index 1 -> IRIS_WEBHOOK_SECRET_1
+        route("plain.example", "webhook", false), // index 2 (unsigned -> skipped)
+        route("hook-b.example", "webhook", true), // index 3 -> IRIS_WEBHOOK_SECRET_3
     ]);
 
     let dir = std::env::temp_dir().join(format!("iris-hook-{}-{}", std::process::id(), line!()));
@@ -105,8 +111,7 @@ async fn env_var_index_matches_route_position_in_snapshot() {
 
     let on_disk = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
-        on_disk,
-        "IRIS_WEBHOOK_SECRET_1=secret-A\nIRIS_WEBHOOK_SECRET_3=secret-B\n",
+        on_disk, "IRIS_WEBHOOK_SECRET_1=secret-A\nIRIS_WEBHOOK_SECRET_3=secret-B\n",
         "env-var index must equal the route's position in inbound_routes"
     );
     #[cfg(unix)]
@@ -142,10 +147,16 @@ async fn no_signed_webhooks_writes_nothing() {
         c,
         path.to_string_lossy().to_string(),
     );
-    materialize_to(&mat, &snapshot(vec![route("mail.example", "maildir", false)]))
-        .await
-        .expect("noop");
-    assert!(!path.exists(), "no env file when there are no signed webhooks");
+    materialize_to(
+        &mat,
+        &snapshot(vec![route("mail.example", "maildir", false)]),
+    )
+    .await
+    .expect("noop");
+    assert!(
+        !path.exists(),
+        "no env file when there are no signed webhooks"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -161,7 +172,11 @@ async fn missing_secret_for_signed_route_aborts() {
         c,
         path.to_string_lossy().to_string(),
     );
-    let res = materialize_to(&mat, &snapshot(vec![route("hook.example", "webhook", true)])).await;
+    let res = materialize_to(
+        &mat,
+        &snapshot(vec![route("hook.example", "webhook", true)]),
+    )
+    .await;
     assert!(res.is_err(), "missing secret for a signed route must error");
     assert!(!path.exists(), "no partial env file on error");
     std::fs::remove_dir_all(&dir).ok();

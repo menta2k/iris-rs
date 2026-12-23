@@ -17,9 +17,15 @@ fn spam_verdict_adds_all_headers() {
     let v = verdict(9.5, RspamdAction::Reject, &["BAYES_SPAM"]);
     let h = v.enrichment_headers();
     assert!(h.contains(&("X-Spam-Score".into(), "9.50".into())), "{h:?}");
-    assert!(h.contains(&("X-Rspamd-Action".into(), "reject".into())), "{h:?}");
+    assert!(
+        h.contains(&("X-Rspamd-Action".into(), "reject".into())),
+        "{h:?}"
+    );
     assert!(h.contains(&("X-Spam".into(), "Yes".into())), "{h:?}");
-    assert!(h.contains(&("X-Spam-Status".into(), "Yes, score=9.50".into())), "{h:?}");
+    assert!(
+        h.contains(&("X-Spam-Status".into(), "Yes, score=9.50".into())),
+        "{h:?}"
+    );
 }
 
 #[test]

@@ -230,11 +230,16 @@ impl LiveKumoMta {
             if st.is_success() || st.as_u16() == 404 {
                 cancelled += 1; // 404 = suspension already gone, so effectively resumed
             } else {
-                return Err(DomainError::dependency(format!("resume HTTP {}", st.as_u16())));
+                return Err(DomainError::dependency(format!(
+                    "resume HTTP {}",
+                    st.as_u16()
+                )));
             }
         }
         tracing::info!(queue = name, cancelled, "resumed scheduled queue");
-        Ok(format!("resumed {name} (cancelled {cancelled} suspension(s))"))
+        Ok(format!(
+            "resumed {name} (cancelled {cancelled} suspension(s))"
+        ))
     }
 
     /// Bounce a scheduled queue via `POST /api/admin/bounce/v1`. Refuses an

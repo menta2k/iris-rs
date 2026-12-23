@@ -58,7 +58,7 @@ behaviors observed on the wire or in server state.
 - [ ] T017 [P] [US1] `listener-bind-tls-auth` in `src/scenarios/listener_bind_tls_auth.rs`: listener on bind/port + TLS mode; AUTH required when configured (FR-006).
 - [X] T018 [P] [US1] `routing-egress-pin` in `src/scenarios/routing_egress_pin.rs`: matching mail egresses from configured source, non-matching does not (FR-007).
 - [ ] T019 [US1] `vmta-ehlo-proxy-tls` in `src/scenarios/vmta_ehlo_proxy_tls.rs`: EHLO identity on wire, TLS mode enforced, SOCKS proxy used (requires `SocksProxy`) (FR-008).
-- [ ] T020 [US1] `dkim-sign-verify` in `src/scenarios/dkim_sign_verify.rs`: outbound signed with selector + signature verifies (via `src/dkim.rs`), publishing the test selector to the `dns` service; assert no private key in rendered policy (FR-009, FR-029). (Depends on T012.)
+- [X] T020 [US1] `dkim-sign-verify` in `src/scenarios/dkim_sign_verify.rs`: outbound signed with selector + signature verifies (via `src/dkim.rs`), publishing the test selector to the `dns` service; assert no private key in rendered policy (FR-009, FR-029). (Depends on T012.)
 - [X] T021 [P] [US1] `per-domain-tls` in `src/scenarios/per_domain_tls.rs`: per-domain egress TLS policy enforced (FR-010).
 
 **Checkpoint**: US1 scenarios green on compose — the core "config actually works" MVP.

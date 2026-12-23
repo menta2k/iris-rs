@@ -14,7 +14,9 @@ fn redis_stream_transport_emits_xadd_hook() {
             // The HTTP hook URL is also set, to prove redis mode takes precedence.
             log_hook_url: "http://iris:8080/log".into(),
             suppression_redis_url: "redis://127.0.0.1:6379/0".into(),
-            log_transport: LogTransport::RedisStream { stream: "iris.mail.events".into() },
+            log_transport: LogTransport::RedisStream {
+                stream: "iris.mail.events".into(),
+            },
             ..Default::default()
         },
         ..Default::default()
@@ -22,7 +24,8 @@ fn redis_stream_transport_emits_xadd_hook() {
     let r = render(&snap).unwrap();
     assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
     assert!(
-        r.content.contains("'XADD', 'iris.mail.events', '*', 'record', message:get_data()"),
+        r.content
+            .contains("'XADD', 'iris.mail.events', '*', 'record', message:get_data()"),
         "expected redis-direct XADD with the record field:\n{}",
         r.content
     );
@@ -51,7 +54,11 @@ fn http_transport_unchanged() {
         "HTTP hook should render in default (http) mode:\n{}",
         r.content
     );
-    assert!(!r.content.contains("'XADD'"), "no redis hook in http mode:\n{}", r.content);
+    assert!(
+        !r.content.contains("'XADD'"),
+        "no redis hook in http mode:\n{}",
+        r.content
+    );
 }
 
 #[test]
@@ -61,7 +68,9 @@ fn redis_stream_without_seed_falls_back() {
     let snap = ConfigSnapshot {
         global: ResolvedGlobalSettings {
             log_hook_url: "http://iris:8080/log".into(),
-            log_transport: LogTransport::RedisStream { stream: "iris.mail.events".into() },
+            log_transport: LogTransport::RedisStream {
+                stream: "iris.mail.events".into(),
+            },
             ..Default::default()
         },
         ..Default::default()

@@ -76,10 +76,21 @@ fn rendered_policy_never_inlines_dkim_key_material() {
     // Even if a key path somehow carried material-looking text, only key_path is used.
     snap.dkim_signers[0].key_path = "/etc/iris/dkim/example.com.pem".into();
     let r = render(&snap).unwrap();
-    assert!(!r.content.contains(DKIM_KEY_MATERIAL), "DKIM key material must never appear");
-    assert!(!r.content.contains("BEGIN PRIVATE KEY"), "no inline PEM in policy:\n{}", r.content);
+    assert!(
+        !r.content.contains(DKIM_KEY_MATERIAL),
+        "DKIM key material must never appear"
+    );
+    assert!(
+        !r.content.contains("BEGIN PRIVATE KEY"),
+        "no inline PEM in policy:\n{}",
+        r.content
+    );
     // The signer references the key by path.
-    assert!(r.content.contains("/etc/iris/dkim/example.com.pem"), "key_path referenced:\n{}", r.content);
+    assert!(
+        r.content.contains("/etc/iris/dkim/example.com.pem"),
+        "key_path referenced:\n{}",
+        r.content
+    );
 }
 
 #[test]

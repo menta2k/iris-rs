@@ -60,7 +60,10 @@ impl RspamdVerdict {
     pub fn enrichment_headers(&self) -> Vec<(String, String)> {
         let mut h = vec![
             ("X-Spam-Score".to_string(), format!("{:.2}", self.score)),
-            ("X-Rspamd-Action".to_string(), self.action.rspamd_name().to_string()),
+            (
+                "X-Rspamd-Action".to_string(),
+                self.action.rspamd_name().to_string(),
+            ),
         ];
         if self.action.is_spam() {
             h.push(("X-Spam".to_string(), "Yes".to_string()));

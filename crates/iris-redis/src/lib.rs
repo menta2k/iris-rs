@@ -17,8 +17,8 @@ pub use cache::{Cache, SuppressionCache};
 pub use conn::IrisConn;
 pub use injauth::RedisInjectionAuthCache;
 pub use kick::{publish_config_kick, subscribe_config_kick, CONFIG_KICK_CHANNEL};
-pub use throttle::throttle_backend_node;
 pub use streams::{Consumer, StreamMessage, StreamProducer};
+pub use throttle::throttle_backend_node;
 
 /// Connect to a single Redis node and return a cloneable connection.
 ///

@@ -55,6 +55,10 @@ pub struct PolicyService {
     shaping: iris_core::ShapingSettings,
     scan_enrichment: iris_core::ScanEnrichment,
     log_transport: iris_core::LogTransport,
+    /// Secret materializers run inline before the single-node install (standalone
+    /// mode). In cluster mode the apply path publishes instead and the reconcile
+    /// worker materializes per node, so these stay empty there.
+    materializers: Vec<Arc<dyn iris_core::SecretMaterializer>>,
 }
 
 impl std::fmt::Debug for PolicyService {
@@ -90,7 +94,24 @@ impl PolicyService {
             shaping: iris_core::ShapingSettings::default(),
             scan_enrichment: iris_core::ScanEnrichment::default(),
             log_transport: iris_core::LogTransport::default(),
+            materializers: Vec::new(),
         }
+    }
+
+    /// Attach a secret materializer run inline before the single-node install
+    /// (spec 005 standalone-materialization fix). Secrets the desired-state snapshot
+    /// references (DKIM keys, webhook signing secrets) are written to node-local
+    /// `0600` files before the policy that names them is installed, so a standalone
+    /// deployment honors DKIM/webhook config the same way a cluster node does. In
+    /// cluster mode the reconcile worker owns materialization, so this is left unset.
+    /// Builder-style; may be called more than once (runs in attach order).
+    #[must_use]
+    pub fn with_materializer(
+        mut self,
+        materializer: Arc<dyn iris_core::SecretMaterializer>,
+    ) -> Self {
+        self.materializers.push(materializer);
+        self
     }
 
     /// Select the mail-event log transport (spec 004 US3). Default
@@ -273,7 +294,10 @@ impl PolicyService {
     /// Apply the current desired state. Rejects an invalid policy with a
     /// `Conflict` (409) and never writes it.
     pub async fn apply(&self, actor_email: &str) -> DomainResult<ApplyOutcome> {
-        let rendered = self.preview().await?;
+        // Assemble once so the materializers see exactly the snapshot that was
+        // rendered (same key_paths, same signer set) rather than re-reading state.
+        let snapshot = self.assemble_snapshot().await?;
+        let rendered = render(&snapshot)?;
         if !rendered.is_valid() {
             self.audit_apply(actor_email, false, &rendered, "lint failed")
                 .await;
@@ -281,6 +305,15 @@ impl PolicyService {
                 "policy failed lint; not applied ({} issue(s))",
                 rendered.lint_issues.len()
             )));
+        }
+
+        // Standalone mode: write the secret files the policy references (DKIM keys,
+        // webhook signing secrets) BEFORE installing, so kumod can load the signer
+        // the moment the new policy is reloaded. A materializer error aborts the
+        // apply — the local kumod keeps its previous, working policy. In cluster
+        // mode this list is empty (the reconcile worker materializes per node).
+        for materializer in &self.materializers {
+            materializer.materialize(&snapshot).await?;
         }
 
         let applied = self.state.get().await?;

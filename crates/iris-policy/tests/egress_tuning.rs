@@ -21,12 +21,29 @@ fn shaping_automation_owns_path_config_when_enabled() {
     };
     let r = render(&snap).unwrap();
     assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
-    assert!(r.content.contains("shaping:setup_with_automation"), "setup:\n{}", r.content);
-    assert!(r.content.contains("'/opt/kumomta/etc/shaping.toml'"), "file:\n{}", r.content);
-    assert!(r.content.contains("publish = { 'http://127.0.0.1:8008' }"), "publish:\n{}", r.content);
-    assert!(r.content.contains("iris_shaper:setup_publish()"), "init publish:\n{}", r.content);
     assert!(
-        r.content.contains("kumo.on('get_egress_path_config', iris_shaper.get_egress_path_config)"),
+        r.content.contains("shaping:setup_with_automation"),
+        "setup:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("'/opt/kumomta/etc/shaping.toml'"),
+        "file:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("publish = { 'http://127.0.0.1:8008' }"),
+        "publish:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("iris_shaper:setup_publish()"),
+        "init publish:\n{}",
+        r.content
+    );
+    assert!(
+        r.content
+            .contains("kumo.on('get_egress_path_config', iris_shaper.get_egress_path_config)"),
         "shaper owns handler:\n{}",
         r.content
     );
@@ -66,11 +83,18 @@ fn cluster_throttles_render_only_when_enabled_and_redis_present() {
         "expected throttle config:\n{}",
         r.content
     );
-    assert!(r.content.contains("cluster = true"), "cluster flag:\n{}", r.content);
+    assert!(
+        r.content.contains("cluster = true"),
+        "cluster flag:\n{}",
+        r.content
+    );
 
     // Flag on but no redis seed → nothing (needs the shared backend).
     let no_redis = ConfigSnapshot {
-        global: ResolvedGlobalSettings { cluster_throttles: true, ..Default::default() },
+        global: ResolvedGlobalSettings {
+            cluster_throttles: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let r2 = render(&no_redis).unwrap();
@@ -94,14 +118,38 @@ fn path_tuning_renders_set_fields_only() {
     };
     let r = render(&snap).unwrap();
     assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
-    assert!(r.content.contains("connection_limit = 32"), "conn limit:\n{}", r.content);
-    assert!(r.content.contains("connect_timeout = '20s'"), "connect:\n{}", r.content);
+    assert!(
+        r.content.contains("connection_limit = 32"),
+        "conn limit:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("connect_timeout = '20s'"),
+        "connect:\n{}",
+        r.content
+    );
     // greeting_timeout maps to kumod's banner_timeout (verified against the docs).
-    assert!(r.content.contains("banner_timeout = '30s'"), "banner:\n{}", r.content);
-    assert!(r.content.contains("data_timeout = '90s'"), "data:\n{}", r.content);
+    assert!(
+        r.content.contains("banner_timeout = '30s'"),
+        "banner:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("data_timeout = '90s'"),
+        "data:\n{}",
+        r.content
+    );
     // Unset fields do not appear.
-    assert!(!r.content.contains("idle_timeout"), "idle unset:\n{}", r.content);
-    assert!(!r.content.contains("rcpt_to_timeout"), "rcpt unset:\n{}", r.content);
+    assert!(
+        !r.content.contains("idle_timeout"),
+        "idle unset:\n{}",
+        r.content
+    );
+    assert!(
+        !r.content.contains("rcpt_to_timeout"),
+        "rcpt unset:\n{}",
+        r.content
+    );
 }
 
 #[test]
@@ -114,23 +162,51 @@ fn source_pinning_renders_only_for_named_pools() {
         name: "bulk".into(),
         enabled: true,
         members: vec![
-            VmtaGroupMember { vmta_id: Uuid::nil(), vmta_name: "ip-a".into(), weight: 1 },
-            VmtaGroupMember { vmta_id: Uuid::nil(), vmta_name: "ip-b".into(), weight: 3 },
+            VmtaGroupMember {
+                vmta_id: Uuid::nil(),
+                vmta_name: "ip-a".into(),
+                weight: 1,
+            },
+            VmtaGroupMember {
+                vmta_id: Uuid::nil(),
+                vmta_name: "ip-b".into(),
+                weight: 3,
+            },
         ],
     };
     let snap = ConfigSnapshot {
-        global: ResolvedGlobalSettings { pinned_pools: vec!["bulk".into()], ..Default::default() },
+        global: ResolvedGlobalSettings {
+            pinned_pools: vec!["bulk".into()],
+            ..Default::default()
+        },
         vmta_groups: vec![group],
         ..Default::default()
     };
     let r = render(&snap).unwrap();
     assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
-    assert!(r.content.contains("IRIS_PIN_POOLS['bulk']"), "pin table:\n{}", r.content);
-    assert!(r.content.contains("iris_pin_hash"), "hash fn:\n{}", r.content);
-    assert!(r.content.contains("iris_pin_pool(_t, msg:id())"), "hook rewrite:\n{}", r.content);
-    assert!(r.content.contains("'%-pin%-'") || r.content.contains("%-pin%-"), "decode:\n{}", r.content);
     assert!(
-        r.content.contains("{ name = 'ip-a', weight = 1 },{ name = 'ip-b', weight = 3 },"),
+        r.content.contains("IRIS_PIN_POOLS['bulk']"),
+        "pin table:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("iris_pin_hash"),
+        "hash fn:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("iris_pin_pool(_t, msg:id())"),
+        "hook rewrite:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("'%-pin%-'") || r.content.contains("%-pin%-"),
+        "decode:\n{}",
+        r.content
+    );
+    assert!(
+        r.content
+            .contains("{ name = 'ip-a', weight = 1 },{ name = 'ip-b', weight = 3 },"),
         "weighted entries:\n{}",
         r.content
     );
@@ -169,5 +245,7 @@ fn unconfigured_tuning_emits_nothing() {
     assert!(!r.content.contains("IRIS_PIN_POOLS"));
     assert!(!r.content.contains("iris_pin_pool"));
     // The default egress path keeps its exact single-field form.
-    assert!(r.content.contains("enable_tls = domain_tls or 'Opportunistic' }"));
+    assert!(r
+        .content
+        .contains("enable_tls = domain_tls or 'Opportunistic' }"));
 }

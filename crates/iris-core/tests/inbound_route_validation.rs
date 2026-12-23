@@ -33,7 +33,10 @@ fn webhook_requires_http_url() {
     r.destination = "https://app.example/inbound".into();
     assert!(r.validate().is_ok(), "https webhook url accepted");
     r.destination = "app.example/inbound".into();
-    assert!(r.validate().is_err(), "non-url webhook destination rejected");
+    assert!(
+        r.validate().is_err(),
+        "non-url webhook destination rejected"
+    );
     r.destination = "ftp://app.example".into();
     assert!(r.validate().is_err(), "non-http scheme rejected");
 }
@@ -57,7 +60,10 @@ fn unknown_kind_scan_and_match_rejected() {
 fn empty_match_kind_defaults_valid() {
     let mut r = base();
     r.match_kind = String::new();
-    assert!(r.validate().is_ok(), "empty match_kind is valid (defaults to domain)");
+    assert!(
+        r.validate().is_ok(),
+        "empty match_kind is valid (defaults to domain)"
+    );
 }
 
 #[test]
@@ -68,9 +74,15 @@ fn signed_webhook_requires_an_encrypted_secret() {
     r.kind = "webhook".into();
     r.destination = "https://app.example/inbound".into();
     r.webhook_sign = true;
-    assert!(r.validate().is_err(), "signed webhook with no secret rejected");
+    assert!(
+        r.validate().is_err(),
+        "signed webhook with no secret rejected"
+    );
     r.webhook_secret_enc = "AES-GCM-token".into();
-    assert!(r.validate().is_ok(), "signed webhook with a secret accepted");
+    assert!(
+        r.validate().is_ok(),
+        "signed webhook with a secret accepted"
+    );
 }
 
 #[test]
@@ -83,5 +95,8 @@ fn unsigned_webhook_needs_no_secret_and_non_webhook_rejects_one() {
     // A maildir/forward route must not carry a webhook signing secret.
     let mut r = base();
     r.webhook_secret_enc = "AES-GCM-token".into();
-    assert!(r.validate().is_err(), "non-webhook route with a secret rejected");
+    assert!(
+        r.validate().is_err(),
+        "non-webhook route with a secret rejected"
+    );
 }

@@ -15,15 +15,24 @@ fn materializes_secrets_to_a_0600_env_file() {
     // key is operator-set env and not materialized by iris — FR-008.)
     let c = cipher();
     let entries = vec![
-        ("IRIS_WEBHOOK_SECRET_0".to_string(), c.encrypt_str("hook0-sekret").unwrap()),
-        ("IRIS_WEBHOOK_SECRET_2".to_string(), c.encrypt_str("hook2-sekret").unwrap()),
+        (
+            "IRIS_WEBHOOK_SECRET_0".to_string(),
+            c.encrypt_str("hook0-sekret").unwrap(),
+        ),
+        (
+            "IRIS_WEBHOOK_SECRET_2".to_string(),
+            c.encrypt_str("hook2-sekret").unwrap(),
+        ),
     ];
     let dir = std::env::temp_dir().join(format!("iris-env-{}-{}", std::process::id(), line!()));
     let path = dir.join("kumod.env");
     write_env_file(&c, &entries, &path).expect("materialize env");
 
     let on_disk = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(on_disk, "IRIS_WEBHOOK_SECRET_0=hook0-sekret\nIRIS_WEBHOOK_SECRET_2=hook2-sekret\n");
+    assert_eq!(
+        on_disk,
+        "IRIS_WEBHOOK_SECRET_0=hook0-sekret\nIRIS_WEBHOOK_SECRET_2=hook2-sekret\n"
+    );
 
     #[cfg(unix)]
     {
@@ -39,8 +48,14 @@ fn env_value_with_newline_is_rejected() {
     let c = cipher();
     let dir = std::env::temp_dir().join(format!("iris-env-{}-{}", std::process::id(), line!()));
     let path = dir.join("kumod.env");
-    let entries = vec![("IRIS_WEBHOOK_SECRET_0".to_string(), c.encrypt_str("a\nb").unwrap())];
-    assert!(write_env_file(&c, &entries, &path).is_err(), "newline value rejected");
+    let entries = vec![(
+        "IRIS_WEBHOOK_SECRET_0".to_string(),
+        c.encrypt_str("a\nb").unwrap(),
+    )];
+    assert!(
+        write_env_file(&c, &entries, &path).is_err(),
+        "newline value rejected"
+    );
     assert!(!path.exists(), "no env file written on failure");
     std::fs::remove_dir_all(&dir).ok();
 }

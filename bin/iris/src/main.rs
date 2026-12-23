@@ -153,46 +153,67 @@ async fn main() -> anyhow::Result<()> {
             .with_admin_url(cfg.kumomta.base_url.clone()),
         )
     };
-    let policy = Arc::new(
-        PolicyService::new(
-            outbound.clone(),
-            config_state.clone(),
-            audit.clone(),
-            mta.clone(),
-        )
-        .with_deliverability(dkim.clone(), tls.clone())
-        .with_inbound(inbound.clone())
-        .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
-        .with_rspamd_url(if cfg.rspamd.stub {
-            String::new()
+    let mut policy_service = PolicyService::new(
+        outbound.clone(),
+        config_state.clone(),
+        audit.clone(),
+        mta.clone(),
+    )
+    .with_deliverability(dkim.clone(), tls.clone())
+    .with_inbound(inbound.clone())
+    .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
+    .with_rspamd_url(if cfg.rspamd.stub {
+        String::new()
+    } else {
+        cfg.rspamd.base_url.clone()
+    })
+    // kumod reads the suppression list from the same Valkey iris's
+    // SuppressionCache writes to (a cluster bootstraps from one seed node).
+    .with_suppression_redis(
+        if cfg.data.redis.cluster {
+            redis_cluster_nodes(&cfg)
+                .into_iter()
+                .next()
+                .unwrap_or_default()
         } else {
-            cfg.rspamd.base_url.clone()
-        })
-        // kumod reads the suppression list from the same Valkey iris's
-        // SuppressionCache writes to (a cluster bootstraps from one seed node).
-        .with_suppression_redis(
-            if cfg.data.redis.cluster {
-                redis_cluster_nodes(&cfg).into_iter().next().unwrap_or_default()
-            } else {
-                redis_url(&cfg)
-            },
-            cfg.data.redis.cluster,
-        )
-        // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
-        // config renders no VERP policy.
-        .with_verp(cfg.verp.to_resolved())
-        // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
-        .with_egress_tuning(
-            cfg.throughput.cluster_throttles && cfg.cluster.enabled,
-            cfg.throughput.pinned_pools.clone(),
-            cfg.throughput.to_path_tuning(),
-            cfg.throughput.to_shaping(),
-        )
-        // 004 US3: mail-event log transport (http default / redis_stream direct).
-        .with_log_transport(cfg.kumomta.resolve_log_transport())
-        // 004 US5: rspamd scan enrichment (verdict headers + result stream).
-        .with_scan_enrichment(cfg.rspamd.to_scan_enrichment()),
-    );
+            redis_url(&cfg)
+        },
+        cfg.data.redis.cluster,
+    )
+    // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
+    // config renders no VERP policy.
+    .with_verp(cfg.verp.to_resolved())
+    // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
+    .with_egress_tuning(
+        cfg.throughput.cluster_throttles && cfg.cluster.enabled,
+        cfg.throughput.pinned_pools.clone(),
+        cfg.throughput.to_path_tuning(),
+        cfg.throughput.to_shaping(),
+    )
+    // 004 US3: mail-event log transport (http default / redis_stream direct).
+    .with_log_transport(cfg.kumomta.resolve_log_transport())
+    // 004 US5: rspamd scan enrichment (verdict headers + result stream).
+    .with_scan_enrichment(cfg.rspamd.to_scan_enrichment());
+    // Standalone mode: materialize the secret files the policy references (DKIM
+    // keys, webhook signing secrets) inline on apply, before kumod reloads — the
+    // single-node apply path installs locally rather than publishing for the
+    // reconcile worker to adopt, so without this a standalone deployment would
+    // render a DKIM signer whose 0600 key file was never written and kumod would
+    // fail to load the policy. In cluster mode the reconcile worker owns this
+    // (below), so the apply path only publishes and these stay unattached.
+    if !cfg.cluster.enabled {
+        policy_service = policy_service
+            .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
+                dkim.clone(),
+                build_cipher(&cfg)?,
+            )))
+            .with_materializer(Arc::new(iris_workers::WebhookSecretMaterializer::new(
+                inbound.clone(),
+                build_cipher(&cfg)?,
+                cfg.kumomta.webhook_secret_env_path.clone(),
+            )));
+    }
+    let policy = Arc::new(policy_service);
 
     // US1/FR-001: kumod delivers from the applied on-disk policy, independent of
     // iris-rs and Postgres. Surface the policy path at startup so a missing
@@ -685,21 +706,22 @@ async fn spawn_dsn(
     } else {
         cfg.data.redis.consumer_name.clone()
     };
-    let consumer =
-        match Consumer::connect(conn, "iris.dsn.events", "iris", consumer_name).await {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!("dsn worker disabled: consumer group error ({e})");
-                return;
-            }
-        };
+    let consumer = match Consumer::connect(conn, "iris.dsn.events", "iris", consumer_name).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("dsn worker disabled: consumer group error ({e})");
+            return;
+        }
+    };
     let mut ingestor = DsnIngestor::new(bounces, suppressions, true);
     // The VERP authenticator key is operator-set (FR-008): iris reads it from its
     // own environment to VERIFY incoming bounce return-paths — the same key kumod
     // reads from `IRIS_VERP_SECRET` to GENERATE them. It is never stored in config
     // nor rendered into the policy. Absent key with VERP enabled => bounces are
     // still processed, but the forged-bounce check is off (logged).
-    let verp_secret = std::env::var("IRIS_VERP_SECRET").ok().filter(|s| !s.is_empty());
+    let verp_secret = std::env::var("IRIS_VERP_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty());
     if cfg.verp.enabled {
         match verp_secret {
             Some(secret) => {

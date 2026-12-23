@@ -40,19 +40,63 @@ fn enrichment_emits_headers_and_result_row() {
     .unwrap();
     assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
     // Header stamping helper + all four header names.
-    assert!(r.content.contains("function rspamd.stamp"), "stamp helper:\n{}", r.content);
-    assert!(r.content.contains("'X-Spam-Score'"), "score header:\n{}", r.content);
-    assert!(r.content.contains("'X-Rspamd-Action'"), "action header:\n{}", r.content);
-    assert!(r.content.contains("'X-Spam'"), "spam header:\n{}", r.content);
-    assert!(r.content.contains("'X-Spam-Status'"), "spam-status header:\n{}", r.content);
+    assert!(
+        r.content.contains("function rspamd.stamp"),
+        "stamp helper:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("'X-Spam-Score'"),
+        "score header:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("'X-Rspamd-Action'"),
+        "action header:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("'X-Spam'"),
+        "spam header:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("'X-Spam-Status'"),
+        "spam-status header:\n{}",
+        r.content
+    );
     // Result-row stream helper, fail-open (pcall), and the stream name.
-    assert!(r.content.contains("function rspamd.record"), "record helper:\n{}", r.content);
-    assert!(r.content.contains("XADD', 'iris.rspamd.results'"), "result stream:\n{}", r.content);
-    assert!(r.content.contains("rspamd.stamp(msg, verdict)"), "stamp called:\n{}", r.content);
-    assert!(r.content.contains("rspamd.record(msg, verdict)"), "record called:\n{}", r.content);
+    assert!(
+        r.content.contains("function rspamd.record"),
+        "record helper:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("XADD', 'iris.rspamd.results'"),
+        "result stream:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("rspamd.stamp(msg, verdict)"),
+        "stamp called:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("rspamd.record(msg, verdict)"),
+        "record called:\n{}",
+        r.content
+    );
     // Probe headers on the scan request.
-    assert!(r.content.contains("req:header('Rcpt'"), "Rcpt probe:\n{}", r.content);
-    assert!(r.content.contains("req:header('Deliver-To'"), "Deliver-To probe:\n{}", r.content);
+    assert!(
+        r.content.contains("req:header('Rcpt'"),
+        "Rcpt probe:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("req:header('Deliver-To'"),
+        "Deliver-To probe:\n{}",
+        r.content
+    );
 }
 
 #[test]
@@ -61,9 +105,14 @@ fn scan_is_fail_open() {
     // verdict instead of rejecting — never block a message on scanner failure.
     let r = render(&snap(ScanEnrichment::default())).unwrap();
     assert!(r.is_valid());
-    assert!(r.content.contains("local ok, parsed = pcall(function()"), "fail-open pcall:\n{}", r.content);
     assert!(
-        r.content.contains("{ action = 'no action', score = 0.0, symbols = {} }")
+        r.content.contains("local ok, parsed = pcall(function()"),
+        "fail-open pcall:\n{}",
+        r.content
+    );
+    assert!(
+        r.content
+            .contains("{ action = 'no action', score = 0.0, symbols = {} }")
             && r.content.contains("return RSPAMD_BENIGN"),
         "benign fallback:\n{}",
         r.content
@@ -76,9 +125,21 @@ fn enrichment_off_adds_nothing_extra() {
     // no X-Spam headers and no result stream are emitted.
     let r = render(&snap(ScanEnrichment::default())).unwrap();
     assert!(r.is_valid());
-    assert!(!r.content.contains("function rspamd.stamp"), "no stamp helper:\n{}", r.content);
-    assert!(!r.content.contains("function rspamd.record"), "no record helper:\n{}", r.content);
-    assert!(!r.content.contains("X-Spam-Score"), "no headers:\n{}", r.content);
+    assert!(
+        !r.content.contains("function rspamd.stamp"),
+        "no stamp helper:\n{}",
+        r.content
+    );
+    assert!(
+        !r.content.contains("function rspamd.record"),
+        "no record helper:\n{}",
+        r.content
+    );
+    assert!(
+        !r.content.contains("X-Spam-Score"),
+        "no headers:\n{}",
+        r.content
+    );
 }
 
 #[test]

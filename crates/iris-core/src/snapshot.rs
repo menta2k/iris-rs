@@ -292,6 +292,23 @@ pub struct TlsPolicyEntry {
     pub mode: String,
 }
 
+/// Materializes the secret files a desired-state snapshot references (DKIM private
+/// keys, per-route webhook signing secrets) to node-local `0600` files before the
+/// policy that references them is installed. An error MUST abort the install so the
+/// node never activates a policy whose key files are missing.
+///
+/// This lives in `iris-core` (not a worker crate) because BOTH config paths need it:
+/// the cluster reconcile worker runs materializers per node after adopting a shared
+/// snapshot, and the single-node apply path runs them inline before installing to the
+/// local kumod. Plaintext secret bytes touch only the materialized file — never the
+/// rendered policy, the audit log, or the cluster snapshot.
+#[async_trait::async_trait]
+pub trait SecretMaterializer: Send + Sync {
+    /// Write every secret file the snapshot references. Idempotent: safe to re-run
+    /// on each apply/adopt; empty snapshots are a no-op.
+    async fn materialize(&self, snapshot: &ConfigSnapshot) -> crate::DomainResult<()>;
+}
+
 impl ConfigSnapshot {
     #[must_use]
     pub fn new() -> Self {

@@ -7,10 +7,18 @@ use iris_core::{
     OutboundRepository, ResolvedGlobalSettings, TlsPolicyEntry, TlsPolicyRepository,
 };
 
-/// Conventional on-disk path for a domain's deployed DKIM private key.
+/// Conventional on-disk path for a domain's deployed DKIM private key. The base directory
+/// defaults to `/opt/kumomta/etc/dkim` (correct when iris and kumod share a host) and is
+/// overridable via `IRIS_DKIM_KEY_DIR` for containerized deployments where the key must be
+/// materialized onto a volume both iris and kumod mount.
 #[must_use]
 pub fn dkim_key_path(selector: &str, domain: &str) -> String {
-    format!("/opt/kumomta/etc/dkim/{selector}.{domain}.key")
+    let dir = std::env::var("IRIS_DKIM_KEY_DIR")
+        .ok()
+        .map(|d| d.trim_end_matches('/').to_string())
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| "/opt/kumomta/etc/dkim".to_string());
+    format!("{dir}/{selector}.{domain}.key")
 }
 
 /// Assemble a sorted [`ConfigSnapshot`] from the outbound + deliverability

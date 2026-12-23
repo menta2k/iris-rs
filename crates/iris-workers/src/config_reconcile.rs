@@ -17,20 +17,16 @@ use iris_cluster::{
 };
 use iris_core::{
     ConfigSnapshot, ConfigStateRepository, DkimRepository, DomainError, DomainResult, NodeIdentity,
-    NodeRegistryRepository, RenderedPolicy,
+    NodeRegistryRepository, RenderedPolicy, SecretMaterializer,
 };
 use iris_mta::MtaAdapter;
 use iris_policy::render_for_node;
 use iris_secrets::{write_env_file, write_key_file, Cipher};
 
-/// Materializes the secret files the adopted snapshot references, locally and
-/// per-node (spec 003 US3, FR-020/021). Called before render/install; an error
-/// aborts the adopt so the node keeps its previous policy rather than activating
-/// one whose key files are missing.
-#[async_trait]
-pub trait SecretMaterializer: Send + Sync {
-    async fn materialize(&self, snapshot: &ConfigSnapshot) -> DomainResult<()>;
-}
+// The `SecretMaterializer` trait now lives in `iris-core` so both the cluster
+// reconcile worker (here) and the single-node apply path (iris-policy) share it
+// (spec 003 US3, FR-020/021; spec 005 standalone-materialization fix). Re-exported
+// above via the `iris_core::SecretMaterializer` import.
 
 /// The DKIM materializer: for each signer the snapshot references, decrypt this
 /// node's stored key material and write it to the signer's `key_path` (`0600`).

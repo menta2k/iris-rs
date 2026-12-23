@@ -116,6 +116,11 @@ services:
       - ./kumod/entrypoint.sh:/entrypoint.sh:ro
     environment:
       KUMOD_POLICY: /policy/iris_generated.lua
+      # Run kumod as root so it can read the DKIM private keys iris materializes
+      # to the shared /policy volume as root-owned 0600 files. In a real single-host
+      # deploy iris runs as (or writes keys owned by) the kumod user; here the two
+      # containers share root as that identity. Harness-only.
+      KUMOD_USER: root
     # Wait for iris to write the policy, then run+supervise kumod.
     entrypoint: ["/bin/sh", "/entrypoint.sh"]
     ports:
@@ -149,6 +154,9 @@ services:
       IRIS_KUMOMTA_CONFIG_PATH: /policy/iris_generated.lua
       IRIS_KUMOMTA_RELOAD_COMMAND: "touch /policy/.reload-requested"
       IRIS_KUMOMTA_RESTART_COMMAND: "touch /policy/.restart-requested"
+      # iris and kumod are separate containers here; materialize DKIM keys onto the
+      # shared /policy volume so kumod can read them (default path is host-local).
+      IRIS_DKIM_KEY_DIR: /policy/dkim
       IRIS_RSPAMD_BASE_URL: http://10.70.0.10:11333
       IRIS_RSPAMD_STUB: "false"
       IRIS_RSPAMD_MODE: report

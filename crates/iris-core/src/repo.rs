@@ -575,7 +575,9 @@ impl NewInboundRoute {
     pub fn validate(&self) -> crate::DomainResult<()> {
         use crate::DomainError;
         if !matches!(self.kind.as_str(), "maildir" | "forward" | "webhook") {
-            return Err(DomainError::validation("type must be maildir|forward|webhook"));
+            return Err(DomainError::validation(
+                "type must be maildir|forward|webhook",
+            ));
         }
         if !matches!(self.spam_scan.as_str(), "off" | "tag" | "enforce") {
             return Err(DomainError::validation("spam_scan must be off|tag|enforce"));

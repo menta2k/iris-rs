@@ -18,6 +18,7 @@ pub use deliverability::{
     encode_verp_return_path, parse_arf, parse_dmarc_xml, parse_final_recipient,
     verify_verp_return_path, ArfReport, VERP_DEFAULT_HMAC_LEN,
 };
+pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{
     AcmeCertificate, AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain,
     DmarcRecord, DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport,
@@ -26,7 +27,6 @@ pub use entity::{
     RspamdResult, SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup,
     VmtaGroupMember, WarmupSchedule, WorkerError,
 };
-pub use egress::{fnv1a_64, pin_egress_source};
 pub use error::{DomainError, DomainResult, ErrorKind};
 pub use logrecord::{is_hard_bounce, parse_record};
 pub use model::{Email, Page, Pagination};
@@ -48,5 +48,5 @@ pub use repo::{
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,
     LogTransport, NodeIdentity, RenderedPolicy, ResolvedGlobalSettings, ScanEnrichment,
-    ShapingSettings, TlsPolicyEntry, VerpSettings, CURRENT_POLICY_FORMAT,
+    SecretMaterializer, ShapingSettings, TlsPolicyEntry, VerpSettings, CURRENT_POLICY_FORMAT,
 };

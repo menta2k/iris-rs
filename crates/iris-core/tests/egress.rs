@@ -10,7 +10,9 @@ fn pool(names: &[(&str, u32)]) -> Vec<(String, u32)> {
 #[test]
 fn same_message_pins_same_source_across_calls() {
     let sources = pool(&[("ip-a", 1), ("ip-b", 1), ("ip-c", 1)]);
-    let first = pin_egress_source("msg-stable-123", &sources).unwrap().to_string();
+    let first = pin_egress_source("msg-stable-123", &sources)
+        .unwrap()
+        .to_string();
     for _ in 0..50 {
         assert_eq!(
             pin_egress_source("msg-stable-123", &sources).unwrap(),
@@ -27,7 +29,10 @@ fn single_or_empty_pool_is_a_noop() {
     // All-zero weights participate as none.
     assert_eq!(pin_egress_source("m", &pool(&[("a", 0), ("b", 0)])), None);
     // One positively-weighted source among zero-weighted ones → that one.
-    assert_eq!(pin_egress_source("m", &pool(&[("a", 0), ("b", 3)])), Some("b"));
+    assert_eq!(
+        pin_egress_source("m", &pool(&[("a", 0), ("b", 3)])),
+        Some("b")
+    );
 }
 
 #[test]

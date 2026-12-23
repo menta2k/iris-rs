@@ -62,7 +62,9 @@ impl ThroughputConfig {
     /// Returns a message when shaping is enabled without any shaping files.
     pub fn validate(&self) -> Result<(), String> {
         if self.shaping_enabled && self.shaping_files.iter().all(|f| f.trim().is_empty()) {
-            return Err("throughput.shaping_files must list at least one file when shaping_enabled".into());
+            return Err(
+                "throughput.shaping_files must list at least one file when shaping_enabled".into(),
+            );
         }
         Ok(())
     }
@@ -515,7 +517,11 @@ impl KumoConfig {
     /// `"redis_stream"` (case-insensitive) is the default HTTP hook.
     #[must_use]
     pub fn resolve_log_transport(&self) -> iris_core::LogTransport {
-        if self.log_transport.trim().eq_ignore_ascii_case("redis_stream") {
+        if self
+            .log_transport
+            .trim()
+            .eq_ignore_ascii_case("redis_stream")
+        {
             let stream = if self.log_stream_name.trim().is_empty() {
                 "iris.mail.events".to_string()
             } else {
@@ -752,7 +758,9 @@ impl Config {
             ));
         }
         self.verp.validate().map_err(DomainError::validation)?;
-        self.throughput.validate().map_err(DomainError::validation)?;
+        self.throughput
+            .validate()
+            .map_err(DomainError::validation)?;
         if self.cluster.enabled {
             if self.cluster.node_id.trim().is_empty() {
                 return Err(DomainError::validation(

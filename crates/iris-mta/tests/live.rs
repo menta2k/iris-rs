@@ -227,7 +227,10 @@ async fn suspend_queue_posts_and_reports_id() {
         .await
         .unwrap();
 
-    assert!(out.contains("sus-1"), "summary names the suspension id: {out}");
+    assert!(
+        out.contains("sus-1"),
+        "summary names the suspension id: {out}"
+    );
 }
 
 #[tokio::test]

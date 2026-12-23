@@ -191,8 +191,7 @@ async fn redis_direct_record_ingests_identically_to_http_path() {
 
     // A kumo log record exactly as `message:get_data()` serializes it — the single
     // `record` field value both transports put on the stream.
-    let record_field =
-        r#"{"type":"Bounce","id":"xport-1","recipient":"gone@dead.example","response":"550 no such user"}"#;
+    let record_field = r#"{"type":"Bounce","id":"xport-1","recipient":"gone@dead.example","response":"550 no such user"}"#;
 
     // The consumer does exactly this: from_str on the `record` field, then ingest.
     let value: serde_json::Value = serde_json::from_str(record_field).unwrap();
@@ -201,10 +200,17 @@ async fn redis_direct_record_ingests_identically_to_http_path() {
     let out = ing.ingest(&value).await.unwrap();
 
     assert!(out.inserted, "record persisted regardless of transport");
-    assert!(out.suppressed, "hard bounce auto-suppressed as on the HTTP path");
+    assert!(
+        out.suppressed,
+        "hard bounce auto-suppressed as on the HTTP path"
+    );
     assert_eq!(*repo.count.lock().unwrap(), 1);
     assert_eq!(
-        sup.entries.lock().unwrap().get("gone@dead.example").map(String::as_str),
+        sup.entries
+            .lock()
+            .unwrap()
+            .get("gone@dead.example")
+            .map(String::as_str),
         Some("hard-bounce"),
     );
 }

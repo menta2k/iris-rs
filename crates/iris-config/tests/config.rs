@@ -255,7 +255,10 @@ fn enabled_verp() -> VerpConfig {
 fn verp_disabled_always_valid() {
     assert!(VerpConfig::default().validate().is_ok());
     // Even with junk fields, a disabled VERP config validates.
-    let v = VerpConfig { hmac_len: 0, ..VerpConfig::default() };
+    let v = VerpConfig {
+        hmac_len: 0,
+        ..VerpConfig::default()
+    };
     assert!(v.validate().is_ok());
 }
 
@@ -282,7 +285,10 @@ fn verp_hmac_len_must_be_in_range() {
 #[test]
 fn verp_domain_map_entries_must_be_complete() {
     let mut v = enabled_verp();
-    v.domain_map = vec![VerpDomainMap { from_domain: "cars.bg".into(), bounce_domain: "".into() }];
+    v.domain_map = vec![VerpDomainMap {
+        from_domain: "cars.bg".into(),
+        bounce_domain: "".into(),
+    }];
     assert!(v.validate().is_err());
 }
 
@@ -291,7 +297,10 @@ fn verp_resolve_lowercases_domains() {
     let v = VerpConfig {
         enabled: true,
         default_bounce_domain: "Bounce.Example.COM".into(),
-        domain_map: vec![VerpDomainMap { from_domain: "Cars.BG".into(), bounce_domain: "B.Cars.BG".into() }],
+        domain_map: vec![VerpDomainMap {
+            from_domain: "Cars.BG".into(),
+            bounce_domain: "B.Cars.BG".into(),
+        }],
         hmac_len: 16,
     };
     let r = v.to_resolved();

@@ -71,7 +71,11 @@ pub(crate) fn parse_scheduled_queues(metrics: &str) -> Vec<QueueInfo> {
         });
     }
 
-    out.sort_by(|a, b| b.messages.cmp(&a.messages).then_with(|| a.name.cmp(&b.name)));
+    out.sort_by(|a, b| {
+        b.messages
+            .cmp(&a.messages)
+            .then_with(|| a.name.cmp(&b.name))
+    });
     out
 }
 
@@ -149,7 +153,8 @@ scheduled_count{queue=\"iris-mass-mailing@example.com\"} 57
 
     #[test]
     fn keeps_full_tenant_campaign_name() {
-        let metrics = "scheduled_count{queue=\"welcome:iris-mass-mailing@example.com!smtp.example.com\"} 4\n";
+        let metrics =
+            "scheduled_count{queue=\"welcome:iris-mass-mailing@example.com!smtp.example.com\"} 4\n";
         let queues = parse_scheduled_queues(metrics);
         assert_eq!(queues.len(), 1);
         assert_eq!(
@@ -198,7 +203,10 @@ scheduled_count{queue=\"b@example.com\"} 0
         assert_eq!(queues[0].name, "a@example.com");
         assert_eq!(queues[0].messages, 3);
         assert_eq!(queues[1].name, "b@example.com");
-        assert_eq!(queues[1].messages, 0, "a route with 0 waiting is still shown");
+        assert_eq!(
+            queues[1].messages, 0,
+            "a route with 0 waiting is still shown"
+        );
     }
 
     #[test]

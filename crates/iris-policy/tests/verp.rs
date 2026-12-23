@@ -38,21 +38,36 @@ fn renders_verp_block_when_enabled() {
     let c = &rendered.content;
 
     // The authenticator is computed with kumo.digest.hmac_sha256 and the sender rewritten.
-    assert!(c.contains("kumo.digest.hmac_sha256"), "expected HMAC call:\n{c}");
-    assert!(c.contains("msg:set_sender"), "expected envelope rewrite:\n{c}");
+    assert!(
+        c.contains("kumo.digest.hmac_sha256"),
+        "expected HMAC call:\n{c}"
+    );
+    assert!(
+        c.contains("msg:set_sender"),
+        "expected envelope rewrite:\n{c}"
+    );
     assert!(
         c.contains("b+%s.%s@%s"),
         "expected the b+<hmac>.<msgid>@<domain> shape:\n{c}"
     );
     // Default + per-from-domain mapping are rendered.
-    assert!(c.contains("bounce.kumo.example.com"), "default bounce domain:\n{c}");
+    assert!(
+        c.contains("bounce.kumo.example.com"),
+        "default bounce domain:\n{c}"
+    );
     assert!(
         c.contains("IRIS_BOUNCE_BY_FROM['cars.bg'] = 'bounce.kumo.cars.bg'"),
         "per-from-domain override:\n{c}"
     );
     // Bounce domains are accepted for relay and captured.
-    assert!(c.contains("kumo.on('get_listener_domain'"), "listener accept:\n{c}");
-    assert!(c.contains("make_listener_domain { relay_to = true }"), "relay_to:\n{c}");
+    assert!(
+        c.contains("kumo.on('get_listener_domain'"),
+        "listener accept:\n{c}"
+    );
+    assert!(
+        c.contains("make_listener_domain { relay_to = true }"),
+        "relay_to:\n{c}"
+    );
     assert!(
         c.contains("constructor = 'make.iris_dsn'"),
         "DSN capture queue:\n{c}"
@@ -69,7 +84,10 @@ fn renders_verp_block_when_enabled() {
     // The secret is NOT visible as inline plaintext anywhere unexpected — it is a
     // render-time literal here (policy file), but must never be the snapshot (see
     // feature_gating.rs). It does appear in the policy as the key material by design.
-    assert!(c.contains("key_data = IRIS_VERP_SECRET"), "secret referenced by local:\n{c}");
+    assert!(
+        c.contains("key_data = IRIS_VERP_SECRET"),
+        "secret referenced by local:\n{c}"
+    );
 }
 
 #[test]

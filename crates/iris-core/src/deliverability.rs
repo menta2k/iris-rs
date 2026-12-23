@@ -240,7 +240,11 @@ pub fn encode_verp_return_path(
 /// (FR-005). Returns `None` when the address is not an iris VERP address or the
 /// authenticator does not verify (forged/tampered — FR-002, SC-002).
 #[must_use]
-pub fn verify_verp_return_path(return_path: &str, secret: &[u8], hmac_len: usize) -> Option<String> {
+pub fn verify_verp_return_path(
+    return_path: &str,
+    secret: &[u8],
+    hmac_len: usize,
+) -> Option<String> {
     let n = hmac_len.clamp(8, 64);
     let local = return_path.split('@').next()?;
     let rest = local.strip_prefix(VERP_PREFIX)?;
