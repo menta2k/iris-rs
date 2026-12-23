@@ -95,8 +95,8 @@ behaviors observed on the wire or in server state.
 
 **Goal**: prove reload is non-disruptive and restart re-applies config.
 
-- [ ] T029 [US4] `reload-no-drop` in `src/scenarios/reload_no_drop.rs`: reload during an in-flight SMTP session does not drop it; new behavior is live afterward (FR-018).
-- [ ] T030 [US4] `restart-reapply` in `src/scenarios/restart_reapply.rs`: restart bounces the process and returns on the new config with no policy error (FR-018).
+- [X] T029 [US4] `reload-no-drop` in `src/scenarios/reload_no_drop.rs`: reload during an in-flight SMTP session does not drop it; new behavior is live afterward (FR-018).
+- [X] T030 [US4] `restart-reapply` in `src/scenarios/restart_reapply.rs`: restart bounces the process and returns on the new config with no policy error (FR-018).
 
 **Checkpoint**: full standalone pass (US1–US4) runnable on compose.
 

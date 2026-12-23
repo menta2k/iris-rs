@@ -279,8 +279,12 @@ pub trait EnvironmentProvider: Send + Sync {
     /// Apply the pending iris config and wait for kumod to reload.
     fn apply_and_reload(&self, node: usize) -> Result<(), ProviderError>;
 
-    /// Restart the kumod process on a node.
+    /// Restart the kumod process on a node (process bounce; connections drop).
     fn restart(&self, node: usize) -> Result<(), ProviderError>;
+
+    /// Hot-reload kumod's policy in place without restarting the process (e.g. SIGHUP).
+    /// Live connections must survive this (FR-018).
+    fn reload(&self, node: usize) -> Result<(), ProviderError>;
 
     /// Inject a message via SMTP with extra RFC822 headers; returns a message id handle
     /// (the recipient, used to correlate with the sink's recorded messages).

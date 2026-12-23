@@ -259,8 +259,109 @@ pending_scenario!(inbound_maildir, "inbound-maildir");
 pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
 pending_scenario!(rspamd_enrich, "rspamd-enrich");
 pending_scenario!(rspamd_fail_open, "rspamd-fail-open");
-pending_scenario!(reload_no_drop, "reload-no-drop");
-pending_scenario!(restart_reapply, "restart-reapply");
+
+/// reload-no-drop (FR-018): a policy hot-reload during an in-flight SMTP session does not drop
+/// the session — it still completes with a 2xx. Holds a raw SMTP connection open across
+/// `provider.reload()`.
+fn reload_no_drop(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    p.apply_and_reload(0)?;
+    let addr = p.endpoints()?.smtp_inject;
+    let stream = TcpStream::connect(&addr).with_context(|| format!("connect {addr}"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(20))).ok();
+    let mut w = stream.try_clone()?;
+    let mut r = BufReader::new(stream);
+    // Read a complete (possibly multi-line) SMTP reply; the final line has a space after the
+    // 3-digit code, continuation lines a hyphen. Returns that final line.
+    let step = |w: &mut TcpStream,
+                r: &mut BufReader<TcpStream>,
+                send: Option<&str>|
+     -> anyhow::Result<String> {
+        if let Some(s) = send {
+            w.write_all(s.as_bytes())?;
+            w.write_all(b"\r\n")?;
+        }
+        loop {
+            let mut l = String::new();
+            let n = r.read_line(&mut l)?;
+            anyhow::ensure!(n > 0, "connection closed by server");
+            let t = l.trim_end().to_string();
+            if t.len() < 4 || t.as_bytes()[3] != b'-' {
+                return Ok(t);
+            }
+        }
+    };
+
+    step(&mut w, &mut r, None)?; // banner
+    step(&mut w, &mut r, Some("EHLO reload-no-drop.test"))?;
+    step(&mut w, &mut r, Some("MAIL FROM:<sender@sender.test>"))?;
+    let rcpt = step(&mut w, &mut r, Some("RCPT TO:<reload-probe@sink.test>"))?;
+    anyhow::ensure!(rcpt.starts_with('2'), "RCPT not accepted: {rcpt}");
+
+    // Hot-reload while this session is mid-transaction.
+    p.reload(0).context("reload mid-session")?;
+
+    // The open session must still complete successfully.
+    let data = step(&mut w, &mut r, Some("DATA"))?;
+    anyhow::ensure!(data.starts_with('3'), "DATA not accepted: {data}");
+    let queued = step(
+        &mut w,
+        &mut r,
+        Some("Subject: reload\r\n\r\nsurvived a reload\r\n."),
+    )?;
+    anyhow::ensure!(
+        queued.starts_with('2'),
+        "in-flight session was dropped across reload: {queued}"
+    );
+    let _ = step(&mut w, &mut r, Some("QUIT"));
+    Ok(())
+}
+
+/// restart-reapply (FR-018): restarting kumod bounces the process and it returns serving the
+/// same applied config with no policy error (proven by accepting mail again + matching checksum).
+fn restart_reapply(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    let preview = p.iris_get(0, "/kumo-config/preview")?;
+    let want = preview
+        .get("checksum")
+        .and_then(|c| c.as_str())
+        .context("preview missing checksum")?
+        .to_string();
+    p.apply_and_reload(0)?;
+    p.restart(0).context("restart")?;
+
+    // Poll until kumod accepts SMTP again (proves it reloaded policy with no error).
+    let mut up = false;
+    for _ in 0..30 {
+        if p.inject(
+            "probe@e2e-behavior.test",
+            "restart-probe@sink.test",
+            &[],
+            "up?\r\n",
+        )
+        .is_ok()
+        {
+            up = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    anyhow::ensure!(up, "kumod did not accept SMTP within 30s after restart");
+
+    // And it is serving the same config iris recorded as applied.
+    let Observation::LoadedPolicyChecksum(loaded) =
+        p.observe(&ObserveQuery::LoadedPolicyChecksum { node: 0 })?
+    else {
+        bail!("unexpected observation kind");
+    };
+    anyhow::ensure!(
+        loaded == want,
+        "after restart, loaded checksum {loaded} != preview {want}"
+    );
+    Ok(())
+}
 pending_scenario!(cluster_config_propagation, "cluster-config-propagation");
 pending_scenario!(
     cluster_secret_materialization,

@@ -72,6 +72,10 @@ impl EnvironmentProvider for StubProvider {
         Ok(())
     }
 
+    fn reload(&self, _node: usize) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     fn inject(
         &self,
         _from: &str,

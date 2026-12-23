@@ -47,14 +47,17 @@ fn env_or(key: &str, default: &str) -> String {
 
 impl ComposeProvider {
     pub fn new(pass: Pass) -> Result<Self, ProviderError> {
+        // Repo root, resolved at compile time so the compose file path does not depend on the
+        // test binary's working directory.
+        let repo_root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
         let (default_file, default_api, default_kumod) = match pass {
             Pass::Standalone => (
-                "tests/e2e-mail/docker-compose.mail.yml",
+                format!("{repo_root}/tests/e2e-mail/docker-compose.mail.yml"),
                 "http://127.0.0.1:8080/api/v1",
                 "kumod-1",
             ),
             Pass::Cluster => (
-                "tests/e2e-cluster/docker-compose.cluster.yml",
+                format!("{repo_root}/tests/e2e-cluster/docker-compose.cluster.yml"),
                 "http://127.0.0.1:8092/api/v1",
                 "kumod-1",
             ),
@@ -94,7 +97,7 @@ impl ComposeProvider {
         Ok(Self {
             rt,
             http,
-            compose_file: env_or("E2E_COMPOSE_FILE", default_file),
+            compose_file: env_or("E2E_COMPOSE_FILE", &default_file),
             project: env_or("E2E_COMPOSE_PROJECT", "iris-e2e-mail"),
             kumod_service: env_or("E2E_KUMOD_SERVICE", default_kumod),
             endpoints: Endpoints {
@@ -295,6 +298,19 @@ impl EnvironmentProvider for ComposeProvider {
 
     fn restart(&self, _node: usize) -> Result<(), ProviderError> {
         self.compose(&["restart", &self.kumod_service])?;
+        Ok(())
+    }
+
+    fn reload(&self, _node: usize) -> Result<(), ProviderError> {
+        // SIGHUP triggers an in-place policy reload without bouncing the process.
+        let before = self.reload_count();
+        self.compose(&["kill", "-s", "HUP", &self.kumod_service])?;
+        for _ in 0..15 {
+            if self.reload_count() > before {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
         Ok(())
     }
 
