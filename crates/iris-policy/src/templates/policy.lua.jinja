@@ -105,13 +105,15 @@ end)
 local rspamd = {}
 function rspamd.check(msg)
   local ok, parsed = pcall(function()
-    local client = kumo.http.build_client {}
+    -- Bounded timeout so a hanging/unreachable scanner fails fast and the message
+    -- fails open (FR-046) instead of stalling reception until the idle timeout.
+    local client = kumo.http.build_client { timeout = '5 seconds' }
     local req = client:post('{{ global.rspamd_url }}/checkv2'):body(msg:get_data())
     local fh = msg:from_header()
     req = req:header('From', (fh and fh.email) or '')
     req = req:header('Rcpt', msg:recipient().email)
     req = req:header('Deliver-To', msg:recipient().email)
-    local response = req:send()
+    local response = req:timeout('5 seconds'):send()
     if not response:status_is_success() then return nil end
     return kumo.json_parse(response:text())
   end)
@@ -402,9 +404,10 @@ kumo.on('smtp_server_message_received', function(msg)
   do local _t = msg:get_meta('tenant'); if _t and _t ~= '' then msg:set_meta('tenant', iris_pin_pool(_t, msg:id())) end end
 {% endif %}
 {%- for d in dkim_signers %}
-  msg:dkim_sign(kumo.dkim.rsa_sha256 {
+  msg:dkim_sign(kumo.dkim.rsa_sha256_signer {
     domain = '{{ d.domain }}',
     selector = '{{ d.selector }}',
+    headers = { 'From', 'To', 'Subject', 'Date', 'MIME-Version' },
     key = '{{ d.key_path }}',
   })
 {%- endfor %}

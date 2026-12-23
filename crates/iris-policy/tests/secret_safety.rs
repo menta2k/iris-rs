@@ -83,6 +83,30 @@ fn rendered_policy_never_inlines_dkim_key_material() {
 }
 
 #[test]
+fn rendered_policy_uses_the_kumod_dkim_signer_api() {
+    // Regression for the spec-005 finding: the DKIM signer constructor is
+    // `kumo.dkim.rsa_sha256_signer` (a bare `kumo.dkim.rsa_sha256` is nil in kumod and
+    // errors the whole policy at load). It must also declare the signed headers.
+    let r = render(&loaded_snapshot()).unwrap();
+    assert!(r.is_valid(), "lint issues: {:?}", r.lint_issues);
+    assert!(
+        r.content.contains("kumo.dkim.rsa_sha256_signer"),
+        "DKIM must use the rsa_sha256_signer constructor:\n{}",
+        r.content
+    );
+    assert!(
+        !r.content.contains("rsa_sha256 {") && !r.content.contains("rsa_sha256{"),
+        "must not call the nil `kumo.dkim.rsa_sha256`:\n{}",
+        r.content
+    );
+    assert!(
+        r.content.contains("headers = {"),
+        "DKIM signer must declare signed headers:\n{}",
+        r.content
+    );
+}
+
+#[test]
 fn serialized_snapshot_carries_no_secret_fields() {
     // The snapshot is what gets published cluster-wide (config_state). It must carry
     // no secret material at all: no VERP key (it is not even a field), no webhook
