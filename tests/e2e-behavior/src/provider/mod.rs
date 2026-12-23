@@ -188,6 +188,8 @@ pub enum Observation {
     Webhook {
         signature_valid: bool,
         body_len: usize,
+        content_type: String,
+        attempts: usize,
     },
     /// A Valkey key's presence and (optional) value.
     ValkeyKey { key: String, present: bool },
@@ -245,6 +247,10 @@ pub enum FailureInjection {
         score: f64,
         symbol: String,
     },
+    /// Program the webhook receiver to answer the next `count` POSTs with a non-2xx (503),
+    /// recording each attempt, then succeed — drives the retry-on-non-2xx test (requires
+    /// WebhookReceiver). `count: 0` clears the program.
+    WebhookFailFirst { count: u32 },
 }
 
 impl FailureInjection {
@@ -295,6 +301,7 @@ impl FailureInjection {
             FailureInjection::ScannerDown | FailureInjection::ScannerVerdict { .. } => {
                 Some(Capability::Rspamd)
             }
+            FailureInjection::WebhookFailFirst { .. } => Some(Capability::WebhookReceiver),
             _ => None,
         }
     }

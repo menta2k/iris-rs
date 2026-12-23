@@ -83,7 +83,7 @@ behaviors observed on the wire or in server state.
 **Goal**: prove maildir/webhook delivery and rspamd enrichment/fail-open work live.
 
 - [X] T025 [P] [US3] DONE (in `src/scenarios/mod.rs`) — GREEN live: maildir route created via API, injected message delivered to the maildir path, file mode 0600 + dir mode 0700 asserted; compose provider `observe(Maildir)` reads the file via `docker exec`. `inbound-maildir`: file written at templated path with secure modes (requires `MaildirRead`) (FR-013).
-- [ ] T026 [P] [US3] `inbound-webhook-signed` in `src/scenarios/inbound_webhook_signed.rs`: POST message/rfc822 with a verifying signature header; retry on non-2xx (requires `WebhookReceiver`) (FR-014).
+- [X] T026 [P] [US3] DONE (in `src/scenarios/mod.rs`) — GREEN live (~79s): signed webhook route POSTs raw RFC822 (Content-Type message/rfc822) with an X-Iris-Signature HMAC-SHA256 that verifies against the configured secret, and RETRIES on a forced non-2xx (attempts>=2). Secret materialized to kumod 0600 env (never in policy). Sink gained /webhook,/webhooks,/webhook-behavior; provider gained WebhookReceiver + FailureInjection::WebhookFailFirst + observe(Webhook). `inbound-webhook-signed`
 - [ ] T027 [P] [US3] `rspamd-enrich` in `src/scenarios/rspamd_enrich.rs`: spam headers per verdict + route mode; scan-result row streamed (requires `Rspamd`) (FR-015).
 - [X] T028 [US3] `rspamd-fail-open` in `src/scenarios/rspamd_fail_open.rs`: force `ScannerDown`, assert mail never blocked/dropped (FR-016).
 

@@ -14,10 +14,17 @@ SMTP (port $SINK_SMTP_PORT, default 25):
 
 HTTP control (port $SINK_HTTP_PORT, default 8025):
   GET  /messages  -> JSON array of recorded messages (newest-last)
+  GET  /webhooks  -> JSON array of received webhook POSTs (newest-last), each
+                     {headers: {lowercased}, body, status} — records every attempt
   GET  /healthz   -> "ok"
-  POST /reset     -> clear recorded messages and programmed behaviours
+  POST /reset     -> clear recorded messages, webhooks, and programmed behaviours
   POST /behavior  -> {"recipient": "...", "stage": "rcpt"|"data",
                       "code": 550, "message": "5.1.1 no such user"}
+  POST /webhook-behavior -> {"fail_first": N} : the next N webhook POSTs get 503
+                     (records the attempt, then fails), the rest 200. Drives the
+                     retry-on-non-2xx test.
+  POST /webhook   -> the inbound-webhook delivery target. Records the POST (headers
+                     + body) and returns 200, unless fail_first > 0 (then 503).
 
 All addresses/domains used with this sink must be RFC 2606/5737 reserved.
 """
@@ -33,6 +40,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 _LOCK = threading.Lock()
 _MESSAGES: list[dict] = []
 _BEHAVIORS: dict[str, dict] = {}  # recipient -> {stage, code, message}
+_WEBHOOKS: list[dict] = []  # received webhook POSTs: {headers, body, status}
+_WEBHOOK_FAIL_FIRST = [0]  # mutable cell: fail the next N webhook POSTs with 503
 
 
 def _record(msg: dict) -> None:
@@ -178,16 +187,48 @@ class _Control(BaseHTTPRequestHandler):
         elif self.path == "/messages":
             with _LOCK:
                 self._json(200, list(_MESSAGES))
+        elif self.path == "/webhooks":
+            with _LOCK:
+                self._json(200, list(_WEBHOOKS))
         else:
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0") or "0")
         raw = self.rfile.read(length) if length else b""
+        if self.path == "/webhook":
+            # Record every attempt (headers lowercased + body), then decide the status.
+            hdrs = {k.lower(): v for k, v in self.headers.items()}
+            with _LOCK:
+                fail = _WEBHOOK_FAIL_FIRST[0] > 0
+                if fail:
+                    _WEBHOOK_FAIL_FIRST[0] -= 1
+                status = 503 if fail else 200
+                _WEBHOOKS.append(
+                    {
+                        "headers": hdrs,
+                        "body": raw.decode("utf-8", "replace"),
+                        "status": status,
+                    }
+                )
+            self._json(status, {"status": "received" if status == 200 else "retry"})
+            return
+        if self.path == "/webhook-behavior":
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                self._json(400, {"error": "bad json"})
+                return
+            with _LOCK:
+                _WEBHOOK_FAIL_FIRST[0] = int(b.get("fail_first", 0))
+            self._json(200, {"status": "programmed"})
+            return
         if self.path == "/reset":
             with _LOCK:
                 _MESSAGES.clear()
                 _BEHAVIORS.clear()
+                _WEBHOOKS.clear()
+                _WEBHOOK_FAIL_FIRST[0] = 0
             self._json(200, {"status": "reset"})
         elif self.path == "/behavior":
             try:

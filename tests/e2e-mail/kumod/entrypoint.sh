@@ -33,6 +33,10 @@ SPOOL="${KUMOD_SPOOL:-/var/spool/kumomta}"
 # handler can read them via os.getenv. A listener auth change is an init-block change,
 # so it arrives as a RESTART — which re-execs kumod with the freshly-sourced values.
 SMTP_AUTH_ENV="${SMTP_AUTH_ENV:-/policy/smtp_auth.env}"
+# 0600 env file iris materializes webhook signing secrets to (IRIS_WEBHOOK_SECRET_<n>),
+# sourced into kumod's environment at (re)start so the generated webhook delivery policy
+# can HMAC-sign the body.
+WEBHOOK_SECRET_ENV="${WEBHOOK_SECRET_ENV:-/policy/webhook_secret.env}"
 
 prep_spool() {
   # The iris-generated policy defines spools under $SPOOL; ensure they exist and
@@ -55,6 +59,13 @@ start_kumod() {
     set -a
     # shellcheck disable=SC1090
     . "$SMTP_AUTH_ENV"
+    set +a
+  fi
+  if [ -f "$WEBHOOK_SECRET_ENV" ]; then
+    echo "kumod-supervisor: sourcing webhook-secret env $WEBHOOK_SECRET_ENV"
+    set -a
+    # shellcheck disable=SC1090
+    . "$WEBHOOK_SECRET_ENV"
     set +a
   fi
   echo "kumod-supervisor: starting kumod --policy $POLICY (user $KUMOD_USER)"

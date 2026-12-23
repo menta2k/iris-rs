@@ -83,7 +83,8 @@ impl ComposeProvider {
             .with(Capability::DnsControl)
             .with(Capability::SocksProxy) // proxy-1/proxy-2 are in the stack
             .with(Capability::TlsInspect) // wire facts via the sink's recorded messages
-            .with(Capability::MaildirRead); // maildir files read back via `docker exec` stat
+            .with(Capability::MaildirRead) // maildir files read back via `docker exec` stat
+            .with(Capability::WebhookReceiver); // sink's /webhook endpoint captures POSTs
         if pass == Pass::Cluster {
             caps = caps
                 .with(Capability::MultiNode)
@@ -243,6 +244,37 @@ impl ComposeProvider {
             .ok_or_else(|| {
                 ProviderError::Observation(format!("no sink record for recipient {recipient}"))
             })
+    }
+
+    /// Fetch the sink's recorded webhook POSTs (`GET /webhooks`).
+    fn sink_get_webhooks(&self) -> Result<serde_json::Value, ProviderError> {
+        let url = format!("{}/webhooks", self.sink_url);
+        let http = self.http.clone();
+        self.rt.block_on(async move {
+            let resp = http
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| ProviderError::Environment(e.to_string()))?;
+            resp.json::<serde_json::Value>()
+                .await
+                .map_err(|e| ProviderError::Environment(e.to_string()))
+        })
+    }
+
+    /// Program the sink to fail the next `count` webhook POSTs (`POST /webhook-behavior`).
+    fn webhook_fail_first(&self, count: u32) -> Result<(), ProviderError> {
+        let url = format!("{}/webhook-behavior", self.sink_url);
+        let http = self.http.clone();
+        let payload = serde_json::json!({ "fail_first": count });
+        self.rt.block_on(async move {
+            http.post(url)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| ProviderError::Environment(e.to_string()))?;
+            Ok::<(), ProviderError>(())
+        })
     }
 
     /// Minimal SMTP submission over a plain TCP connection (real traffic to kumod :2525).
@@ -438,12 +470,18 @@ impl EnvironmentProvider for ComposeProvider {
                     Ok::<(), ProviderError>(())
                 })?;
             }
+            FailureInjection::WebhookFailFirst { count } => {
+                self.webhook_fail_first(*count)?;
+            }
         }
         Ok(())
     }
 
     fn clear_failure(&self, f: &FailureInjection) -> Result<(), ProviderError> {
         match f {
+            FailureInjection::WebhookFailFirst { .. } => {
+                self.webhook_fail_first(0)?;
+            }
             FailureInjection::SinkResponse { .. } => {
                 let url = format!("{}/reset", self.sink_url);
                 let http = self.http.clone();
@@ -559,6 +597,64 @@ impl EnvironmentProvider for ComposeProvider {
                     path,
                     mode: file_mode,
                     dir_mode,
+                })
+            }
+            ObserveQuery::Webhook { message_id, secret } => {
+                // Find recorded POSTs whose body carries the token; verify the signature of
+                // the last successful (2xx) one against the secret. `attempts` counts every
+                // recorded POST for the token (failed + succeeded) — proves retry-on-non-2xx.
+                let hooks = self.sink_get_webhooks()?;
+                let matching: Vec<&serde_json::Value> = hooks
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter(|w| {
+                                w.get("body")
+                                    .and_then(|b| b.as_str())
+                                    .map(|b| b.contains(message_id.as_str()))
+                                    .unwrap_or(false)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let attempts = matching.len();
+                // The last 2xx attempt carries the authoritative headers/body/signature.
+                let final_post = matching
+                    .iter()
+                    .rev()
+                    .find(|w| w.get("status").and_then(|s| s.as_u64()) == Some(200))
+                    .or_else(|| matching.last())
+                    .copied();
+                let (signature_valid, body_len, content_type) = match final_post {
+                    Some(w) => {
+                        let body = w.get("body").and_then(|b| b.as_str()).unwrap_or_default();
+                        let headers = w.get("headers");
+                        let sig = headers
+                            .and_then(|h| h.get("x-iris-signature"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default();
+                        let content_type = headers
+                            .and_then(|h| h.get("content-type"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let valid = match secret {
+                            Some(s) => crate::observe::verify_hmac_sha256(
+                                s.as_bytes(),
+                                body.as_bytes(),
+                                sig,
+                            ),
+                            None => !sig.is_empty(),
+                        };
+                        (valid, body.len(), content_type)
+                    }
+                    None => (false, 0, String::new()),
+                };
+                Ok(Observation::Webhook {
+                    signature_valid,
+                    body_len,
+                    content_type,
+                    attempts,
                 })
             }
             other => Err(ProviderError::Observation(format!(

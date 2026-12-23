@@ -812,7 +812,128 @@ fn inbound_maildir(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     let _ = p.apply_and_reload(0);
     result
 }
-pending_scenario!(inbound_webhook_signed, "inbound-webhook-signed");
+/// inbound-webhook-signed (FR-014): a signed webhook inbound route POSTs the raw RFC822
+/// message (`Content-Type: message/rfc822`) to the route URL with a verifiable
+/// `X-Iris-Signature` HMAC-SHA256 over the body, and RETRIES on a non-2xx response. We
+/// program the receiver to fail the first POST (503), inject, and confirm a later POST
+/// succeeds (attempts >= 2) carrying a signature that verifies against the configured
+/// secret. The secret is never in the rendered policy — it is materialized to kumod's
+/// 0600 env file and read via `os.getenv`. Requires `WebhookReceiver`, so it skips
+/// otherwise. The retry wait tracks kumod's webhook retry schedule (~60s first retry).
+fn inbound_webhook_signed(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::time::Duration;
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let domain = "webhook.test";
+    let token = format!("iris-webhook-token-{nonce}");
+    let secret = format!("iris-webhook-secret-{nonce}");
+    let dest =
+        std::env::var("E2E_WEBHOOK_URL").unwrap_or_else(|_| "http://sink:8025/webhook".to_string());
+
+    // 1. Create a signed webhook inbound route for the domain.
+    let created = p
+        .iris_post(
+            0,
+            "/inbound-routes",
+            serde_json::json!({
+                "domain": domain,
+                "kind": "webhook",
+                "destination": dest,
+                "spam_scan": "off",
+                "match_kind": "domain",
+                "webhook_sign": true,
+                "webhook_secret": secret,
+                "enabled": true,
+            }),
+        )
+        .context("create signed webhook inbound route")?;
+    let route_id = created
+        .get("data")
+        .and_then(|d| d.get("id"))
+        .or_else(|| created.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    let result = (|| -> anyhow::Result<()> {
+        // Program the receiver to fail the first delivery, forcing a retry.
+        p.force_failure(&FailureInjection::WebhookFailFirst { count: 1 })?;
+        p.apply_and_reload(0)?;
+        // The signing secret is materialized to kumod's env file, which the process reads
+        // only at (re)start — SIGHUP reload alone won't pick it up — so restart.
+        p.restart(0)?;
+        // 2. Inject a message to the route's domain, carrying a unique token in the body.
+        //    Retry briefly: the SMTP listener may still be rebinding right after restart.
+        let rcpt = format!("mailbox-{nonce}@{domain}");
+        let mut injected = Err(anyhow::anyhow!("not attempted"));
+        for _ in 0..20 {
+            match p.inject(
+                "sender@sender.test",
+                &rcpt,
+                &[("Subject", "webhook delivery test")],
+                &format!("webhook delivery {token}\r\n"),
+            ) {
+                Ok(_) => {
+                    injected = Ok(());
+                    break;
+                }
+                Err(e) => {
+                    injected = Err(anyhow::anyhow!("{e}"));
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        }
+        injected.context("inject message to webhook route")?;
+
+        // 3. Wait for the retried, successful delivery (first retry is ~60s out).
+        let mut obs = None;
+        for _ in 0..120 {
+            if let Ok(Observation::Webhook {
+                signature_valid,
+                body_len,
+                content_type,
+                attempts,
+            }) = p.observe(&ObserveQuery::Webhook {
+                message_id: token.clone(),
+                secret: Some(secret.clone()),
+            }) {
+                // Succeeds once a 2xx attempt has landed after the initial failure.
+                if attempts >= 2 {
+                    obs = Some((signature_valid, body_len, content_type, attempts));
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let (signature_valid, body_len, content_type, attempts) =
+            obs.context("webhook was not retried to success within the retry window")?;
+        anyhow::ensure!(
+            attempts >= 2,
+            "expected a retry (>=2 delivery attempts), saw {attempts}"
+        );
+        anyhow::ensure!(
+            content_type.starts_with("message/rfc822"),
+            "webhook Content-Type was {content_type:?}, want message/rfc822"
+        );
+        anyhow::ensure!(body_len > 0, "webhook body was empty");
+        anyhow::ensure!(
+            signature_valid,
+            "X-Iris-Signature did not verify against the configured secret"
+        );
+        Ok(())
+    })();
+
+    // Cleanup: clear the failure program, remove the route, re-apply.
+    let _ = p.clear_failure(&FailureInjection::WebhookFailFirst { count: 0 });
+    if !route_id.is_empty() {
+        let _ = p.iris_delete(0, &format!("/inbound-routes/{route_id}"));
+    }
+    let _ = p.apply_and_reload(0);
+    result
+}
 
 /// Create an inbound scan route for `sink.test` with the given spam_scan mode, apply, and return
 /// its id (so the caller can delete it in teardown).

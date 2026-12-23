@@ -163,6 +163,9 @@ services:
       # SMTP-AUTH credential passwords are materialized to this 0600 env file on the
       # shared volume; the kumod entrypoint sources it at (re)start (FR-006).
       IRIS_KUMOMTA_SMTP_AUTH_ENV_PATH: /policy/smtp_auth.env
+      # Webhook signing secrets are materialized to this 0600 env file; the kumod
+      # entrypoint sources it so the webhook policy can HMAC-sign deliveries (FR-014).
+      IRIS_KUMOMTA_WEBHOOK_SECRET_ENV_PATH: /policy/webhook_secret.env
       IRIS_RSPAMD_BASE_URL: http://10.70.0.10:11333
       IRIS_RSPAMD_STUB: "false"
       IRIS_RSPAMD_MODE: report
