@@ -59,7 +59,7 @@ behaviors observed on the wire or in server state.
 - [X] T018 [P] [US1] `routing-egress-pin` in `src/scenarios/routing_egress_pin.rs`: matching mail egresses from configured source, non-matching does not (FR-007).
 - [ ] T019 [US1] `vmta-ehlo-proxy-tls` in `src/scenarios/vmta_ehlo_proxy_tls.rs`: EHLO identity on wire, TLS mode enforced, SOCKS proxy used (requires `SocksProxy`) (FR-008).
 - [ ] T020 [US1] `dkim-sign-verify` in `src/scenarios/dkim_sign_verify.rs`: outbound signed with selector + signature verifies (via `src/dkim.rs`), publishing the test selector to the `dns` service; assert no private key in rendered policy (FR-009, FR-029). (Depends on T012.)
-- [ ] T021 [P] [US1] `per-domain-tls` in `src/scenarios/per_domain_tls.rs`: per-domain egress TLS policy enforced (FR-010).
+- [X] T021 [P] [US1] `per-domain-tls` in `src/scenarios/per_domain_tls.rs`: per-domain egress TLS policy enforced (FR-010).
 
 **Checkpoint**: US1 scenarios green on compose — the core "config actually works" MVP.
 
@@ -85,7 +85,7 @@ behaviors observed on the wire or in server state.
 - [ ] T025 [P] [US3] `inbound-maildir` in `src/scenarios/inbound_maildir.rs`: file written at templated path with secure modes (requires `MaildirRead`) (FR-013).
 - [ ] T026 [P] [US3] `inbound-webhook-signed` in `src/scenarios/inbound_webhook_signed.rs`: POST message/rfc822 with a verifying signature header; retry on non-2xx (requires `WebhookReceiver`) (FR-014).
 - [ ] T027 [P] [US3] `rspamd-enrich` in `src/scenarios/rspamd_enrich.rs`: spam headers per verdict + route mode; scan-result row streamed (requires `Rspamd`) (FR-015).
-- [ ] T028 [US3] `rspamd-fail-open` in `src/scenarios/rspamd_fail_open.rs`: force `ScannerDown`, assert mail never blocked/dropped (FR-016).
+- [X] T028 [US3] `rspamd-fail-open` in `src/scenarios/rspamd_fail_open.rs`: force `ScannerDown`, assert mail never blocked/dropped (FR-016).
 
 **Checkpoint**: inbound + scanning proven.
 

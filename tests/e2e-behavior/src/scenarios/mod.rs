@@ -192,7 +192,47 @@ macro_rules! pending_scenario {
 
 pending_scenario!(listener_bind_tls_auth, "listener-bind-tls-auth");
 pending_scenario!(vmta_ehlo_proxy_tls, "vmta-ehlo-proxy-tls");
-pending_scenario!(per_domain_tls, "per-domain-tls");
+/// per-domain-tls (FR-010): a per-domain egress TLS policy is enforced — with `require` TLS to a
+/// cleartext-only destination, mail is accepted at reception but never egresses (the sink, which
+/// speaks no TLS, receives nothing). Observed indirectly: the delivery never appears.
+fn per_domain_tls(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    // Require TLS to sink.test (the sink speaks only cleartext, so egress must be withheld).
+    p.iris_post(
+        0,
+        "/tls-policies",
+        serde_json::json!({ "domain": "sink.test", "mode": "require" }),
+    )
+    .context("set require-tls policy")?;
+    let result = (|| -> anyhow::Result<()> {
+        p.apply_and_reload(0)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let to = format!("tls-blocked-{nonce}@sink.test");
+        p.inject("sender@sender.test", &to, &[], "should not egress\r\n")?;
+        // Prove it is NOT delivered within a generous window (egress gated by require-TLS).
+        for _ in 0..15 {
+            if p.observe(&ObserveQuery::Wire {
+                message_id: to.clone(),
+            })
+            .is_ok()
+            {
+                bail!("message egressed to a cleartext sink despite require-TLS");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        Ok(())
+    })();
+    // Restore: drop the require-TLS policy so the held message can drain and the stack is normal.
+    let _ = p.iris_post(
+        0,
+        "/tls-policies",
+        serde_json::json!({ "domain": "sink.test", "mode": "disable" }),
+    );
+    let _ = p.apply_and_reload(0);
+    result
+}
 
 /// routing-egress-pin (FR-007): a message of a given mail class egresses via the VMTA the
 /// configured routing pins it to. Observed through the EHLO identity the sink records on the
