@@ -169,6 +169,10 @@ services:
       IRIS_RSPAMD_BASE_URL: http://10.70.0.10:11333
       IRIS_RSPAMD_STUB: "false"
       IRIS_RSPAMD_MODE: report
+      # Enrich scanned mail with X-Spam-Score / X-Rspamd-Action headers (FR-015) and
+      # stream a scan-result row to Redis for the behavioral rspamd-enrich scenario.
+      IRIS_RSPAMD_ADD_HEADERS: "true"
+      IRIS_RSPAMD_RESULT_STREAM: "iris:scan:results"
       # kumod ships log records here; the bridge XADDs them to iris.mail.events.
       IRIS_KUMOMTA_LOG_HOOK_URL: http://10.70.0.11:4242/log
       # VERP (spec 004 US1) is OFF by default so it does not perturb M1/M2.
