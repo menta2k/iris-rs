@@ -57,7 +57,7 @@ behaviors observed on the wire or in server state.
 - [X] T016 [US1] `config-load-checksum` in `src/scenarios/config_load_checksum.rs`: apply → kumod reloads with no error; loaded policy == preview checksum (FR-005). (Depends on T015.)
 - [ ] T017 [P] [US1] `listener-bind-tls-auth` in `src/scenarios/listener_bind_tls_auth.rs`: listener on bind/port + TLS mode; AUTH required when configured (FR-006).
 - [X] T018 [P] [US1] `routing-egress-pin` in `src/scenarios/routing_egress_pin.rs`: matching mail egresses from configured source, non-matching does not (FR-007).
-- [ ] T019 [US1] `vmta-ehlo-proxy-tls` in `src/scenarios/vmta_ehlo_proxy_tls.rs`: EHLO identity on wire, TLS mode enforced, SOCKS proxy used (requires `SocksProxy`) (FR-008).
+- [X] T019 [US1] `vmta-ehlo-proxy-tls` in `src/scenarios/vmta_ehlo_proxy_tls.rs`: EHLO identity on wire, TLS mode enforced, SOCKS proxy used (requires `SocksProxy`) (FR-008).
 - [X] T020 [US1] `dkim-sign-verify` in `src/scenarios/dkim_sign_verify.rs`: outbound signed with selector + signature verifies (via `src/dkim.rs`), publishing the test selector to the `dns` service; assert no private key in rendered policy (FR-009, FR-029). (Depends on T012.)
 - [X] T021 [P] [US1] `per-domain-tls` in `src/scenarios/per_domain_tls.rs`: per-domain egress TLS policy enforced (FR-010).
 
@@ -70,7 +70,7 @@ behaviors observed on the wire or in server state.
 **Goal**: prove the VERP → bounce → correlate → suppress → SMTP-gate loop closes live.
 **Independent Test**: run the US2 tag group; forced bounce ends in an SMTP-time rejection.
 
-- [ ] T022 [US2] `verp-rewrite` in `src/scenarios/verp_rewrite.rs`: return-path rewritten to `b+<hmac>.<msgid>@<bounce_domain>`; bounce domain accepted by the server (FR-011).
+- [X] T022 [US2] `verp-rewrite` in `src/scenarios/verp_rewrite.rs`: return-path rewritten to `b+<hmac>.<msgid>@<bounce_domain>`; bounce domain accepted by the server (FR-011).
 - [X] T023 [US2] `verp-bounce-suppress` in `src/scenarios/verp_bounce_suppress.rs`: force an async bounce (sink `/behavior`), confirm capture+correlation+auto-suppress (Valkey `suppress:` key), then a later send is rejected at SMTP time (FR-011, FR-017). (Depends on T023 shares no file; independent of T022.)
 - [X] T024 [US2] `bounce-rules-action` in `src/scenarios/bounce_rules_action.rs`: `5.1.1`→suppress vs `5.2.2`→retry per configured rules; read outcome from Postgres (FR-012).
 

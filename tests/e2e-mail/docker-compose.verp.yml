@@ -1,0 +1,19 @@
+# VERP override for the e2e-mail stack (spec 004 US1 / spec 005 verp-rewrite, T022).
+#
+# VERP is OFF in the base stack so it does not perturb the routing/bounce scenarios.
+# Layer this file to turn it on for the VERP behavioral scenarios:
+#
+#   docker compose -f docker-compose.mail.yml -f docker-compose.verp.yml \
+#     -p iris-e2e-mail up -d iris-1
+#   E2E_PROVIDER=compose E2E_ATTACH=1 E2E_VERP=1 \
+#     cargo test -p e2e-behavior --test standalone -- verp-rewrite
+#
+# Restore the VERP-off baseline afterwards by recreating iris-1 from the base file
+# alone: `docker compose -f docker-compose.mail.yml -p iris-e2e-mail up -d iris-1`.
+services:
+  iris-1:
+    environment:
+      IRIS_VERP_ENABLED: "true"
+      IRIS_VERP_DEFAULT_BOUNCE_DOMAIN: bounce.test
+      IRIS_VERP_SECRET: e2e-verp-secret
+      IRIS_VERP_HMAC_LEN: "16"

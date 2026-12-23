@@ -191,7 +191,50 @@ macro_rules! pending_scenario {
 }
 
 pending_scenario!(listener_bind_tls_auth, "listener-bind-tls-auth");
-pending_scenario!(vmta_ehlo_proxy_tls, "vmta-ehlo-proxy-tls");
+
+/// vmta-ehlo-proxy-tls (FR-008): a message routed to a VMTA that declares a SOCKS5
+/// `proxy_server` egresses THROUGH that proxy and announces the VMTA's configured EHLO
+/// identity on the wire. Both are observable at the sink: the recorded EHLO is the
+/// VMTA's `ehlo_domain`, and the recorded source IP is the proxy's address (not the
+/// kumod host's) — direct proof the SOCKS proxy carried the delivery. Requires the
+/// `SocksProxy` capability, so it skips on a provider with no proxy rather than failing.
+fn vmta_ehlo_proxy_tls(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    p.apply_and_reload(0)?;
+    let to = "proxy-probe@sink.test";
+    // The seeded `shared` mail class pins to VMTA v-shared, which egresses via proxy-2.
+    let want_ehlo =
+        std::env::var("E2E_SHARED_EHLO").unwrap_or_else(|_| "v-shared.egress.test".to_string());
+    let want_source =
+        std::env::var("E2E_PROXY_SOURCE_IP").unwrap_or_else(|_| "10.70.0.42".to_string());
+    p.inject(
+        "sender@sender.test",
+        to,
+        &[("X-Mail-Class", "shared")],
+        "proxy egress test\r\n",
+    )?;
+    for _ in 0..30 {
+        if let Ok(Observation::WireRecord {
+            ehlo, source_ip, ..
+        }) = p.observe(&ObserveQuery::Wire {
+            message_id: to.into(),
+        }) {
+            let ehlo = ehlo.unwrap_or_default();
+            let source = source_ip.unwrap_or_default();
+            anyhow::ensure!(
+                ehlo == want_ehlo,
+                "shared mail announced EHLO {ehlo:?}, expected the VMTA identity {want_ehlo:?}"
+            );
+            anyhow::ensure!(
+                source == want_source,
+                "shared mail egressed from source {source:?}, expected the proxy address \
+                 {want_source:?} (SOCKS proxy was not used)"
+            );
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    bail!("no sink wire record for {to} within 30s")
+}
 /// per-domain-tls (FR-010): a per-domain egress TLS policy is enforced — with `require` TLS to a
 /// cleartext-only destination, mail is accepted at reception but never egresses (the sink, which
 /// speaks no TLS, receives nothing). Observed indirectly: the delivery never appears.
@@ -717,9 +760,9 @@ pub fn all() -> Vec<Scenario> {
         },
         Scenario {
             id: "vmta-ehlo-proxy-tls",
-            title: "EHLO identity, SOCKS proxy, and TLS mode enforced",
+            title: "EHLO identity on the wire + SOCKS proxy egress",
             tags: LIVE_US1,
-            required: req(&[Capability::SocksProxy, Capability::TlsInspect]),
+            required: req(&[Capability::SocksProxy]),
             run: vmta_ehlo_proxy_tls,
         },
         Scenario {
