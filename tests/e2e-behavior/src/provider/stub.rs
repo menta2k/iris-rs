@@ -212,4 +212,62 @@ mod tests {
         let p = StubProvider::with_caps(caps);
         assert!(p.capabilities().contains(Capability::MetricsRead));
     }
+
+    #[test]
+    fn stub_exercises_full_contract_surface() {
+        let p = StubProvider::new();
+        // Lifecycle idempotents.
+        p.reload(0).unwrap();
+        p.restart(0).unwrap();
+        // Endpoints shape.
+        let eps = p.endpoints().unwrap();
+        assert_eq!(eps.iris_api.len(), 1);
+        assert!(eps.http_inject.is_none());
+        // Iris HTTP surface returns deterministic stub bodies.
+        assert_eq!(p.iris_get(0, "/x").unwrap()["stub"], true);
+        assert_eq!(
+            p.iris_post(0, "/x", serde_json::json!({})).unwrap()["accepted"],
+            true
+        );
+        assert!(p
+            .iris_patch(0, "/x", serde_json::json!({}))
+            .unwrap()
+            .is_object());
+        p.iris_delete(0, "/x").unwrap();
+        // Failure injection accounting + clear.
+        let f = FailureInjection::transient("r@x");
+        p.force_failure(&f).unwrap();
+        assert_eq!(p.forced_failures(), 1);
+        p.clear_failure(&f).unwrap();
+        assert_eq!(p.forced_failures(), 0);
+        // Inject accounting.
+        p.inject("a@x", "b@y", &[], "hi").unwrap();
+        assert_eq!(p.injected_count(), 1);
+    }
+
+    #[test]
+    fn observe_is_gated_by_capability_then_returns_placeholder() {
+        // Without the required capability, observe refuses.
+        let bare = StubProvider::new();
+        let q = ObserveQuery::Metric {
+            name: "m".to_string(),
+        };
+        assert!(matches!(
+            bare.observe(&q).unwrap_err(),
+            ProviderError::CapabilityAbsent(Capability::MetricsRead)
+        ));
+        // With the capability advertised, it returns the deterministic placeholder.
+        let p = StubProvider::with_caps(CapabilitySet::new().with(Capability::MetricsRead));
+        assert!(matches!(
+            p.observe(&q).unwrap(),
+            Observation::LogMatch { found: false, .. }
+        ));
+    }
+
+    #[test]
+    fn default_matches_new() {
+        let p = StubProvider::default();
+        assert!(p.capabilities().is_empty());
+        assert!(!p.is_up());
+    }
 }

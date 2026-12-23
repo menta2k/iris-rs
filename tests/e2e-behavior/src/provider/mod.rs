@@ -514,5 +514,70 @@ mod tests {
             .required_capability(),
             Capability::MaildirRead
         );
+        // The webhook and metric/log/valkey/postgres/wire/message queries map too.
+        assert_eq!(
+            ObserveQuery::Webhook {
+                message_id: "x".into(),
+                secret: None,
+            }
+            .required_capability(),
+            Capability::WebhookReceiver
+        );
+        assert_eq!(
+            ObserveQuery::Wire {
+                message_id: "x".into()
+            }
+            .required_capability(),
+            Capability::TlsInspect
+        );
+    }
+
+    #[test]
+    fn every_capability_token_is_unique_and_matches_display() {
+        // All variants — keep in sync with the enum; the test fails to compile if one is dropped.
+        let all = [
+            Capability::RealKumod,
+            Capability::MultiNode,
+            Capability::SocksProxy,
+            Capability::Rspamd,
+            Capability::MaildirRead,
+            Capability::WebhookReceiver,
+            Capability::ValkeyRead,
+            Capability::PostgresRead,
+            Capability::MetricsRead,
+            Capability::LogRead,
+            Capability::DnsControl,
+            Capability::FaultInjectHostDown,
+            Capability::TlsInspect,
+            Capability::VerpEnabled,
+            Capability::DkimSigner,
+            Capability::ScanEnrichment,
+            Capability::FailOpenScan,
+            Capability::SmtpAuth,
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for cap in all {
+            let t = cap.token();
+            assert!(!t.is_empty(), "{cap:?} has an empty token");
+            assert_eq!(t, cap.to_string(), "Display must equal token for {cap:?}");
+            assert!(seen.insert(t), "duplicate token {t}");
+        }
+        assert_eq!(seen.len(), all.len());
+    }
+
+    #[test]
+    fn webhook_fail_first_requires_receiver_and_validates() {
+        let f = FailureInjection::WebhookFailFirst { count: 1 };
+        assert_eq!(f.required_capability(), Some(Capability::WebhookReceiver));
+        assert!(f.validate().is_ok());
+        assert!(FailureInjection::WebhookFailFirst { count: 0 }
+            .validate()
+            .is_ok());
+    }
+
+    #[test]
+    fn stage_tokens() {
+        assert_eq!(Stage::Rcpt.token(), "rcpt");
+        assert_eq!(Stage::Data.token(), "data");
     }
 }
