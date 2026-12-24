@@ -863,14 +863,14 @@ mod allowed_from_tests {
     #[test]
     fn rejects_invalid_domains() {
         for d in [
-            "",           // empty
-            "cars",       // single label
-            "cars .bg",   // space
+            "",               // empty
+            "cars",           // single label
+            "cars .bg",       // space
             "no@example.com", // '@'
             "-example.com",   // leading hyphen label
-            "cars-.bg",   // trailing hyphen label
-            "cars..bg",   // empty label
-            "ca_rs.bg",   // underscore not allowed
+            "cars-.bg",       // trailing hyphen label
+            "cars..bg",       // empty label
+            "ca_rs.bg",       // underscore not allowed
         ] {
             assert!(!is_valid_domain(d), "{d:?} should be invalid");
         }

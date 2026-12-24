@@ -341,7 +341,10 @@ impl ComposeProvider {
                 .json()
                 .await
                 .map_err(|e| ProviderError::Observation(e.to_string()))?;
-            let max = v.get("max_concurrent").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+            let max = v
+                .get("max_concurrent")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0) as u32;
             let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
             Ok((max, total))
         })

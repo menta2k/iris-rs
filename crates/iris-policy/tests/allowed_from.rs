@@ -52,8 +52,14 @@ fn guarded_submission_listener_renders_table_and_guard() {
         out.contains("IRIS_ALLOWED_FROM['0.0.0.0:587']"),
         "table keyed by bind:port:\n{out}"
     );
-    assert!(out.contains("['example.com'] = true"), "lists example.com:\n{out}");
-    assert!(out.contains("['example.net'] = true"), "lists example.net:\n{out}");
+    assert!(
+        out.contains("['example.com'] = true"),
+        "lists example.com:\n{out}"
+    );
+    assert!(
+        out.contains("['example.net'] = true"),
+        "lists example.net:\n{out}"
+    );
     // The guard rejects a non-permitted sender and reads the header From domain.
     assert!(
         out.contains("5.7.1 sender domain not permitted"),
@@ -73,7 +79,13 @@ fn guarded_submission_listener_renders_table_and_guard() {
 fn guarded_render_passes_the_lint_gate() {
     // T010: the generated guard + table must parse as valid Lua (full_moon lint).
     let r = render_ok(ConfigSnapshot {
-        listeners: vec![listener("s", "submission", "0.0.0.0", 587, &["example.com"])],
+        listeners: vec![listener(
+            "s",
+            "submission",
+            "0.0.0.0",
+            587,
+            &["example.com"],
+        )],
         ..Default::default()
     });
     assert!(r.lint_issues.is_empty(), "lint issues: {:?}", r.lint_issues);
@@ -158,7 +170,13 @@ fn inbound_mx_with_list_is_not_guarded_in_render() {
     // Defense in depth: even if an inbound-mx listener somehow carries domains,
     // the renderer only guards submission listeners (the API also rejects this).
     let out = render_ok(ConfigSnapshot {
-        listeners: vec![listener("mx", "inbound-mx", "0.0.0.0", 25, &["example.com"])],
+        listeners: vec![listener(
+            "mx",
+            "inbound-mx",
+            "0.0.0.0",
+            25,
+            &["example.com"],
+        )],
         ..Default::default()
     })
     .content;
