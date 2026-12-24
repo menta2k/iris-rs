@@ -582,6 +582,229 @@ fn listener_bind_tls_auth(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     result
 }
 
+/// Authenticate on a require-auth submission listener, then submit ONE message with a
+/// given envelope sender and `From:` header, and return the reply-code digit for the
+/// end-of-DATA response (where `smtp_server_message_received` — and the spec-007 guard —
+/// runs). A fresh connection per call keeps kumod's per-connection relay cache clean.
+async fn submit_with_from(
+    addr: &str,
+    auth_b64: &str,
+    env_from: &str,
+    from_header: &str,
+) -> anyhow::Result<char> {
+    use tokio::io::{AsyncWriteExt, BufReader};
+
+    let ((r, mut w), _, _) = connect_starttls(addr).await?;
+    let mut br = BufReader::new(r);
+    w.write_all(format!("AUTH PLAIN {auth_b64}\r\n").as_bytes())
+        .await?;
+    anyhow::ensure!(
+        reply_code(&smtp_reply(&mut br).await?) == '2',
+        "AUTH failed in from-probe"
+    );
+    w.write_all(format!("MAIL FROM:{env_from}\r\n").as_bytes())
+        .await?;
+    smtp_reply(&mut br).await?;
+    w.write_all(b"RCPT TO:<sink@sink.test>\r\n").await?;
+    let rcpt = reply_code(&smtp_reply(&mut br).await?);
+    if rcpt != '2' {
+        let _ = w.write_all(b"QUIT\r\n").await;
+        return Ok(rcpt);
+    }
+    w.write_all(b"DATA\r\n").await?;
+    anyhow::ensure!(
+        reply_code(&smtp_reply(&mut br).await?) == '3',
+        "DATA not accepted"
+    );
+    let msg = format!(
+        "From: {from_header}\r\nTo: sink@sink.test\r\nSubject: spec007\r\n\r\nbody\r\n.\r\n"
+    );
+    w.write_all(msg.as_bytes()).await?;
+    let code = reply_code(&smtp_reply(&mut br).await?);
+    let _ = w.write_all(b"QUIT\r\n").await;
+    Ok(code)
+}
+
+/// submission-allowed-from (spec 007): a submission listener configured with an allowed
+/// `From:` domain list must, for an AUTHENTICATED session, accept a message whose header
+/// `From:` domain is on the list and REJECT (550) one whose domain is not — and must
+/// exempt the null envelope sender. Proves kumod enforces the rendered guard, not just
+/// that iris stores the list. Reconfigures + restarts the shared submission listener, so
+/// it needs `SmtpAuth` and skips otherwise.
+fn submission_allowed_from_domains(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use base64::Engine as _;
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let user = format!("e2e-af-{nonce}");
+    let pass = format!("pw-{nonce}-secret");
+
+    let created = p
+        .iris_post(
+            0,
+            "/injection-credentials",
+            serde_json::json!({ "name": user, "username": user, "password": pass, "max_recipients": 100 }),
+        )
+        .context("create injection credential")?;
+    let cred_id = created
+        .get("data")
+        .and_then(|d| d.get("id"))
+        .or_else(|| created.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+
+    let listeners = p.iris_get(0, "/listeners")?;
+    let arr = listeners
+        .get("data")
+        .and_then(|d| d.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let listener = arr
+        .iter()
+        .find(|l| l.get("port").and_then(serde_json::Value::as_i64) == Some(2525))
+        .cloned()
+        .context("no submission listener on port 2525")?;
+    let lid = listener
+        .get("id")
+        .and_then(|v| v.as_str())
+        .context("listener id")?
+        .to_string();
+    let hostname = listener
+        .get("hostname")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("localhost")
+        .to_string();
+    let body = |allowed: serde_json::Value,
+                require_auth: bool,
+                tls_enabled: bool,
+                cert: &str,
+                key: &str|
+     -> serde_json::Value {
+        serde_json::json!({
+            "name": listener.get("name").cloned().unwrap_or_default(),
+            "bind": listener.get("bind").cloned().unwrap_or_else(|| "0.0.0.0".into()),
+            "port": 2525,
+            "hostname": hostname,
+            "relay_allowlist": serde_json::json!([]),
+            "tls_enabled": tls_enabled,
+            "tls_cert_path": cert,
+            "tls_key_path": key,
+            "require_auth": require_auth,
+            "max_message_size": listener.get("max_message_size").cloned().unwrap_or(serde_json::json!(0)),
+            "allowed_from_domains": allowed,
+            "enabled": true,
+        })
+    };
+    let original_auth = listener
+        .get("require_auth")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let original_tls = listener
+        .get("tls_enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let original_cert = listener
+        .get("tls_cert_path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let original_key = listener
+        .get("tls_key_path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let original_allowed = listener
+        .get("allowed_from_domains")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
+
+    let addr = p.endpoints()?.smtp_inject;
+    let auth_b64 = base64::engine::general_purpose::STANDARD.encode(format!("\0{user}\0{pass}"));
+
+    p.iris_patch(
+        0,
+        &format!("/listeners/{lid}"),
+        body(
+            serde_json::json!(["allowed.test"]),
+            true,
+            true,
+            "/certs/listener.crt",
+            "/certs/listener.key",
+        ),
+    )
+    .context("configure allowed_from_domains + auth + TLS")?;
+
+    let result = (|| -> anyhow::Result<()> {
+        p.apply_and_reload(0)?;
+        p.restart(0)?;
+        for _ in 0..30 {
+            if TcpStream::connect(&addr).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(async {
+            // (a) allowed From: domain → accepted.
+            let ok = tokio::time::timeout(
+                Duration::from_secs(30),
+                submit_with_from(&addr, &auth_b64, "<sender@sender.test>", "ok@allowed.test"),
+            )
+            .await
+            .context("allowed-from probe timed out")??;
+            anyhow::ensure!(ok == '2', "allowed From: domain was rejected (got {ok})");
+
+            // (b) non-listed From: domain (typo) → rejected 550.
+            let bad = submit_with_from(
+                &addr,
+                &auth_b64,
+                "<sender@sender.test>",
+                "oops@blocked.test",
+            )
+            .await?;
+            anyhow::ensure!(
+                bad == '5',
+                "non-permitted From: domain was NOT rejected (got {bad})"
+            );
+
+            // (c) null envelope sender (<>) is exempt even with a non-listed From:.
+            let null_env = submit_with_from(&addr, &auth_b64, "<>", "oops@blocked.test").await?;
+            anyhow::ensure!(
+                null_env == '2',
+                "null-sender message was rejected by the guard (got {null_env})"
+            );
+            Ok::<(), anyhow::Error>(())
+        })?;
+        Ok(())
+    })();
+
+    let _ = p.iris_patch(
+        0,
+        &format!("/listeners/{lid}"),
+        body(
+            original_allowed,
+            original_auth,
+            original_tls,
+            &original_cert,
+            &original_key,
+        ),
+    );
+    if !cred_id.is_empty() {
+        let _ = p.iris_delete(0, &format!("/injection-credentials/{cred_id}"));
+    }
+    let _ = p.apply_and_reload(0);
+    let _ = p.restart(0);
+    result
+}
+
 /// vmta-ehlo-proxy-tls (FR-008): a message routed to a VMTA that declares a SOCKS5
 /// `proxy_server` egresses THROUGH that proxy and announces the VMTA's configured EHLO
 /// identity on the wire. Both are observable at the sink: the recorded EHLO is the
@@ -1446,7 +1669,11 @@ fn cluster_config_propagation(p: &dyn EnvironmentProvider) -> anyhow::Result<()>
         ),
         None => {
             let created = p
-                .iris_post(leader, "/dkim-domains", serde_json::json!({ "domain": PROBE }))
+                .iris_post(
+                    leader,
+                    "/dkim-domains",
+                    serde_json::json!({ "domain": PROBE }),
+                )
                 .context("create probe dkim domain")?;
             (
                 created
@@ -1612,7 +1839,11 @@ fn cluster_secret_materialization(p: &dyn EnvironmentProvider) -> anyhow::Result
             .context("signer has no id")?
             .to_string(),
         None => p
-            .iris_post(leader, "/dkim-domains", serde_json::json!({ "domain": SIGNER }))
+            .iris_post(
+                leader,
+                "/dkim-domains",
+                serde_json::json!({ "domain": SIGNER }),
+            )
             .context("create signer dkim domain")?
             .get("data")
             .and_then(|d| d.get("id"))
@@ -1769,7 +2000,13 @@ fn cluster_aggregate_throttle(p: &dyn EnvironmentProvider) -> anyhow::Result<()>
     for n in 0..nodes {
         for i in 0..PER_NODE {
             let rcpt = format!("agg-n{n}-{i}@sink");
-            if let Err(e) = p.inject_at(n, "throttle@sender.test", &rcpt, &[], "aggregate throttle probe\n") {
+            if let Err(e) = p.inject_at(
+                n,
+                "throttle@sender.test",
+                &rcpt,
+                &[],
+                "aggregate throttle probe\n",
+            ) {
                 cleanup(p);
                 return Err(e).with_context(|| format!("inject at node {n} msg {i}"));
             }
@@ -1783,7 +2020,10 @@ fn cluster_aggregate_throttle(p: &dyn EnvironmentProvider) -> anyhow::Result<()>
     let mut total = 0u32;
     loop {
         match p.observe(&ObserveQuery::SinkConcurrency) {
-            Ok(Observation::SinkConcurrency { max_concurrent: m, total: t }) => {
+            Ok(Observation::SinkConcurrency {
+                max_concurrent: m,
+                total: t,
+            }) => {
                 max_concurrent = m;
                 total = t;
             }
@@ -1857,7 +2097,9 @@ fn cluster_source_pinning(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     // The two source EHLO identities the pinned `bulk-pool` sources announce (fixture:
     // tests/e2e-cluster, VMTAs srcalpha/srcbeta). A delivery whose EHLO is neither of these
     // egressed via the UNPINNED default path — i.e. pinning did not engage.
-    let sources: BTreeSet<&str> = ["alpha.egress.test", "beta.egress.test"].into_iter().collect();
+    let sources: BTreeSet<&str> = ["alpha.egress.test", "beta.egress.test"]
+        .into_iter()
+        .collect();
 
     // Inject a batch spread across all nodes; unique recipients so each delivery is correlatable
     // and the per-message source is observable. Enough messages that the weighted hash lands on
@@ -1867,8 +2109,14 @@ fn cluster_source_pinning(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     for n in 0..nodes {
         for i in 0..PER_NODE {
             let rcpt = format!("pin-n{n}-{i}@sink");
-            p.inject_at(n, "pin@sender.test", &rcpt, &[("X-Mail-Class", "bulk")], "source pin probe\n")
-                .with_context(|| format!("inject bulk at node {n} msg {i}"))?;
+            p.inject_at(
+                n,
+                "pin@sender.test",
+                &rcpt,
+                &[("X-Mail-Class", "bulk")],
+                "source pin probe\n",
+            )
+            .with_context(|| format!("inject bulk at node {n} msg {i}"))?;
             recipients.push(rcpt);
         }
     }
@@ -1882,7 +2130,9 @@ fn cluster_source_pinning(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
                 continue;
             }
             if let Ok(Observation::WireRecord { ehlo: Some(e), .. }) =
-                p.observe(&ObserveQuery::Wire { message_id: rcpt.clone() })
+                p.observe(&ObserveQuery::Wire {
+                    message_id: rcpt.clone(),
+                })
             {
                 ehlo_of.insert(rcpt.clone(), e);
             }
@@ -2033,6 +2283,13 @@ pub fn all() -> Vec<Scenario> {
             tags: LIVE_US1,
             required: req(&[Capability::SmtpAuth]),
             run: listener_bind_tls_auth,
+        },
+        Scenario {
+            id: "submission-allowed-from",
+            title: "Submission listener enforces allowed From: domains (spec 007)",
+            tags: LIVE_US1,
+            required: req(&[Capability::SmtpAuth]),
+            run: submission_allowed_from_domains,
         },
         Scenario {
             id: "routing-egress-pin",

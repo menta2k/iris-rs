@@ -42,6 +42,7 @@ fn row_to_listener(r: &sqlx::postgres::PgRow) -> Listener {
         tls_key_path: r.get("tls_key_path"),
         require_auth: r.get("require_auth"),
         max_message_size: r.get("max_message_size"),
+        allowed_from_domains: r.get("allowed_from_domains"),
         enabled: r.get("enabled"),
     }
 }
@@ -117,8 +118,9 @@ impl OutboundRepository for PgOutboundRepository {
     async fn create_listener(&self, n: NewListener) -> DomainResult<Listener> {
         let r = sqlx::query(
             "INSERT INTO listeners (name, kind, bind, port, hostname, relay_allowlist,
-                 tls_enabled, tls_cert_path, tls_key_path, require_auth, max_message_size, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *",
+                 tls_enabled, tls_cert_path, tls_key_path, require_auth, max_message_size,
+                 allowed_from_domains, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *",
         )
         .bind(&n.name)
         .bind(&n.kind)
@@ -131,6 +133,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.tls_key_path)
         .bind(n.require_auth)
         .bind(n.max_message_size)
+        .bind(&n.allowed_from_domains)
         .bind(n.enabled)
         .fetch_one(&self.pool)
         .await
@@ -142,7 +145,8 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "UPDATE listeners SET name=$2, kind=$3, bind=$4, port=$5, hostname=$6,
              relay_allowlist=$7, tls_enabled=$8, tls_cert_path=$9, tls_key_path=$10,
-             require_auth=$11, max_message_size=$12, enabled=$13, updated_at=now()
+             require_auth=$11, max_message_size=$12, allowed_from_domains=$13, enabled=$14,
+             updated_at=now()
              WHERE id=$1 RETURNING *",
         )
         .bind(id)
@@ -157,6 +161,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.tls_key_path)
         .bind(n.require_auth)
         .bind(n.max_message_size)
+        .bind(&n.allowed_from_domains)
         .bind(n.enabled)
         .fetch_optional(&self.pool)
         .await

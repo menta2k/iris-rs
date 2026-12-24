@@ -37,6 +37,7 @@ fn listener(bind: &str, hostname: &str) -> Listener {
         tls_key_path: String::new(),
         require_auth: false,
         max_message_size: 0,
+        allowed_from_domains: vec![],
         enabled: true,
     }
 }

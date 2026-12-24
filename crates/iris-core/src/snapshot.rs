@@ -329,6 +329,16 @@ impl ConfigSnapshot {
     #[must_use]
     pub fn sorted(mut self) -> Self {
         self.listeners.sort_by(|a, b| a.name.cmp(&b.name));
+        // Spec 007: normalize each listener's allowed-From domains (trim, lowercase,
+        // dedupe, sort) so identical logical config renders identical bytes.
+        for l in &mut self.listeners {
+            for d in &mut l.allowed_from_domains {
+                *d = d.trim().to_ascii_lowercase();
+            }
+            l.allowed_from_domains.retain(|d| !d.is_empty());
+            l.allowed_from_domains.sort();
+            l.allowed_from_domains.dedup();
+        }
         self.vmtas.sort_by(|a, b| a.name.cmp(&b.name));
         self.vmta_groups.sort_by(|a, b| a.name.cmp(&b.name));
         for g in &mut self.vmta_groups {

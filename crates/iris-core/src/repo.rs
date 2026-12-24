@@ -168,6 +168,8 @@ pub struct NewListener {
     pub tls_key_path: String,
     pub require_auth: bool,
     pub max_message_size: i64,
+    /// Spec 007: authorized header `From:` domains (submission listeners).
+    pub allowed_from_domains: Vec<String>,
     pub enabled: bool,
 }
 

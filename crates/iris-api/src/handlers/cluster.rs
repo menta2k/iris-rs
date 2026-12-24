@@ -71,6 +71,8 @@ pub struct ListenerSpec {
     pub max_message_size: i64,
     #[serde(default)]
     pub relay_allowlist: Vec<String>,
+    #[serde(default)]
+    pub allowed_from_domains: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
@@ -101,6 +103,7 @@ impl ListenerSpec {
             tls_key_path: self.tls_key_path,
             require_auth: self.require_auth,
             max_message_size: self.max_message_size,
+            allowed_from_domains: self.allowed_from_domains,
             enabled: self.enabled,
         }
     }

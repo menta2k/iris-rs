@@ -594,6 +594,7 @@ fn build_node_registration(cfg: &Config, node_id: &str) -> iris_core::NodeRegist
             tls_key_path: l.tls_key_path.clone(),
             require_auth: l.require_auth,
             max_message_size: l.max_message_size,
+            allowed_from_domains: l.allowed_from_domains.clone(),
             enabled: l.enabled,
         })
         .collect();

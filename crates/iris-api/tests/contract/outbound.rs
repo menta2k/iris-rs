@@ -323,6 +323,97 @@ async fn listener_create_full_fields_and_validation() {
 }
 
 #[tokio::test]
+async fn listener_allowed_from_domains_validation() {
+    // Spec 007 (US2): a submission listener accepts a list of allowed From: domains
+    // (stored lowercase); malformed entries and a non-empty list on an inbound-mx
+    // listener are rejected; omitting the field yields [].
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    // (a) submission listener with a valid (mixed-case) list → 201, lowercased.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "sub-af", "kind": "submission", "port": 587,
+                "hostname": "smtp.example.com",
+                "allowed_from_domains": ["Example.COM", "example.net"]
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "valid allowed_from accepted: {body}");
+    let got = body["data"]["allowed_from_domains"].as_array().unwrap();
+    let got: Vec<&str> = got.iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(
+        got.contains(&"example.com") && got.contains(&"example.net"),
+        "lowercased: {got:?}"
+    );
+
+    // (b) malformed entries → 400, nothing persisted.
+    for bad in [
+        json!(["cars .bg"]),
+        json!(["no-reply@example.com"]),
+        json!([""]),
+        json!(["cars"]),
+    ] {
+        let (status, _) = h
+            .request(
+                "POST",
+                "/api/v1/listeners",
+                Some(&t),
+                Some(json!({
+                    "name": "sub-bad", "kind": "submission", "port": 2600,
+                    "hostname": "smtp.example.com", "allowed_from_domains": bad
+                })),
+            )
+            .await;
+        assert_eq!(status, 400, "malformed allowed_from rejected: {bad:?}");
+    }
+
+    // (c) non-empty list on an inbound-mx listener → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "mx-af", "kind": "inbound-mx", "port": 2601,
+                "hostname": "mx.example.com", "allowed_from_domains": ["example.com"]
+            })),
+        )
+        .await;
+    assert_eq!(
+        status, 400,
+        "allowed_from only valid on submission listeners"
+    );
+
+    // (d) omitting the field → [].
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "sub-none", "kind": "submission", "port": 2602,
+                "hostname": "smtp.example.com"
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        body["data"]["allowed_from_domains"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn routing_match_types_and_validation() {
     // Parity: route by recipient domain, recipient email, sender IP, or header —
     // each needs its own match field, and egress_pool is always required.

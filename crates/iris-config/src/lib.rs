@@ -375,6 +375,8 @@ pub struct NodeListenerConfig {
     pub require_auth: bool,
     /// Max accepted message size in bytes; 0 means no explicit cap.
     pub max_message_size: i64,
+    /// Spec 007: authorized header `From:` domains (submission listeners).
+    pub allowed_from_domains: Vec<String>,
     pub enabled: bool,
 }
 

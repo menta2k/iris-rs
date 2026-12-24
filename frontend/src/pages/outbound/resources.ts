@@ -112,6 +112,13 @@ export const RESOURCES: Record<string, ResourceSpec> = {
       { key: 'tls_key_path', label: 'TLS private key path', type: 'text', placeholder: '/opt/kumomta/etc/tls/mx.key' },
       { key: 'require_auth', label: 'Require SMTP AUTH', type: 'checkbox', default: false },
       { key: 'max_message_size', label: 'Max message size (bytes, 0 = no cap)', type: 'number', default: 0 },
+      {
+        key: 'allowed_from_domains',
+        label: 'Allowed From domains (one per line; empty = no restriction)',
+        type: 'list',
+        placeholder: 'example.com\nexample.net',
+        showWhen: { field: 'kind', equals: ['submission'] },
+      },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],
     writePermission: 'vmta:write',
