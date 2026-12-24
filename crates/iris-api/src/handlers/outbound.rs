@@ -48,6 +48,9 @@ pub struct ListenerBody {
     pub require_auth: bool,
     #[serde(default)]
     pub max_message_size: i64,
+    /// Spec 007: authorized header `From:` domains for authenticated submissions.
+    #[serde(default)]
+    pub allowed_from_domains: Vec<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -114,6 +117,24 @@ impl ListenerBody {
                 "an inbound-mx listener must not list relay hosts (it relays only for loopback)",
             ));
         }
+        // Spec 007: allowed-From domains apply only to submission listeners, and
+        // every entry must be a syntactically valid domain (stored lowercase).
+        let has_allowed = self
+            .allowed_from_domains
+            .iter()
+            .any(|d| !d.trim().is_empty());
+        if self.kind != "submission" && has_allowed {
+            return Err(DomainError::validation(
+                "allowed_from_domains is only valid on a submission listener",
+            ));
+        }
+        for d in &self.allowed_from_domains {
+            if !is_valid_domain(d) {
+                return Err(DomainError::validation(
+                    "each allowed_from_domains entry must be a valid domain (no spaces, no '@', 1-253 chars)",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -130,9 +151,37 @@ impl ListenerBody {
             tls_key_path: self.tls_key_path,
             require_auth: self.require_auth,
             max_message_size: self.max_message_size,
+            // Normalize to lowercase on store; the snapshot further dedupes/sorts.
+            allowed_from_domains: self
+                .allowed_from_domains
+                .into_iter()
+                .map(|d| d.trim().to_ascii_lowercase())
+                .filter(|d| !d.is_empty())
+                .collect(),
             enabled: self.enabled,
         }
     }
+}
+
+/// A syntactically valid DNS domain for an allowed-From entry: 1–253 chars, no
+/// whitespace, no `@`, at least one dot-separated label, each label 1–63 chars of
+/// `[A-Za-z0-9-]` not starting or ending with `-`. Comparison is case-insensitive.
+fn is_valid_domain(d: &str) -> bool {
+    let d = d.trim();
+    if d.is_empty() || d.len() > 253 || d.contains('@') || d.contains(char::is_whitespace) {
+        return false;
+    }
+    let labels: Vec<&str> = d.trim_end_matches('.').split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    labels.iter().all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
 }
 
 fn listener_json(l: &Listener) -> Value {
@@ -140,7 +189,8 @@ fn listener_json(l: &Listener) -> Value {
         "id": l.id, "name": l.name, "kind": l.kind, "bind": l.bind, "port": l.port,
         "hostname": l.hostname, "relay_allowlist": l.relay_allowlist,
         "tls_enabled": l.tls_enabled, "tls_cert_path": l.tls_cert_path, "tls_key_path": l.tls_key_path,
-        "require_auth": l.require_auth, "max_message_size": l.max_message_size, "enabled": l.enabled,
+        "require_auth": l.require_auth, "max_message_size": l.max_message_size,
+        "allowed_from_domains": l.allowed_from_domains, "enabled": l.enabled,
     })
 }
 
@@ -791,4 +841,44 @@ async fn audit(svc: &crate::state::Services, actor: &AuthUser, action: &str, tar
         },
     )
     .await;
+}
+
+#[cfg(test)]
+mod allowed_from_tests {
+    use super::is_valid_domain;
+
+    #[test]
+    fn accepts_valid_domains() {
+        for d in [
+            "example.com",
+            "example.net",
+            "mail.example.com",
+            "a.b.c.example.com",
+            "x-y.example.org",
+        ] {
+            assert!(is_valid_domain(d), "{d} should be valid");
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_domains() {
+        for d in [
+            "",           // empty
+            "cars",       // single label
+            "cars .bg",   // space
+            "no@example.com", // '@'
+            "-example.com",   // leading hyphen label
+            "cars-.bg",   // trailing hyphen label
+            "cars..bg",   // empty label
+            "ca_rs.bg",   // underscore not allowed
+        ] {
+            assert!(!is_valid_domain(d), "{d:?} should be invalid");
+        }
+    }
+
+    #[test]
+    fn rejects_overlong_domain() {
+        let long = format!("{}.com", "a".repeat(260));
+        assert!(!is_valid_domain(&long));
+    }
 }

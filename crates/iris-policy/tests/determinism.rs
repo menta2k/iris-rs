@@ -106,6 +106,7 @@ fn init_checksum_isolates_listener_changes() {
             tls_key_path: String::new(),
             require_auth: false,
             max_message_size: 0,
+            allowed_from_domains: vec![],
             enabled: true,
         }],
         ..Default::default()

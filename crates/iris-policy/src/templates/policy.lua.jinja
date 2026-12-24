@@ -397,9 +397,41 @@ end)
 {%- endfor %}
 
 -- Reloadable: per-message classification + egress resolution.
+{%- if allowed_from %}
+
+-- Spec 007: per-submission-listener authorized From: domains, keyed by the
+-- listener's received_via (bind:port). An authenticated submission whose header
+-- From: domain is not listed is rejected; listeners without a list are unaffected.
+local IRIS_ALLOWED_FROM = {} ;
+{%- for a in allowed_from %}
+IRIS_ALLOWED_FROM[{{ a.via | lua_str }}] = { {% for d in a.domains %}[{{ d | lua_str }}] = true, {% endfor %}} ;
+{%- endfor %}
+{%- endif %}
 
 kumo.on('smtp_server_message_received', function(msg)
   msg:set_meta('iris_received', true)
+{%- if allowed_from %}
+  -- Spec 007 guardrail: an authenticated submission on a listener with an allowed
+  -- From: list must use one of those domains (header From:, case-insensitive). The
+  -- null sender (<>) is exempt (bounces/DSNs); a missing/unparseable From: on an
+  -- opted-in authenticated submission fails closed.
+  do
+    local _authn = msg:get_meta('authz_id') or msg:get_meta('authn_id')
+    if _authn then
+      local _allowed = IRIS_ALLOWED_FROM[msg:get_meta('received_via') or '']
+      if _allowed then
+        local _env = msg:sender()
+        if _env and _env.domain and _env.domain ~= '' then
+          local _fh = msg:from_header()
+          local _fdom = _fh and _fh.domain and string.lower(_fh.domain) or nil
+          if not _fdom or not _allowed[_fdom] then
+            kumo.reject(550, '5.7.1 sender domain not permitted')
+          end
+        end
+      end
+    end
+  end ;
+{%- endif %}
 {%- if global.verp.enabled and global.suppression_redis_url %}
   -- Async bounce returning to a VERP bounce domain: capture it, don't relay on.
   if IRIS_BOUNCE_DOMAINS[msg:recipient().domain] then

@@ -61,6 +61,12 @@ pub struct Listener {
     pub require_auth: bool,
     /// Max accepted message size in bytes; 0 means no explicit cap.
     pub max_message_size: i64,
+    /// Spec 007: authorized header `From:` domains for authenticated submissions
+    /// on this (submission) listener. Empty means no restriction — the rendered
+    /// policy is byte-identical to before the guardrail existed. Stored and
+    /// compared lowercase; normalized (trim/lowercase/dedupe/sort) at snapshot time.
+    #[serde(default)]
+    pub allowed_from_domains: Vec<String>,
     pub enabled: bool,
 }
 

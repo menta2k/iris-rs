@@ -1,0 +1,137 @@
+name: Release
+
+# Build and publish release artifacts:
+#   - backend + frontend Docker images → GHCR (ghcr.io/<owner>/iris-rs/{backend,frontend})
+#   - .deb and .rpm packages (nfpm) → attached to the GitHub Release
+#
+# Triggers on a version tag (v1.2.3). `workflow_dispatch` allows a manual build
+# (images are tagged with the short SHA + branch; no GitHub Release is created
+# and no packages are attached unless a tag is present).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write # create the GitHub Release + upload package assets
+  packages: write # push images to GHCR
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # Resolve a single version string every downstream job reuses.
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      is_tag: ${{ steps.v.outputs.is_tag }}
+    steps:
+      - id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev.${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Backend + frontend images, built in parallel via a matrix.
+  images:
+    needs: prep
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: backend
+            dockerfile: deploy/docker/backend.Dockerfile
+          - component: frontend
+            dockerfile: deploy/docker/frontend.Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata (tags + labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # ghcr.io/<owner>/<repo>/<component>, lowercased by the action.
+          images: ${{ env.REGISTRY }}/${{ github.repository }}/${{ matrix.component }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: . # both Dockerfiles expect the repo root as context
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+  # Build the release binary once, then package it as .deb and .rpm with nfpm.
+  packages:
+    needs: prep
+    runs-on: ubuntu-latest
+    env:
+      NFPM_VERSION: "2.49.2"
+      IRIS_VERSION: ${{ needs.prep.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --bin iris
+
+      - name: Install nfpm
+        run: |
+          curl -sSfL \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin nfpm
+          nfpm --version
+
+      - name: Build .deb and .rpm
+        # nfpm.yaml reads ${IRIS_VERSION} for the package version and resolves its
+        # content paths (../../target/release/iris) relative to its own directory.
+        run: |
+          mkdir -p dist
+          nfpm package -f deploy/nfpm/nfpm.yaml -p deb -t dist/
+          nfpm package -f deploy/nfpm/nfpm.yaml -p rpm -t dist/
+          ls -la dist/
+
+      - name: Upload packages as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: iris-packages-${{ needs.prep.outputs.version }}
+          path: dist/*
+
+      - name: Attach packages to the GitHub Release
+        if: needs.prep.outputs.is_tag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.deb
+            dist/*.rpm
+          fail_on_unmatched_files: true
