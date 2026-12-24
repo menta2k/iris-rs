@@ -21,8 +21,24 @@ export async function createResource<T>(path: string, body: unknown): Promise<T>
   return reply.data
 }
 
+/** Upsert a record via `PUT /path` (keyed on a natural field in the body). */
+export async function upsertResource<T>(path: string, body: unknown): Promise<T> {
+  const reply = await apiFetch<{ data: T }>(path, { method: 'PUT', body })
+  return reply.data
+}
+
 export async function postAction(path: string): Promise<void> {
   await apiFetch(path, { method: 'POST' })
+}
+
+/** POST an action endpoint and return its `data` payload (for a result message). */
+export async function runResourceAction(path: string): Promise<Record<string, unknown>> {
+  const reply = await apiFetch<{ data: Record<string, unknown> }>(path, { method: 'POST' })
+  return reply.data ?? {}
+}
+
+export async function deleteResource(path: string, id: string): Promise<void> {
+  await apiFetch(`${path}/${id}`, { method: 'DELETE' })
 }
 
 export interface KumoPreview {
@@ -60,4 +76,13 @@ export async function configStatus(): Promise<{ data: KumoStatus }> {
 
 export async function applyConfig(): Promise<ApplyReply> {
   return apiFetch<ApplyReply>('/kumo-config/apply', { method: 'POST' })
+}
+
+export interface ServiceControlReply {
+  data: { status: string; action: string }
+}
+
+/** Reload (hot) or restart the KumoMTA service process. Requires `service:control`. */
+export async function serviceControl(action: 'reload' | 'restart'): Promise<ServiceControlReply> {
+  return apiFetch<ServiceControlReply>('/service-control', { method: 'POST', body: { action } })
 }

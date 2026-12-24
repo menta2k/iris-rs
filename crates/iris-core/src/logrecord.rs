@@ -81,6 +81,13 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
             .get("next_attempt")
             .and_then(|_| parse_at(v, "next_attempt")),
         occurred_at: parse_timestamp(v).unwrap_or_else(Utc::now),
+        // KumoMTA reports the message size as `size` (bytes); accept `size_bytes`
+        // as an alias. Non-negative only.
+        size_bytes: v
+            .get("size")
+            .or_else(|| v.get("size_bytes"))
+            .and_then(Value::as_i64)
+            .filter(|&n| n >= 0),
     })
 }
 

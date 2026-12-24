@@ -1,8 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { createResource, listResource, updateResource } from '../../services/outbound'
-import { RESOURCES, type ResourceSpec } from './resources'
+import {
+  createResource,
+  deleteResource,
+  listResource,
+  runResourceAction,
+  updateResource,
+  upsertResource,
+} from '../../services/outbound'
+import { RESOURCES, type FieldSpec, type ResourceSpec } from './resources'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
@@ -20,9 +27,103 @@ const showAdd = ref(false)
 /** Row id currently being edited; null means the drawer is in create mode. */
 const editingId = ref<string | null>(null)
 
+/** Per-field validation messages, keyed by field key. */
+const fieldErrors = reactive<Record<string, string>>({})
+const summaryRef = ref<HTMLElement | null>(null)
+const fieldsWithErrors = computed(() => visibleFields.value.filter((f) => fieldErrors[f.key]))
+
+function clearFieldErrors(): void {
+  for (const k of Object.keys(fieldErrors)) delete fieldErrors[k]
+}
+
+/** Validate one field; returns an error message or '' when valid. */
+function validateField(f: FieldSpec): string {
+  if (!isVisible(f)) return ''
+  const v = form[f.key]
+  if (f.required) {
+    if (f.type === 'list') {
+      if (!String(v ?? '').split(/[\n,]+/).some((s) => s.trim())) return `${f.label} is required`
+    } else if (f.type === 'conditions') {
+      if (conditionsOf(f.key).filter((c) => c.header.trim() && c.value.trim()).length === 0) {
+        return `${f.label} needs at least one condition`
+      }
+    } else if (f.type !== 'checkbox' && String(v ?? '').trim() === '') {
+      return `${f.label} is required`
+    }
+  }
+  if (f.type === 'json') {
+    const raw = String(v ?? '').trim()
+    if (raw !== '') {
+      try {
+        JSON.parse(raw)
+      } catch {
+        return `${f.label}: not valid JSON`
+      }
+    }
+  }
+  return ''
+}
+
+function onBlurField(f: FieldSpec): void {
+  const msg = validateField(f)
+  if (msg) fieldErrors[f.key] = msg
+  else delete fieldErrors[f.key]
+}
+
+/** Validate every visible field; populates fieldErrors and returns validity. */
+function validateAll(): boolean {
+  clearFieldErrors()
+  for (const f of visibleFields.value) {
+    const msg = validateField(f)
+    if (msg) fieldErrors[f.key] = msg
+  }
+  return fieldsWithErrors.value.length === 0
+}
+
+function focusField(key: string): void {
+  document.getElementById(`field-${key}`)?.focus()
+}
+
+/** A field is shown unless its `showWhen` guard fails against the current form. */
+function isVisible(f: FieldSpec): boolean {
+  if (!f.showWhen) return true
+  return f.showWhen.equals.includes(String(form[f.showWhen.field] ?? ''))
+}
+
+const visibleFields = computed<FieldSpec[]>(() => spec.value.fields.filter(isVisible))
+
 const canWrite = computed(() => !spec.value.readOnly && auth.can(spec.value.writePermission))
+const canRunAction = computed(
+  () => !!spec.value.action && auth.can(spec.value.action.permission),
+)
+const actionBusy = ref(false)
+/** Transient success note from the header action (cleared on next change). */
+const actionNote = ref('')
+
+async function runHeaderAction(): Promise<void> {
+  const action = spec.value.action
+  if (!action || actionBusy.value) return
+  error.value = ''
+  actionNote.value = ''
+  actionBusy.value = true
+  try {
+    const result = await runResourceAction(action.path)
+    const count = result.policies
+    actionNote.value =
+      typeof count === 'number' ? `${action.label} complete — ${count} policies applied.` : `${action.label} complete.`
+    await refresh()
+  } catch (e: unknown) {
+    error.value = messageOf(e)
+  } finally {
+    actionBusy.value = false
+  }
+}
 const canEdit = computed(() => Boolean(spec.value.editable) && canWrite.value)
-const singular = computed(() => spec.value.title.replace(/s$/, '').toLowerCase())
+const canDelete = computed(() => Boolean(spec.value.deletable) && canWrite.value)
+const canAct = computed(() => canEdit.value || canDelete.value)
+const singular = computed(
+  () => spec.value.singular ?? spec.value.title.replace(/s$/, '').toLowerCase(),
+)
 
 function openCreate(): void {
   editingId.value = null
@@ -31,13 +132,22 @@ function openCreate(): void {
 }
 
 function openEdit(row: Row): void {
-  editingId.value = String(row.id ?? '')
+  // Upsert resources are keyed on a natural field, not a URL id.
+  const key = spec.value.upsert && spec.value.keyField ? spec.value.keyField : 'id'
+  editingId.value = String(row[key] ?? '')
   resetForm()
   for (const f of spec.value.fields) {
     // Never pre-fill secrets: a password field stays blank, and an empty value
     // is omitted on submit so the stored secret is left unchanged.
     if (f.type === 'password') continue
-    if (row[f.key] !== undefined && row[f.key] !== null) {
+    if (f.type === 'list') {
+      form[f.key] = Array.isArray(row[f.key]) ? (row[f.key] as string[]).join('\n') : ''
+    } else if (f.type === 'json') {
+      const v = row[f.key]
+      form[f.key] = v === undefined || v === null ? '' : JSON.stringify(v, null, 2)
+    } else if (f.type === 'conditions') {
+      form[f.key] = readConditions(row, f.key)
+    } else if (row[f.key] !== undefined && row[f.key] !== null) {
       form[f.key] = row[f.key]
     }
   }
@@ -68,10 +178,67 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : 'Unexpected error'
 }
 
+interface Condition {
+  header: string
+  value: string
+}
+
+/** Read an existing rule's match conditions into editable rows. Falls back to a
+ * single row synthesized from a legacy `match_header` + `{equals}` shape. */
+function readConditions(row: Row, key: string): Condition[] {
+  const mc = row[key]
+  if (mc && typeof mc === 'object') {
+    const any = (mc as Record<string, unknown>).any
+    if (Array.isArray(any)) {
+      return any.map((c) => {
+        const o = (c ?? {}) as Record<string, unknown>
+        return { header: String(o.header ?? ''), value: String(o.value ?? '') }
+      })
+    }
+    const equals = (mc as Record<string, unknown>).equals
+    if (typeof equals === 'string' && equals) {
+      return [{ header: String(row.match_header ?? 'X-Mail-Class'), value: equals }]
+    }
+  }
+  return []
+}
+
+function conditionsOf(key: string): Condition[] {
+  const v = form[key]
+  return Array.isArray(v) ? (v as Condition[]) : []
+}
+
+function addCondition(key: string): void {
+  form[key] = [...conditionsOf(key), { header: 'X-Mail-Class', value: '' }]
+}
+
+function removeCondition(key: string, i: number): void {
+  form[key] = conditionsOf(key).filter((_, idx) => idx !== i)
+}
+
 function resetForm(): void {
+  clearFieldErrors()
   for (const key of Object.keys(form)) delete form[key]
   for (const f of spec.value.fields) {
-    form[f.key] = f.default ?? (f.type === 'number' ? 0 : f.type === 'checkbox' ? false : '')
+    if (f.type === 'conditions') {
+      form[f.key] = []
+    } else {
+      form[f.key] = f.default ?? (f.type === 'number' ? 0 : f.type === 'checkbox' ? false : '')
+    }
+  }
+}
+
+async function removeRow(row: Row): Promise<void> {
+  const rid = String(row.id ?? '')
+  if (!rid) return
+  const label = String(row.address ?? row.name ?? row.domain ?? rid)
+  if (!window.confirm(`Delete ${singular.value} “${label}”? This cannot be undone.`)) return
+  error.value = ''
+  try {
+    await deleteResource(spec.value.path, rid)
+    await refresh()
+  } catch (e: unknown) {
+    error.value = messageOf(e)
   }
 }
 
@@ -86,9 +253,19 @@ async function refresh(): Promise<void> {
 
 async function submit(): Promise<void> {
   error.value = ''
+  // Client-side validation first: show inline errors + a focusable summary and
+  // stop before any request so the user isn't bounced to a bare top error.
+  if (!validateAll()) {
+    await nextTick()
+    summaryRef.value?.focus()
+    return
+  }
   try {
     const body = buildBody()
-    if (editingId.value) {
+    if (spec.value.upsert) {
+      // Single endpoint handles both create and edit (keyed on a body field).
+      await upsertResource(spec.value.path, body)
+    } else if (editingId.value) {
       await updateResource(spec.value.path, editingId.value, body)
     } else {
       await createResource(spec.value.path, body)
@@ -106,8 +283,41 @@ async function submit(): Promise<void> {
 function buildBody(): Row {
   const body: Row = { ...form }
   for (const f of spec.value.fields) {
+    // A field hidden by its showWhen guard is irrelevant to the chosen mode;
+    // omit it so the stored rule doesn't carry stale values from another mode.
+    if (!isVisible(f)) {
+      delete body[f.key]
+      continue
+    }
     if (f.type === 'password' && (body[f.key] === '' || body[f.key] === undefined)) {
       delete body[f.key]
+    } else if (f.type === 'list') {
+      // Split the textarea on commas/newlines into a trimmed, non-empty array.
+      body[f.key] = String(body[f.key] ?? '')
+        .split(/[\n,]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+    } else if (f.type === 'json') {
+      // Parse the textarea into an object; blank is an empty object. A syntax
+      // error is reported against the field rather than silently dropped.
+      const raw = String(body[f.key] ?? '').trim()
+      if (raw === '') {
+        body[f.key] = {}
+      } else {
+        try {
+          body[f.key] = JSON.parse(raw)
+        } catch {
+          throw new Error(`${f.label}: not valid JSON`)
+        }
+      }
+    } else if (f.type === 'conditions') {
+      // Wrap the editable rows into the { any: [...] } OR-list, dropping blanks.
+      const rows = conditionsOf(f.key)
+        .map((c) => ({ header: c.header.trim(), value: c.value.trim() }))
+        .filter((c) => c.header && c.value)
+      body[f.key] = rows.length > 0 ? { any: rows } : {}
+    } else if (f.type === 'number') {
+      body[f.key] = Number(body[f.key] ?? 0)
     }
   }
   return body
@@ -134,6 +344,7 @@ watch(
     query.value = ''
     showAdd.value = false
     editingId.value = null
+    actionNote.value = ''
     void refresh()
   },
 )
@@ -143,16 +354,27 @@ watch(
   <section>
     <PageHeader :title="spec.title" :description="spec.description">
       <template #actions>
+        <button
+          v-if="canRunAction"
+          type="button"
+          class="btn-ghost"
+          :disabled="actionBusy"
+          @click="runHeaderAction"
+        >
+          {{ actionBusy ? spec.action!.busyLabel : spec.action!.label }}
+        </button>
         <button v-if="canWrite" type="button" @click="openCreate">+ New {{ singular }}</button>
       </template>
     </PageHeader>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="actionNote" class="action-note" role="status">{{ actionNote }}</p>
 
     <Teleport to="body">
       <div v-if="canWrite && showAdd" class="drawer-scrim" @click="showAdd = false" />
       <aside
         v-if="canWrite && showAdd"
+        v-focus-trap="{ onClose: () => (showAdd = false) }"
         class="drawer"
         role="dialog"
         aria-modal="true"
@@ -165,11 +387,96 @@ watch(
           </button>
         </div>
         <form class="drawer-body" @submit.prevent="submit">
+          <div
+            v-if="fieldsWithErrors.length"
+            ref="summaryRef"
+            class="form-errors"
+            role="alert"
+            tabindex="-1"
+          >
+            <p class="fe-title">Please fix {{ fieldsWithErrors.length }} field(s):</p>
+            <ul>
+              <li v-for="f in fieldsWithErrors" :key="f.key">
+                <a :href="`#field-${f.key}`" @click.prevent="focusField(f.key)">
+                  {{ fieldErrors[f.key] }}
+                </a>
+              </li>
+            </ul>
+          </div>
           <div class="fields">
-            <label v-for="f in spec.fields" :key="f.key" :class="{ inline: f.type === 'checkbox' }">
-              <input v-if="f.type === 'checkbox'" v-model="form[f.key]" type="checkbox" />
-              <span>{{ f.label }}</span>
-              <input v-if="f.type !== 'checkbox'" v-model="form[f.key]" :type="f.type" />
+            <label v-for="f in visibleFields" :key="f.key" :class="{ inline: f.type === 'checkbox' }">
+              <input
+                v-if="f.type === 'checkbox'"
+                :id="`field-${f.key}`"
+                v-model="form[f.key]"
+                type="checkbox"
+              />
+              <span>{{ f.label }}<span v-if="f.required" class="req" aria-hidden="true"> *</span></span>
+              <select
+                v-if="f.type === 'select'"
+                :id="`field-${f.key}`"
+                v-model="form[f.key]"
+                :disabled="!!editingId && spec.upsert && spec.keyField === f.key"
+                :aria-invalid="!!fieldErrors[f.key]"
+                :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
+                @blur="onBlurField(f)"
+              >
+                <option v-for="o in f.options || []" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+              <textarea
+                v-else-if="f.type === 'list'"
+                :id="`field-${f.key}`"
+                :value="String(form[f.key] ?? '')"
+                rows="3"
+                :placeholder="f.placeholder"
+                :aria-invalid="!!fieldErrors[f.key]"
+                :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
+                @input="form[f.key] = ($event.target as HTMLTextAreaElement).value"
+                @blur="onBlurField(f)"
+              ></textarea>
+              <textarea
+                v-else-if="f.type === 'json'"
+                :id="`field-${f.key}`"
+                class="mono"
+                :value="String(form[f.key] ?? '')"
+                rows="7"
+                :placeholder="f.placeholder"
+                spellcheck="false"
+                :aria-invalid="!!fieldErrors[f.key]"
+                :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
+                @input="form[f.key] = ($event.target as HTMLTextAreaElement).value"
+                @blur="onBlurField(f)"
+              ></textarea>
+              <div v-else-if="f.type === 'conditions'" :id="`field-${f.key}`" tabindex="-1" class="conditions">
+                <div v-for="(c, i) in conditionsOf(f.key)" :key="i" class="condition-row">
+                  <input v-model="c.header" type="text" placeholder="Header (X-Mail-Class)" @blur="onBlurField(f)" />
+                  <input v-model="c.value" type="text" placeholder="Value (bulk)" @blur="onBlurField(f)" />
+                  <button
+                    type="button"
+                    class="btn-ghost small remove"
+                    aria-label="Remove condition"
+                    @click="removeCondition(f.key, i)"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <button type="button" class="btn-ghost small add-cond" @click="addCondition(f.key)">
+                  + condition
+                </button>
+              </div>
+              <input
+                v-else-if="f.type !== 'checkbox'"
+                :id="`field-${f.key}`"
+                v-model="form[f.key]"
+                :type="f.type"
+                :placeholder="f.placeholder"
+                :aria-invalid="!!fieldErrors[f.key]"
+                :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
+                @blur="onBlurField(f)"
+              />
+              <p v-if="fieldErrors[f.key]" :id="`err-${f.key}`" class="field-error">
+                {{ fieldErrors[f.key] }}
+              </p>
             </label>
           </div>
           <div class="drawer-foot">
@@ -185,29 +492,44 @@ watch(
       <span class="count">{{ filteredRows.length }} of {{ rows.length }}</span>
     </div>
 
-    <div class="card table-card">
+    <div class="card table-card table-scroll">
       <table>
         <thead>
           <tr>
             <th v-for="c in spec.columns" :key="c">{{ c.replace(/_/g, ' ') }}</th>
-            <th v-if="canEdit" class="actions-col" aria-label="Actions"></th>
+            <th v-if="canAct" class="actions-col" aria-label="Actions"></th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="(row, i) in filteredRows" :key="i">
             <td v-for="c in spec.columns" :key="c">{{ display(row[c]) }}</td>
-            <td v-if="canEdit" class="actions-cell">
-              <button type="button" class="btn-ghost small" @click="openEdit(row)">Edit</button>
+            <td v-if="canAct" class="actions-cell">
+              <button
+                v-if="canEdit"
+                type="button"
+                class="btn-ghost small"
+                @click="openEdit(row)"
+              >
+                Edit
+              </button>
+              <button
+                v-if="canDelete"
+                type="button"
+                class="btn-ghost small danger"
+                @click="removeRow(row)"
+              >
+                Delete
+              </button>
             </td>
           </tr>
           <tr v-if="rows.length === 0">
-            <td :colspan="canEdit ? spec.columns.length + 1 : spec.columns.length" class="empty">
+            <td :colspan="canAct ? spec.columns.length + 1 : spec.columns.length" class="empty">
               Nothing here yet.
               <template v-if="canWrite">Use <strong>+ New</strong> above to add the first one.</template>
             </td>
           </tr>
           <tr v-else-if="filteredRows.length === 0">
-            <td :colspan="canEdit ? spec.columns.length + 1 : spec.columns.length" class="empty">
+            <td :colspan="canAct ? spec.columns.length + 1 : spec.columns.length" class="empty">
               No matches for “{{ query }}”.
             </td>
           </tr>
@@ -234,7 +556,9 @@ watch(
 }
 .table-card {
   padding: 0;
-  overflow: hidden;
+  /* Horizontal scroll (via .table-scroll) instead of clipping on narrow
+     viewports; keep vertical clipping off so sticky headers/rows aren't cut. */
+  overflow-y: visible;
 }
 .table-card :deep(td),
 .table-card :deep(th) {
@@ -243,6 +567,14 @@ watch(
 .table-card :deep(th:last-child),
 .table-card :deep(td:last-child) {
   padding-right: 1.25rem;
+}
+.action-note {
+  margin: 0 0 0.9rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: 0.5rem;
+  background: var(--color-brand-50);
+  color: var(--color-success);
+  font-size: 0.8125rem;
 }
 .empty {
   color: var(--color-ink-faint);
@@ -258,6 +590,12 @@ watch(
 .actions-cell .small {
   padding: 0.3rem 0.7rem !important;
   font-size: 0.75rem !important;
+}
+.actions-cell .danger {
+  color: var(--color-danger);
+}
+.actions-cell .danger:hover {
+  background: rgba(255, 76, 81, 0.12);
 }
 
 /* Right-side create/edit drawer (matches the original iris pattern). */
@@ -325,6 +663,40 @@ watch(
   align-content: start;
   padding: 1.25rem;
 }
+/* Focusable validation summary at the top of the form. */
+.form-errors {
+  margin: 1.25rem 1.25rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: rgba(255, 76, 81, 0.12);
+  border: 1px solid rgba(255, 76, 81, 0.3);
+}
+.form-errors:focus {
+  outline: 2px solid var(--color-danger);
+  outline-offset: 2px;
+}
+.fe-title {
+  margin: 0 0 0.4rem;
+  font-weight: 600;
+  color: var(--color-danger);
+  font-size: 0.875rem;
+}
+.form-errors ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.form-errors a {
+  color: var(--color-danger);
+  font-size: 0.8125rem;
+}
+.field-error {
+  margin: 0.1rem 0 0;
+  color: var(--color-danger);
+  font-size: 0.75rem;
+}
+.req {
+  color: var(--color-danger);
+}
 .fields label.inline {
   display: flex;
   align-items: center;
@@ -332,6 +704,26 @@ watch(
 }
 .fields label.inline span {
   order: 2;
+}
+.conditions {
+  display: grid;
+  gap: 0.5rem;
+}
+.condition-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.condition-row input {
+  flex: 1;
+  min-width: 0;
+}
+.conditions .add-cond {
+  justify-self: start;
+}
+.conditions .small {
+  padding: 0.3rem 0.7rem !important;
+  font-size: 0.75rem !important;
 }
 .drawer-foot {
   position: sticky;

@@ -14,6 +14,7 @@ iris-policy = { workspace = true }
 iris-secrets = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-mta = { workspace = true }
+iris-workers = { workspace = true }
 iris-acme = { workspace = true }
 hickory-resolver = { workspace = true }
 axum = { workspace = true }
@@ -30,6 +31,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+chrono = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 iris-auth = { workspace = true }
 iris-db = { workspace = true }

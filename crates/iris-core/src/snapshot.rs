@@ -6,20 +6,185 @@
 //! Determinism contract: before rendering, every collection here MUST be sorted
 //! by a stable key so identical desired-state yields byte-identical output.
 
+use std::collections::BTreeMap;
+
 use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
+
+/// The current policy/template format version this binary renders. Stamped into
+/// a published snapshot so a node running an older binary refuses to render a
+/// snapshot it cannot (spec FR-026, research D3). Bump when the rendered policy
+/// shape changes in a way older binaries cannot produce.
+pub const CURRENT_POLICY_FORMAT: u32 = 1;
 
 /// Resolved global settings that override process-config defaults at render time
 /// (spec FR-036). Filled further in US7.
-#[derive(Debug, Clone, Default, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedGlobalSettings {
     /// Default EHLO/bounce domain; empty falls back to the renderer default.
     pub bounce_domain: String,
+    /// When set, the generated policy ships kumod log records to this HTTP
+    /// endpoint (a log hook) so they reach iris's ingest pipeline. Empty
+    /// disables the log hook (the default).
+    pub log_hook_url: String,
+    /// Base URL of the rspamd scanner the generated policy calls for inbound
+    /// spam scanning (`<url>/checkv2`). Empty disables the rspamd client.
+    pub rspamd_url: String,
+    /// Valkey/Redis seed URL the generated policy reads the suppression list
+    /// from (the same store iris's `SuppressionCache` writes `suppress:<addr>`
+    /// keys to). Empty disables the SMTP-time suppression gate (the default).
+    #[serde(default)]
+    pub suppression_redis_url: String,
+    /// Whether [`suppression_redis_url`](Self::suppression_redis_url) addresses
+    /// a Redis/Valkey Cluster (kumod bootstraps topology from the seed).
+    #[serde(default)]
+    pub suppression_redis_cluster: bool,
+    /// Spec 004 US1: outbound VERP return-path rewrite + bounce capture. All
+    /// fields default empty/off so an unconfigured render stays byte-identical.
+    #[serde(default)]
+    pub verp: VerpSettings,
+    /// Spec 004 US3: mail-event log transport selection. Default (`Http`) keeps
+    /// the existing HTTP log hook; `RedisStream` writes records straight to the
+    /// shared stream the `log-stream` worker already consumes.
+    #[serde(default)]
+    pub log_transport: LogTransport,
+    /// Spec 004 US2 (SC-003): when true (and clustering + the redis seed are
+    /// configured), the generated policy configures distributed Redis throttles so
+    /// per-domain / per-source send limits are enforced in aggregate across nodes.
+    /// Single-node default (`false`) is unchanged.
+    #[serde(default)]
+    pub cluster_throttles: bool,
+    /// Spec 004 US2 (SC-004): names of egress pools whose source (IP) is pinned
+    /// per message by a stable weighted hash of the message id. Empty = no pinning
+    /// (default); only pools with ≥2 sources are meaningfully affected.
+    #[serde(default)]
+    pub pinned_pools: Vec<String>,
+    /// Spec 004 US2 (SC-005): per-source connection limit + egress-path timeouts.
+    /// All unset = documented defaults; emits nothing extra when fully default.
+    #[serde(default)]
+    pub path_tuning: EgressPathTuning,
+    /// Spec 004 US2 (SC-005): per-destination traffic shaping + IP warmup via
+    /// kumod's shaping automation. Disabled (default) renders nothing.
+    #[serde(default)]
+    pub shaping: ShapingSettings,
+    /// Spec 004 US5 (SC-007/SC-008): rspamd scan enrichment — verdict headers and
+    /// a streamed result row. Only engages for scanning-on routes; default is inert.
+    #[serde(default)]
+    pub scan_enrichment: ScanEnrichment,
+}
+
+/// Rspamd scan-enrichment settings (spec 004 US5). `add_headers` controls whether
+/// the `X-Spam*`/`X-Rspamd-Action` headers are stamped on scanned inbound mail;
+/// `result_stream`, when set, receives one JSON result row per scan. Both inert by
+/// default, so the default policy is byte-identical.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScanEnrichment {
+    #[serde(default)]
+    pub add_headers: bool,
+    #[serde(default)]
+    pub result_stream: String,
+}
+
+/// Traffic-shaping automation settings (spec 004 US2). When `enabled`, the policy
+/// sets up kumod's shaping helper from the listed shaping files and, when a redis
+/// seed is present, publishes/subscribes shaping automation across the cluster.
+/// Disabled (default) renders no shaping, so the default policy is byte-identical.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ShapingSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Shaping rule files (TOML/JSON/HJSON) kumod loads for base per-site rules +
+    /// warmup overrides. At least one is required when enabled (validated upstream).
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Traffic-shaping-automation daemon URL for `publish`/`subscribe`. Empty =
+    /// file-based shaping only (no cross-node automation).
+    #[serde(default)]
+    pub tsa_url: String,
+}
+
+/// Per-source connection limit and egress-path timeouts (spec 004 US2). Every
+/// field is optional; an all-default value renders no tuning block, so the default
+/// policy stays byte-identical.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct EgressPathTuning {
+    /// Max simultaneous connections per egress source; `None`/0 = kumod default.
+    #[serde(default)]
+    pub max_connections_per_source: u32,
+    /// Timeout strings (kumod duration syntax, e.g. "60s"); empty = kumod default.
+    #[serde(default)]
+    pub connect_timeout: String,
+    #[serde(default)]
+    pub greeting_timeout: String,
+    #[serde(default)]
+    pub mail_from_timeout: String,
+    #[serde(default)]
+    pub rcpt_to_timeout: String,
+    #[serde(default)]
+    pub data_timeout: String,
+    #[serde(default)]
+    pub idle_timeout: String,
+}
+
+impl EgressPathTuning {
+    /// True when at least one field is set, i.e. a tuning block should render.
+    #[must_use]
+    pub fn any_set(&self) -> bool {
+        self.max_connections_per_source > 0
+            || !self.connect_timeout.is_empty()
+            || !self.greeting_timeout.is_empty()
+            || !self.mail_from_timeout.is_empty()
+            || !self.rcpt_to_timeout.is_empty()
+            || !self.data_timeout.is_empty()
+            || !self.idle_timeout.is_empty()
+    }
+}
+
+/// Resolved VERP settings (spec 004 US1). `enabled == false` (the default) emits
+/// no VERP code into the policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct VerpSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Bounce domain used when no per-from-domain mapping matches.
+    #[serde(default)]
+    pub default_bounce_domain: String,
+    /// Per-from-domain → bounce-domain overrides, sorted by `from_domain`.
+    #[serde(default)]
+    pub domain_map: Vec<BounceDomainMapping>,
+    /// Hex-char length of the return-path authenticator (clamped 8..=64 at use).
+    #[serde(default)]
+    pub hmac_len: u8,
+}
+
+/// A per-from-domain bounce-domain override (spec 004 US1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BounceDomainMapping {
+    pub from_domain: String,
+    pub bounce_domain: String,
+}
+
+/// Mail-event log transport (spec 004 US3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum LogTransport {
+    /// Existing HTTP log hook (unchanged default behavior).
+    #[default]
+    Http,
+    /// Write records directly to the shared Redis/Valkey stream.
+    RedisStream {
+        /// Stream name; the `log-stream` worker consumes `iris.mail.events`.
+        stream: String,
+    },
 }
 
 /// The complete set of active configuration the renderer reads. Collections are
 /// added per user story; each MUST be kept sorted by a stable key before
 /// rendering (see [`ConfigSnapshot::sort`]).
-#[derive(Debug, Clone, Default)]
+///
+/// Spec 003: this is the **cluster-shared** desired state — identical on every
+/// node. Node-specific inputs (listeners, which egress IPs a node owns) are NOT
+/// here; they come from [`NodeIdentity`] at render time. `listeners` remains for
+/// the single-node path until US2 moves it fully node-scoped.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ConfigSnapshot {
     pub global: ResolvedGlobalSettings,
     // Outbound (US2):
@@ -32,19 +197,96 @@ pub struct ConfigSnapshot {
     pub tls_policies: Vec<TlsPolicyEntry>,
     // Inbound (US5):
     pub inbound_routes: Vec<InboundRouteEntry>,
+    // SMTP listener AUTH (FR-006): usernames of the enabled injection credentials a
+    // require-auth listener authenticates. Passwords are NEVER in the snapshot — each
+    // node materializes them from its own encrypted store to a 0600 env file by index,
+    // exactly like webhook signing secrets. Empty (and omitted from the serialized
+    // snapshot) unless a listener requires auth, so the default render is unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub smtp_auth_users: Vec<String>,
+    // Cluster propagation (spec 003): the published epoch (== leader term at
+    // publish) and the minimum renderer format required to render this snapshot.
+    pub epoch: u64,
+    pub policy_format: u32,
+}
+
+impl Default for ConfigSnapshot {
+    fn default() -> Self {
+        Self {
+            global: ResolvedGlobalSettings::default(),
+            listeners: Vec::new(),
+            vmtas: Vec::new(),
+            vmta_groups: Vec::new(),
+            routing_rules: Vec::new(),
+            dkim_signers: Vec::new(),
+            tls_policies: Vec::new(),
+            inbound_routes: Vec::new(),
+            smtp_auth_users: Vec::new(),
+            epoch: 0,
+            policy_format: CURRENT_POLICY_FORMAT,
+        }
+    }
+}
+
+/// Per-node render input combined with the shared [`ConfigSnapshot`] to produce
+/// this node's own policy (spec 003 plane ②, research D2). A node that owns an
+/// egress IP binds it directly; for an IP it does not own it emits through the
+/// owner node's proxy via [`NodeIdentity::egress_owner_map`] (research D7).
+#[derive(Debug, Clone, Default)]
+pub struct NodeIdentity {
+    pub node_id: String,
+    pub listeners: Vec<Listener>,
+    pub hostname: String,
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    pub owned_egress_ips: Vec<String>,
+    /// For egress IPs this node does NOT own: IP → owning node's proxy `host:port`.
+    pub egress_owner_map: BTreeMap<String, String>,
+}
+
+impl NodeIdentity {
+    /// True when this node physically owns (binds locally) the given egress IP.
+    #[must_use]
+    pub fn owns_ip(&self, ip: &str) -> bool {
+        self.owned_egress_ips.iter().any(|o| o == ip)
+    }
 }
 
 /// An inbound route the renderer dispatches on.
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct InboundRouteEntry {
     pub domain: String,
     pub kind: String,
     pub destination: String,
     pub spam_scan: String,
+    /// Spec 004 US4: when true, a `webhook` route signs each POST with an
+    /// HMAC-SHA256 over the body. The secret itself is NEVER in the snapshot or the
+    /// rendered policy (both are published cluster-wide); kumod reads it at runtime
+    /// from `IRIS_WEBHOOK_SECRET_<route-index>`, which each node materializes from
+    /// its encrypted store (FR-032, same discipline as the VERP secret and DKIM).
+    #[serde(default)]
+    pub webhook_sign: bool,
+    /// How `domain` is matched against an inbound recipient: `"address"` compares
+    /// the full `user@domain`, `"domain"` (default) compares the domain only.
+    /// Address routes take precedence over domain routes (FR-033).
+    #[serde(default)]
+    pub match_kind: String,
+}
+
+impl InboundRouteEntry {
+    /// Sort/precedence rank: address-match routes (0) before domain-match (1).
+    #[must_use]
+    pub fn match_rank(&self) -> u8 {
+        if self.match_kind == "address" {
+            0
+        } else {
+            1
+        }
+    }
 }
 
 /// A DKIM signer the renderer emits (key material is deployed to `key_path`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct DkimSigner {
     pub domain: String,
     pub selector: String,
@@ -52,10 +294,27 @@ pub struct DkimSigner {
 }
 
 /// A per-domain outbound TLS policy the renderer honors.
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct TlsPolicyEntry {
     pub domain: String,
     pub mode: String,
+}
+
+/// Materializes the secret files a desired-state snapshot references (DKIM private
+/// keys, per-route webhook signing secrets) to node-local `0600` files before the
+/// policy that references them is installed. An error MUST abort the install so the
+/// node never activates a policy whose key files are missing.
+///
+/// This lives in `iris-core` (not a worker crate) because BOTH config paths need it:
+/// the cluster reconcile worker runs materializers per node after adopting a shared
+/// snapshot, and the single-node apply path runs them inline before installing to the
+/// local kumod. Plaintext secret bytes touch only the materialized file — never the
+/// rendered policy, the audit log, or the cluster snapshot.
+#[async_trait::async_trait]
+pub trait SecretMaterializer: Send + Sync {
+    /// Write every secret file the snapshot references. Idempotent: safe to re-run
+    /// on each apply/adopt; empty snapshots are a no-op.
+    async fn materialize(&self, snapshot: &ConfigSnapshot) -> crate::DomainResult<()>;
 }
 
 impl ConfigSnapshot {
@@ -81,7 +340,15 @@ impl ConfigSnapshot {
             .sort_by(|a, b| a.priority.cmp(&b.priority).then(a.id.cmp(&b.id)));
         self.dkim_signers.sort_by(|a, b| a.domain.cmp(&b.domain));
         self.tls_policies.sort_by(|a, b| a.domain.cmp(&b.domain));
-        self.inbound_routes.sort_by(|a, b| a.domain.cmp(&b.domain));
+        // Address-match routes sort before domain-match ones so exact-recipient
+        // routes take precedence at delivery time (FR-033); then by match value.
+        self.inbound_routes.sort_by(|a, b| {
+            a.match_rank()
+                .cmp(&b.match_rank())
+                .then_with(|| a.domain.cmp(&b.domain))
+        });
+        self.smtp_auth_users.sort();
+        self.smtp_auth_users.dedup();
         self
     }
 }
@@ -107,5 +374,54 @@ impl RenderedPolicy {
     #[must_use]
     pub fn is_valid(&self) -> bool {
         self.lint_issues.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_snapshot_json_round_trips() {
+        // Spec 003: the leader serializes the shared snapshot to config_state and
+        // every node deserializes it to render — this must be lossless.
+        let mut snap = ConfigSnapshot {
+            epoch: 42,
+            policy_format: 7,
+            ..Default::default()
+        };
+        snap.tls_policies.push(TlsPolicyEntry {
+            domain: "example.com".into(),
+            mode: "require".into(),
+        });
+        snap.dkim_signers.push(DkimSigner {
+            domain: "example.com".into(),
+            selector: "s1".into(),
+            key_path: "/etc/keys/example.s1.key".into(),
+        });
+        let json = serde_json::to_string(&snap).unwrap();
+        let back: ConfigSnapshot = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.epoch, 42);
+        assert_eq!(back.policy_format, 7);
+        assert_eq!(back.tls_policies, snap.tls_policies);
+        assert_eq!(back.dkim_signers, snap.dkim_signers);
+    }
+
+    #[test]
+    fn default_policy_format_is_current() {
+        assert_eq!(
+            ConfigSnapshot::default().policy_format,
+            CURRENT_POLICY_FORMAT
+        );
+    }
+
+    #[test]
+    fn node_identity_owns_ip() {
+        let n = NodeIdentity {
+            owned_egress_ips: vec!["203.0.113.5".into()],
+            ..Default::default()
+        };
+        assert!(n.owns_ip("203.0.113.5"));
+        assert!(!n.owns_ip("203.0.113.6"));
     }
 }

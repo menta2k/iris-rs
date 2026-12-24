@@ -28,7 +28,7 @@
   /* Dark theme neutrals (Vuexy dark). */
   --color-ink: #e1def5;
   --color-ink-soft: rgba(225, 222, 245, 0.68);
-  --color-ink-faint: rgba(225, 222, 245, 0.42);
+  --color-ink-faint: rgba(225, 222, 245, 0.6);
   --color-line: rgba(225, 222, 245, 0.12);
   --color-surface: #2f3349;
   --color-canvas: #25293c;
@@ -128,6 +128,16 @@
     border-color: var(--color-brand-500);
     box-shadow: 0 0 0 3px rgba(115, 103, 240, 0.25);
   }
+  input[aria-invalid='true'],
+  select[aria-invalid='true'],
+  textarea[aria-invalid='true'] {
+    border-color: var(--color-danger);
+  }
+  input[aria-invalid='true']:focus,
+  select[aria-invalid='true']:focus,
+  textarea[aria-invalid='true']:focus {
+    box-shadow: 0 0 0 3px rgba(255, 76, 81, 0.25);
+  }
   input[type='checkbox'] {
     width: 1rem;
     height: 1rem;
@@ -181,6 +191,19 @@
   button:not(.nav-link):not(.tab):focus-visible {
     outline: none;
     box-shadow: 0 0 0 3px rgba(115, 103, 240, 0.35);
+  }
+
+  /* Visible focus for links, nav items, tabs and any custom control that would
+     otherwise fall back to a removed/weak outline (WCAG 2.4.7). */
+  a:focus-visible,
+  .nav-link:focus-visible,
+  .tab:focus-visible,
+  [role='button']:focus-visible,
+  [tabindex]:focus-visible,
+  summary:focus-visible {
+    outline: 2px solid var(--color-brand-400);
+    outline-offset: 2px;
+    border-radius: 0.3rem;
   }
 
   code {
@@ -336,6 +359,11 @@
     border-color: rgba(40, 199, 111, 0.3);
     color: var(--color-success);
   }
+  .banner-bad {
+    background: rgba(234, 84, 85, 0.16);
+    border-color: rgba(234, 84, 85, 0.3);
+    color: var(--color-danger);
+  }
 
   /* Tonal status chip (Vuexy): color @ 0.16 fill + full-strength text, with a
      small dot carrying the signal. */
@@ -373,5 +401,42 @@
   .badge-bad {
     background: rgba(255, 76, 81, 0.16);
     color: var(--color-danger);
+  }
+
+  /* Wrap wide tables so they scroll horizontally instead of breaking the
+     layout or getting clipped on narrow screens (UX: Responsive/Table). */
+  .table-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .table-scroll > table {
+    min-width: 40rem;
+  }
+}
+
+@layer utilities {
+  /* Touch targets: on coarse pointers (phones/tablets) controls must be at
+     least ~44px so they are comfortably tappable (UX: Touch & Interaction). */
+  @media (pointer: coarse) {
+    button,
+    .nav-link,
+    [role='button'],
+    a.btn,
+    select {
+      min-height: 2.75rem;
+    }
+    .btn-ghost.small {
+      min-height: 2.5rem;
+    }
+  }
+
+  /* Respect users who prefer less motion. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
   }
 }

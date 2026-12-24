@@ -17,9 +17,9 @@ use iris_db::{
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
-    PgMonitoringRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
-    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
-    PgWorkerErrorRepository,
+    PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository, PgRetentionRepository,
+    PgRoleRepository, PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository,
+    PgUserRepository, PgWorkerErrorRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
@@ -61,10 +61,37 @@ impl Harness {
         .await
     }
 
+    /// Cluster-mode harness: the shim leader plus a populated node registry, so
+    /// the 003 node-registration endpoint and per-node status are exercisable.
+    /// `cluster_enabled` stays false (config apply keeps the inline single-node
+    /// path), so only the registry-backed endpoints see a difference.
+    pub async fn setup_cluster() -> Option<Self> {
+        Self::setup_inner(
+            std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test")),
+            true,
+        )
+        .await
+    }
+
+    /// Cluster-mode harness with a specific leadership view (e.g. a follower).
+    pub async fn setup_cluster_with_leadership(
+        leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
+    ) -> Option<Self> {
+        Self::setup_inner(leadership, true).await
+    }
+
     /// Build the harness with a specific [`Leadership`] (for cluster/fencing
-    /// tests that need a non-leader view).
+    /// tests that need a non-leader view). Production single-node shape: no node
+    /// registry (FR-028 parity).
     pub async fn setup_with_leadership(
         leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
+    ) -> Option<Self> {
+        Self::setup_inner(leadership, false).await
+    }
+
+    async fn setup_inner(
+        leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
+        with_registry: bool,
     ) -> Option<Self> {
         if !storage_available().await {
             eprintln!("skipping: Postgres not reachable (run docker compose up)");
@@ -150,7 +177,19 @@ impl Harness {
             leadership,
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
             buffer_probe: std::sync::Arc::new(NoopBufferProbe),
-            cluster_enabled: false,
+            // Cluster-mode harness (`with_registry`) runs the clustered apply path
+            // (apply-as-publish) with a populated registry; the default harness
+            // mirrors production single-node (FR-028 parity): clustering off, no
+            // registry, inline apply.
+            cluster_enabled: with_registry,
+            node_registry: if with_registry {
+                Some(std::sync::Arc::new(PgNodeRegistryRepository::new(
+                    pool.clone(),
+                )))
+            } else {
+                None
+            },
+            config_kick: None,
         };
         let app = build_router(AppState::with_services(
             SESSION_SECRET.to_string(),

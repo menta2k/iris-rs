@@ -49,6 +49,50 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
         }
         iris_cluster::ApplyGate::Granted(term) => term,
     };
+
+    // 003 US1 (apply-as-publish, research D1/D2): in a cluster the leader does NOT
+    // install to its own kumod inline. It publishes the shared desired-state
+    // snapshot to `config_state` at the granted epoch (= Raft term); every node,
+    // the leader included, then adopts it via the reconcile worker and renders its
+    // OWN policy locally. The epoch CAS above already fenced a deposed leader, and
+    // publish refuses before touching anything if Postgres is unreachable (US4).
+    if svc.cluster_enabled {
+        let out = svc
+            .policy
+            .publish(&u.0.email, i64::try_from(granted.get()).unwrap_or(i64::MAX))
+            .await?;
+        // Same race as the inline path (002 LOW-2): the fence CAS and the publish
+        // are not atomic. If a newer leader bumped the epoch while we published,
+        // our write set the shared epoch to a now-stale term and may have regressed
+        // it. Surface it as a conflict so the operator re-publishes on the current
+        // leader; nodes' per-epoch fencing then ignores the stale write.
+        if iris_cluster::superseded_during_apply(&*svc.config_epoch, granted).await? {
+            tracing::warn!(
+                granted_term = granted.get(),
+                "config publish raced a leadership change: a newer leader superseded this \
+                 node mid-publish; the shared config_state may hold a stale epoch"
+            );
+            return Err(iris_core::DomainError::conflict(
+                "leadership changed during publish; this node was superseded mid-publish — \
+                 re-apply configuration on the current leader",
+            )
+            .into());
+        }
+        // Best-effort kick so peers reconcile promptly; the periodic reconcile is
+        // the backstop, so a failed/absent kick never fails the publish.
+        if let Some(kicker) = &svc.config_kick {
+            kicker.kick(out.epoch).await;
+        }
+        return Ok(Json(json!({
+            "request_id": Uuid::new_v4().to_string(),
+            "status": "published",
+            "epoch": out.epoch,
+            "checksum": out.checksum,
+            "policy_format": out.policy_format,
+            "summary": "published cluster-shared config; nodes reconcile and install locally",
+        })));
+    }
+
     let outcome = svc.policy.apply(&u.0.email).await?;
 
     // 002-cluster-ha LOW-2 (security review): the fence CAS and the apply are not

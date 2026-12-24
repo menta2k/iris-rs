@@ -1,0 +1,185 @@
+# iris-rs mail-routing e2e harness (see PLAN.md).
+#
+# Proves iris routes/egresses real mail through a real kumod, including
+# cross-node egress via kumo-proxy. Fixed subnet so the sink's observed source
+# IP is assertable (the routing oracle). RFC 2606/5737 reserved names/IPs only.
+#
+#   docker compose -f docker-compose.mail.yml up -d --build
+#   ./run.sh                      # seed + run scenarios
+#
+# Leanest topology that proves M1 routing + the headline cross-node proxy:
+# one iris node (cluster disabled, live kumod), its kumod, a LOCAL proxy and a
+# REMOTE proxy (standing in for another node's egress), plus pg/valkey/dns/
+# sink/rspamd. iris-2/kumod-2 can be added for symmetry later.
+name: iris-e2e-mail
+
+networks:
+  mail:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.70.0.0/24
+
+volumes:
+  policy1: {}   # shared between iris-1 and kumod-1 (iris writes, kumod reads)
+
+services:
+  pg:
+    image: timescale/timescaledb:latest-pg16
+    networks: { mail: { ipv4_address: 10.70.0.2 } }
+    environment:
+      POSTGRES_USER: iris
+      POSTGRES_PASSWORD: iris
+      POSTGRES_DB: iris
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iris"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    networks: { mail: { ipv4_address: 10.70.0.3 } }
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  dns:
+    image: dockurr/dnsmasq
+    networks: { mail: { ipv4_address: 10.70.0.53 } }
+    cap_add: [NET_ADMIN]
+    volumes:
+      - ./dns/dnsmasq.conf:/etc/dnsmasq.conf:ro
+
+  sink:
+    image: python:3.12-alpine
+    networks: { mail: { ipv4_address: 10.70.0.9 } }
+    volumes:
+      - ./sink:/app:ro
+    environment:
+      SINK_SMTP_PORT: "25"
+      SINK_HTTP_PORT: "8025"
+    command: ["python3", "/app/smtp_sink.py"]
+    ports:
+      - "8025:8025"   # control API on the host for scenario assertions
+
+  rspamd:
+    image: python:3.12-alpine
+    networks: { mail: { ipv4_address: 10.70.0.10 } }
+    volumes:
+      - ./rspamd:/app:ro
+    environment:
+      RSPAMD_PORT: "11333"
+    command: ["python3", "/app/rspamd_stub.py"]
+    ports:
+      - "11333:11333"
+
+  # Bridges kumod log records (posted by the generated policy's log hook) into
+  # the iris.mail.events Valkey stream iris ingests. Fixed IP because kumod's
+  # resolver is the authoritative dnsmasq, which doesn't resolve service names.
+  logbridge:
+    image: python:3.12-alpine
+    networks: { mail: { ipv4_address: 10.70.0.11 } }
+    depends_on: [valkey]
+    volumes:
+      - ./logbridge:/app:ro
+    environment:
+      REDIS_HOST: valkey
+      REDIS_PORT: "6379"
+      STREAM: iris.mail.events
+      PORT: "4242"
+    command: ["python3", "/app/log_bridge.py"]
+
+  # kumo-proxy instances. proxy-1 = local egress proxy; proxy-2 = the "remote
+  # node" proxy that the cross-node VMTA egresses through. Verify the proxy
+  # invocation against the kumomta image (`kumo-proxy --help`).
+  proxy-1:
+    image: ghcr.io/kumocorp/kumomta:latest
+    networks: { mail: { ipv4_address: 10.70.0.41 } }
+    dns: [10.70.0.53]
+    entrypoint: ["/opt/kumomta/sbin/proxy-server", "--listen", "0.0.0.0:5000"]
+  proxy-2:
+    image: ghcr.io/kumocorp/kumomta:latest
+    networks: { mail: { ipv4_address: 10.70.0.42 } }
+    dns: [10.70.0.53]
+    entrypoint: ["/opt/kumomta/sbin/proxy-server", "--listen", "0.0.0.0:5000"]
+
+  kumod-1:
+    image: ghcr.io/kumocorp/kumomta:latest
+    networks: { mail: { ipv4_address: 10.70.0.31 } }
+    dns: [10.70.0.53]           # resolve *.test via dnsmasq, no real DNS
+    depends_on: [dns, sink, proxy-1, proxy-2]
+    volumes:
+      - policy1:/policy
+      - ./kumod/entrypoint.sh:/entrypoint.sh:ro
+      # Self-signed throwaway cert for the SMTP-AUTH listener TLS test (T017). Not a
+      # secret — a test fixture so STARTTLS is available and AUTH can be offered.
+      - ./kumod/certs:/certs:ro
+    environment:
+      KUMOD_POLICY: /policy/iris_generated.lua
+      # Run kumod as root so it can read the DKIM private keys iris materializes
+      # to the shared /policy volume as root-owned 0600 files. In a real single-host
+      # deploy iris runs as (or writes keys owned by) the kumod user; here the two
+      # containers share root as that identity. Harness-only.
+      KUMOD_USER: root
+    # Wait for iris to write the policy, then run+supervise kumod.
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    ports:
+      - "2525:2525"   # submission listener for the injector
+
+  iris-1:
+    image: iris-e2e-backend:latest
+    build:
+      context: ../..
+      dockerfile: deploy/docker/backend.Dockerfile
+    networks: { mail: { ipv4_address: 10.70.0.21 } }
+    dns: [10.70.0.53]
+    # Run as root so iris can write the policy into the shared (root-owned)
+    # /policy volume; kumod only reads it (world-readable). Harness-only.
+    user: root
+    depends_on:
+      pg: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+    volumes:
+      - policy1:/policy
+    environment:
+      IRIS_DATABASE_DSN: postgres://iris:iris@pg:5432/iris?sslmode=disable
+      IRIS_REDIS_ADDR: valkey:6379
+      IRIS_SESSION_SECRET: dev-session-secret-change-me
+      IRIS_SECRET_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      IRIS_AUTH_DEV_BYPASS: "true"            # skip login for seeding
+      IRIS_LOG_LEVEL: info
+      # Live kumod: write the policy to the shared volume, signal reload/restart
+      # by touching flag files the kumod supervisor watches.
+      IRIS_KUMOMTA_STUB: "false"
+      IRIS_KUMOMTA_CONFIG_PATH: /policy/iris_generated.lua
+      IRIS_KUMOMTA_RELOAD_COMMAND: "touch /policy/.reload-requested"
+      IRIS_KUMOMTA_RESTART_COMMAND: "touch /policy/.restart-requested"
+      # iris and kumod are separate containers here; materialize DKIM keys onto the
+      # shared /policy volume so kumod can read them (default path is host-local).
+      IRIS_DKIM_KEY_DIR: /policy/dkim
+      # SMTP-AUTH credential passwords are materialized to this 0600 env file on the
+      # shared volume; the kumod entrypoint sources it at (re)start (FR-006).
+      IRIS_KUMOMTA_SMTP_AUTH_ENV_PATH: /policy/smtp_auth.env
+      # Webhook signing secrets are materialized to this 0600 env file; the kumod
+      # entrypoint sources it so the webhook policy can HMAC-sign deliveries (FR-014).
+      IRIS_KUMOMTA_WEBHOOK_SECRET_ENV_PATH: /policy/webhook_secret.env
+      IRIS_RSPAMD_BASE_URL: http://10.70.0.10:11333
+      IRIS_RSPAMD_STUB: "false"
+      IRIS_RSPAMD_MODE: report
+      # Enrich scanned mail with X-Spam-Score / X-Rspamd-Action headers (FR-015) and
+      # stream a scan-result row to Redis for the behavioral rspamd-enrich scenario.
+      IRIS_RSPAMD_ADD_HEADERS: "true"
+      IRIS_RSPAMD_RESULT_STREAM: "iris:scan:results"
+      # kumod ships log records here; the bridge XADDs them to iris.mail.events.
+      IRIS_KUMOMTA_LOG_HOOK_URL: http://10.70.0.11:4242/log
+      # VERP (spec 004 US1) is OFF by default so it does not perturb M1/M2.
+      # Uncomment these + run with E2E_VERP=1 to exercise scenarios/m6_verp.sh.
+      # IRIS_VERP_ENABLED: "true"
+      # IRIS_VERP_DEFAULT_BOUNCE_DOMAIN: bounce.test
+      # IRIS_VERP_SECRET: e2e-verp-secret
+      # IRIS_VERP_HMAC_LEN: "16"
+    ports:
+      - "8080:8080"

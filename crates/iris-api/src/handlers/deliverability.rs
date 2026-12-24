@@ -234,6 +234,36 @@ pub async fn list_dsn(
     })))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct DsnIngestBody {
+    #[serde(default)]
+    pub verp: Option<String>,
+    #[serde(default)]
+    pub raw: String,
+}
+
+/// Ingest a raw async DSN (delivery-status notification): VERP-decode the
+/// recipient from the envelope return-path, classify the failure, record a
+/// `dsn_messages` row, and auto-suppress the recipient when the classification
+/// warrants it. This is the HTTP transport for the DSN pipeline — the bounce
+/// catcher (e.g. kumod receiving a DSN at the return-path) posts it here.
+pub async fn ingest_dsn(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(b): Json<DsnIngestBody>,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::SuppressionWrite)?;
+    let svc = s.services()?;
+    let ingestor =
+        iris_workers::DsnIngestor::new(svc.bounces.clone(), svc.suppressions.clone(), true);
+    let outcome = ingestor.ingest(b.verp.as_deref(), &b.raw).await?;
+    Ok(Json(json!({
+        "recipient": outcome.recipient,
+        "classification": outcome.classification,
+        "suppressed": outcome.suppressed,
+    })))
+}
+
 /// `/bounces` is the mail-records view filtered to bounce types.
 pub async fn list_bounces(
     State(s): State<AppState>,
@@ -319,6 +349,27 @@ pub async fn list_feedback_reports(
             "user_agent": r.user_agent, "verified": r.verified, "occurred_at": r.occurred_at.to_rfc3339(),
         })).collect::<Vec<_>>(),
         "meta": { "total": page.total, "page": page.page, "page_size": page.page_size },
+    })))
+}
+
+/// Ingest a raw ARF (RFC 5965) feedback-loop complaint: parse it, record a
+/// `feedback_reports` row, and conditionally auto-suppress the complainant
+/// (gated per loop verification). This is the HTTP transport for the FBL
+/// pipeline — the FBL mail handler (e.g. kumod receiving a complaint at the
+/// loop address) posts the raw report here. Body is the raw message bytes.
+pub async fn ingest_feedback_report(
+    State(s): State<AppState>,
+    u: AuthUser,
+    body: String,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::SuppressionWrite)?;
+    let svc = s.services()?;
+    let ingestor = iris_workers::FblIngestor::new(svc.feedback.clone(), svc.suppressions.clone());
+    let outcome = ingestor.ingest(&body).await?;
+    Ok(Json(json!({
+        "original_rcpt": outcome.original_rcpt,
+        "suppressed": outcome.suppressed,
+        "withheld_unverified": outcome.withheld_unverified,
     })))
 }
 

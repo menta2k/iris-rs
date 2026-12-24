@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use iris_core::{
-    classification_suppresses, classify_bounce, decode_verp, BounceRuleRepository, DomainResult,
-    NewSuppression, SuppressionRepository,
+    classification_suppresses, classify_bounce, decode_verp, parse_final_recipient,
+    verify_verp_return_path, BounceRuleRepository, DomainResult, NewSuppression,
+    SuppressionRepository,
 };
 use iris_redis::Consumer;
 
@@ -27,6 +28,13 @@ pub struct DsnIngestor {
     bounces: Arc<dyn BounceRuleRepository>,
     suppressions: Arc<dyn SuppressionRepository>,
     auto_suppress: bool,
+    /// When set (spec 004 US1), the return-path is an HMAC VERP address: it is
+    /// verified before the bounce can suppress anyone (a forged return-path never
+    /// correlates — SC-002), and the failed recipient is recovered from the DSN
+    /// body's `Final-Recipient`. When `None`, the legacy recipient-embedded VERP
+    /// decode is used.
+    verp_secret: Option<String>,
+    verp_hmac_len: usize,
 }
 
 impl std::fmt::Debug for DsnIngestor {
@@ -48,6 +56,42 @@ impl DsnIngestor {
             bounces,
             suppressions,
             auto_suppress,
+            verp_secret: None,
+            verp_hmac_len: iris_core::VERP_DEFAULT_HMAC_LEN,
+        }
+    }
+
+    /// Enable HMAC VERP verification (spec 004 US1). A bounce whose return-path
+    /// does not verify against `secret` is recorded but NEVER suppresses anyone
+    /// (SC-002). Builder-style, immutable.
+    #[must_use]
+    pub fn with_verp_secret(mut self, secret: impl Into<String>, hmac_len: usize) -> Self {
+        self.verp_secret = Some(secret.into());
+        self.verp_hmac_len = hmac_len;
+        self
+    }
+
+    /// Recover the failed recipient from the return-path + DSN body, returning
+    /// `(recipient, authentic)`. With an HMAC VERP secret configured, `authentic`
+    /// is false unless the return-path verifies, and the recipient comes from the
+    /// DSN body's `Final-Recipient`. Without a secret, the legacy decode is used
+    /// and `authentic` is true (back-compat).
+    fn recover_recipient(&self, verp: Option<&str>, raw: &str) -> (Option<String>, bool) {
+        match &self.verp_secret {
+            Some(secret) => {
+                let verified = verp.and_then(|v| {
+                    verify_verp_return_path(v, secret.as_bytes(), self.verp_hmac_len)
+                });
+                if verified.is_none() {
+                    // Forged / non-VERP / tampered return-path: do not suppress.
+                    return (parse_final_recipient(raw), false);
+                }
+                // Authentic bounce: recover the failed address from the body,
+                // falling back to a legacy VERP decode of the return-path.
+                let recipient = parse_final_recipient(raw).or_else(|| verp.and_then(decode_verp));
+                (recipient, true)
+            }
+            None => (verp.and_then(decode_verp), true),
         }
     }
 
@@ -57,7 +101,7 @@ impl DsnIngestor {
     /// # Errors
     /// Propagates persistence errors.
     pub async fn ingest(&self, verp: Option<&str>, raw: &str) -> DomainResult<DsnOutcome> {
-        let recipient = verp.and_then(decode_verp);
+        let (recipient, authentic) = self.recover_recipient(verp, raw);
         let classification = classify_bounce(raw).to_string();
 
         self.bounces
@@ -71,7 +115,7 @@ impl DsnIngestor {
             .await?;
 
         let mut suppressed = false;
-        if self.auto_suppress && classification_suppresses(&classification) {
+        if authentic && self.auto_suppress && classification_suppresses(&classification) {
             if let Some(addr) = &recipient {
                 self.suppressions
                     .upsert(NewSuppression {

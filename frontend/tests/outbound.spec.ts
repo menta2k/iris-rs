@@ -7,6 +7,7 @@ vi.mock('../src/services/outbound', () => ({
   previewConfig: vi.fn(),
   configStatus: vi.fn(),
   applyConfig: vi.fn(),
+  serviceControl: vi.fn(),
   listResource: vi.fn(),
   createResource: vi.fn(),
 }))
@@ -63,9 +64,10 @@ describe('KumoConfig page', () => {
 
     expect(wrapper.text()).toContain("kumo.on('init'")
     expect(wrapper.text()).toContain('restart') // drift warning mentions restart
-    expect(wrapper.find('button').exists()).toBe(true)
 
-    await wrapper.find('button').trigger('click')
+    const applyBtn = wrapper.findAll('button').find((b) => b.text().includes('Apply'))
+    expect(applyBtn, 'Apply button should render').toBeTruthy()
+    await applyBtn!.trigger('click')
     await flushPromises()
     expect(applyConfig).toHaveBeenCalledOnce()
     expect(wrapper.text()).toContain('restarted')
@@ -89,6 +91,7 @@ describe('KumoConfig page', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('unexpected token')
-    expect(wrapper.find('button').attributes('disabled')).toBeDefined()
+    const applyBtn = wrapper.findAll('button').find((b) => b.text().includes('Apply'))
+    expect(applyBtn?.attributes('disabled')).toBeDefined()
   })
 })

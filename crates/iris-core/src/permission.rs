@@ -41,6 +41,8 @@ pub enum Permission {
     MonitoringWrite,
     /// Read cluster health (leader, quorum, event-backlog). Spec 002-cluster-ha.
     ClusterRead,
+    /// Register node identity / write cluster coordination state. Spec 003.
+    ClusterWrite,
     /// Wildcard: grants everything. Reserved for `owner`.
     All,
 }
@@ -77,6 +79,7 @@ impl Permission {
             Permission::MonitoringRead => "monitoring:read",
             Permission::MonitoringWrite => "monitoring:write",
             Permission::ClusterRead => "cluster:read",
+            Permission::ClusterWrite => "cluster:write",
             Permission::All => "*",
         }
     }
@@ -112,6 +115,7 @@ impl Permission {
             "monitoring:read" => Permission::MonitoringRead,
             "monitoring:write" => Permission::MonitoringWrite,
             "cluster:read" => Permission::ClusterRead,
+            "cluster:write" => Permission::ClusterWrite,
             "*" => Permission::All,
             _ => return None,
         })
@@ -215,6 +219,7 @@ pub fn builtin_role_permissions(name: &str) -> Option<Vec<Permission>> {
             P::MonitoringRead,
             P::MonitoringWrite,
             P::ClusterRead,
+            P::ClusterWrite,
         ],
         role::SECURITY_ADMIN => vec![
             P::UserRead,

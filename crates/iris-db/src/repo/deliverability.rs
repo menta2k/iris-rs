@@ -122,8 +122,11 @@ fn row_to_suppression(r: &sqlx::postgres::PgRow) -> SuppressionEntry {
 #[async_trait]
 impl SuppressionRepository for PgSuppressionRepository {
     async fn upsert(&self, n: NewSuppression) -> DomainResult<SuppressionEntry> {
+        // ttl_secs of 0 (or absent) means a permanent entry — no expiry. Only a
+        // positive TTL sets an `expires_at`.
         let expires_at = n
             .ttl_secs
+            .filter(|&s| s > 0)
             .map(|s| chrono::Utc::now() + chrono::Duration::seconds(s as i64));
         let r = sqlx::query(
             "INSERT INTO suppression_entries (address, mailclass, reason, source, expires_at)
@@ -137,7 +140,7 @@ impl SuppressionRepository for PgSuppressionRepository {
         // Write-through to the SMTP-time cache (best-effort).
         if let Some(cache) = &self.cache {
             if let Err(e) = cache
-                .set_suppressed(&n.address, &n.reason, n.ttl_secs)
+                .set_suppressed(&n.address, &n.reason, n.ttl_secs.filter(|&s| s > 0))
                 .await
             {
                 tracing::warn!("suppression cache write failed: {e}");

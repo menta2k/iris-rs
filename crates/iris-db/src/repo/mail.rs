@@ -39,6 +39,7 @@ fn row_to_record(r: &sqlx::postgres::PgRow) -> MailRecord {
         response: r.get("response"),
         next_attempt: r.get("next_attempt"),
         occurred_at: r.get("occurred_at"),
+        size_bytes: r.get("size_bytes"),
     }
 }
 
@@ -50,8 +51,9 @@ impl MailRecordRepository for PgMailRepository {
         let res = sqlx::query(
             "INSERT INTO mail_records
                 (occurred_at, kumo_id, type, recipient, sender, from_header, domain,
-                 mailclass, classification, egress_source, diagnostic, response, next_attempt)
-             SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13
+                 mailclass, classification, egress_source, diagnostic, response, next_attempt,
+                 size_bytes)
+             SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
              WHERE NOT EXISTS (SELECT 1 FROM mail_records WHERE kumo_id = $2)",
         )
         .bind(rec.occurred_at)
@@ -67,6 +69,7 @@ impl MailRecordRepository for PgMailRepository {
         .bind(&rec.diagnostic)
         .bind(&rec.response)
         .bind(rec.next_attempt)
+        .bind(rec.size_bytes)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

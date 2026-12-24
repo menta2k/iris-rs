@@ -93,6 +93,9 @@ async fn inbound_route_dispatch_selected_by_domain() {
         kind: kind.into(),
         destination: "/var/mail".into(),
         spam_scan: "off".into(),
+        match_kind: "domain".into(),
+        webhook_sign: false,
+        webhook_secret_enc: String::new(),
         enabled,
     };
     let repo = FakeInbound {

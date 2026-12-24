@@ -5,7 +5,9 @@ pub mod ackgate;
 pub mod cache;
 pub mod conn;
 pub mod injauth;
+pub mod kick;
 pub mod streams;
+pub mod throttle;
 
 use iris_core::DomainError;
 use redis::aio::ConnectionManager;
@@ -14,7 +16,9 @@ use redis::cluster::ClusterClient;
 pub use cache::{Cache, SuppressionCache};
 pub use conn::IrisConn;
 pub use injauth::RedisInjectionAuthCache;
+pub use kick::{publish_config_kick, subscribe_config_kick, CONFIG_KICK_CHANNEL};
 pub use streams::{Consumer, StreamMessage, StreamProducer};
+pub use throttle::throttle_backend_node;
 
 /// Connect to a single Redis node and return a cloneable connection.
 ///

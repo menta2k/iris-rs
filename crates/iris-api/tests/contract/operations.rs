@@ -17,6 +17,26 @@ async fn dashboard_and_queues() {
     assert_eq!(status, 200, "{body}");
     assert!(body["data"]["total_messages"].is_number());
 
+    // Rich stats read model: all aggregate arrays present + the size average.
+    let (status, body) = h
+        .request("GET", "/api/v1/dashboard/stats", Some(&t), None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    for key in [
+        "by_type",
+        "top_domains",
+        "by_vmta",
+        "by_classification",
+        "volume",
+        "size_histogram",
+    ] {
+        assert!(
+            body["data"][key].is_array(),
+            "stats.{key} should be an array"
+        );
+    }
+    assert!(body["data"]["avg_size_bytes"].is_number());
+
     let (status, body) = h.request("GET", "/api/v1/queues", Some(&t), None).await;
     assert_eq!(status, 200);
     assert!(body["data"].is_array());

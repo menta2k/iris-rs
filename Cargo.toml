@@ -18,6 +18,7 @@ members = [
     "crates/iris-workers",
     "crates/iris-testkit",
     "bin/iris",
+    "tests/e2e-behavior",
 ]
 
 # Shared dependency versions. Crates opt in with `dep = { workspace = true }`.

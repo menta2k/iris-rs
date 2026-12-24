@@ -2,26 +2,71 @@
 //! and transport-agnostic shapes shared by the repositories (`iris-db`), the
 //! policy renderer (`iris-policy`), and the API handlers (`iris-api`).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-/// A listener (inbound-MX or submission) — init-block-affecting.
+/// A cluster node's registered identity + convergence state (spec 003, plane ②;
+/// data-model `cluster_nodes`). Self-declared facts (`listeners`, `hostname`,
+/// `spool_*`, `owned_egress_ips`, `proxy_endpoint`) are written via leader-
+/// validated registration; `status`/`adopted_*` are written by the node itself
+/// as its reconcile result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClusterNode {
+    pub node_id: String,
+    pub status: String, // active | catching_up | conflict | down
+    pub listeners: Vec<Listener>,
+    pub hostname: String,
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    pub owned_egress_ips: Vec<String>,
+    pub proxy_endpoint: Option<String>,
+    pub adopted_epoch: i64,
+    pub adopted_checksum: String,
+    pub policy_format_supported: i32,
+    pub last_seen: chrono::DateTime<chrono::Utc>,
+}
+
+/// The self-declared facts a node proposes to the leader at registration (spec
+/// 003 FR-012). Intentionally carries NO operator intent (pool membership,
+/// routing) — those live only in the shared snapshot (FR-016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeRegistration {
+    pub node_id: String,
+    pub listeners: Vec<Listener>,
+    pub hostname: String,
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    pub owned_egress_ips: Vec<String>,
+    pub proxy_endpoint: Option<String>,
+    pub policy_format_supported: i32,
+}
+
+/// A listener (inbound-MX or submission) — init-block-affecting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listener {
     pub id: Uuid,
     pub name: String,
     pub kind: String, // "inbound-mx" | "submission"
     pub bind: String,
     pub port: i32,
+    /// EHLO/MX hostname this listener announces (rendered as `hostname`).
+    pub hostname: String,
     pub relay_allowlist: Vec<String>,
-    pub role: String,
-    pub tls_mode: String,
+    /// When set, the listener offers STARTTLS using the cert/key below.
+    pub tls_enabled: bool,
+    pub tls_cert_path: String,
+    pub tls_key_path: String,
+    /// Require SMTP AUTH on this listener (submission).
+    pub require_auth: bool,
+    /// Max accepted message size in bytes; 0 means no explicit cap.
+    pub max_message_size: i64,
     pub enabled: bool,
 }
 
-/// A virtual MTA: an egress IP + EHLO identity + TLS mode.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// A virtual MTA: an egress IP + EHLO identity + TLS mode, optionally egressing
+/// through a kumo-proxy (SOCKS5) on another cluster node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vmta {
     pub id: Uuid,
     pub name: String,
@@ -29,11 +74,15 @@ pub struct Vmta {
     pub ehlo_domain: String,
     pub tls_mode: String,
     pub egress_identity: Option<String>,
+    /// When set, this VMTA egresses via the named kumo-proxy SOCKS5 server
+    /// (`host:port`), binding `ip_address` on the proxy host rather than locally.
+    /// This is how the cluster distributes/shares egress IPs across nodes.
+    pub proxy_server: Option<String>,
     pub enabled: bool,
 }
 
 /// A weighted egress pool member.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmtaGroupMember {
     pub vmta_id: Uuid,
     pub vmta_name: String,
@@ -41,7 +90,7 @@ pub struct VmtaGroupMember {
 }
 
 /// A VMTA group (egress pool).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmtaGroup {
     pub id: Uuid,
     pub name: String,
@@ -50,10 +99,14 @@ pub struct VmtaGroup {
 }
 
 /// A routing rule: classify into a mailclass + pin an egress pool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutingRule {
     pub id: Uuid,
     pub priority: i32,
+    /// What the rule matches on: `recipient_domain` | `recipient_email` |
+    /// `sender_ip` | `mailclass`. Empty means "infer from the populated legacy
+    /// column" (back-compat for rows created before match types existed).
+    pub match_type: String,
     pub match_header: Option<String>,
     pub match_conditions: Value,
     pub match_recipient: Option<String>,
@@ -112,6 +165,8 @@ pub struct MailRecord {
     pub response: Option<String>,
     pub next_attempt: Option<chrono::DateTime<chrono::Utc>>,
     pub occurred_at: chrono::DateTime<chrono::Utc>,
+    /// Message size in bytes as reported by KumoMTA, or `None`.
+    pub size_bytes: Option<i64>,
 }
 
 /// A recorded worker failure (`worker_error_logs`).
@@ -233,6 +288,13 @@ pub struct InboundRoute {
     pub kind: String,        // maildir | forward | webhook
     pub destination: String, // path | smarthost | webhook url
     pub spam_scan: String,   // off | tag | enforce
+    pub match_kind: String,  // address | domain (address wins, FR-033)
+    pub webhook_sign: bool,  // US4: sign webhook POSTs (secret from kumod env)
+    /// AES-GCM token of the webhook signing secret (FR-032). Never serialized
+    /// (skipped), never returned by the API, never rendered into the policy — it
+    /// is decrypted only to materialize the node-local env file for kumod.
+    #[serde(skip)]
+    pub webhook_secret_enc: String,
     pub enabled: bool,
 }
 
