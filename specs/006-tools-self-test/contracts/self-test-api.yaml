@@ -1,0 +1,110 @@
+openapi: 3.0.3
+info:
+  title: iris-rs Tools — Self Test API
+  version: 0.1.0
+  description: >
+    On-demand, read-only system self-test. Enumerates the active configuration
+    (VMTAs, enabled DKIM domains, TLS-configured listeners, per-domain egress TLS
+    policies, sending domains) and verifies their external DNS/DKIM/SPF/TLS reality.
+    RBAC: requires the `tools:read` permission. Read-only: changes no state.
+
+paths:
+  /api/v1/tools/self-test:
+    post:
+      summary: Run a system self test and return the full report.
+      description: >
+        Runs all checks concurrently with per-check timeouts and returns a single
+        report. Each check is isolated — a timeout or unreachable target yields an
+        `unknown`/`fail` result for that item only and never aborts the run.
+      operationId: runSelfTest
+      security:
+        - sessionAuth: []
+      responses:
+        '200':
+          description: Self-test report.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SelfTestReport'
+        '401':
+          description: Not authenticated.
+        '403':
+          description: Authenticated but missing the `tools:read` permission.
+
+components:
+  securitySchemes:
+    sessionAuth:
+      type: apiKey
+      in: cookie
+      name: iris_session
+  schemas:
+    CheckStatus:
+      type: string
+      enum: [pass, warn, fail, unknown]
+    CheckCategory:
+      type: string
+      enum: [dns, dkim, spf, tls]
+    AggregateVerdict:
+      type: string
+      enum: [healthy, warnings, failures]
+    CheckResult:
+      type: object
+      required: [category, target_label, check_name, status]
+      properties:
+        category: { $ref: '#/components/schemas/CheckCategory' }
+        target_label:
+          type: string
+          description: Human label for the checked item (EHLO host, selector._domainkey.domain, TLS hostname).
+        check_name:
+          type: string
+          description: >
+            Specific sub-check: ehlo_a, egress_ptr, ptr_fcrdns, mx, dkim_txt,
+            dkim_key_match, spf_present, spf_multi, spf_authorizes_ip, tls_chain,
+            tls_expiry, tls_hostname.
+        status: { $ref: '#/components/schemas/CheckStatus' }
+        observed:
+          type: string
+          nullable: true
+          description: Observed value(s). Never contains private key material or secrets.
+        hint:
+          type: string
+          nullable: true
+          description: Remediation hint. Present whenever status != pass.
+    CheckGroup:
+      type: object
+      required: [category, results]
+      properties:
+        category: { $ref: '#/components/schemas/CheckCategory' }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/CheckResult' }
+        empty_reason:
+          type: string
+          nullable: true
+          description: Set to "nothing to check" when the category has no configured targets.
+    SelfTestReport:
+      type: object
+      required: [verdict, generated_at, duration_ms, counts, groups]
+      properties:
+        verdict: { $ref: '#/components/schemas/AggregateVerdict' }
+        generated_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          format: int64
+        counts:
+          type: object
+          required: [pass, warn, fail, unknown]
+          properties:
+            pass: { type: integer }
+            warn: { type: integer }
+            fail: { type: integer }
+            unknown: { type: integer }
+        groups:
+          type: array
+          items: { $ref: '#/components/schemas/CheckGroup' }

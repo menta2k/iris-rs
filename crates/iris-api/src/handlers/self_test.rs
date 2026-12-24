@@ -1,0 +1,94 @@
+//! Tools → Self Test (spec 006): run a system-wide deliverability/DNS/TLS health sweep over the
+//! CURRENT configuration and return one aggregated report. Read-only; changes nothing.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::Json;
+use iris_core::Permission;
+use iris_selftest::live::{LiveDns, LiveTls};
+use iris_selftest::target::{CheckTarget, SelfTestOptions, TlsEndpointKind};
+use serde_json::{json, Value};
+
+use crate::auth::AuthUser;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+/// POST /tools/self-test — enumerate the active config and run every check concurrently.
+pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::ToolsRead)?;
+    let svc = s.services()?;
+
+    // Enumerate the active configuration into check targets. The engine owns all network I/O.
+    let vmtas = svc.outbound.list_vmtas().await?;
+    let dkim_domains = svc.dkim.list().await?;
+    let listeners = svc.outbound.list_listeners().await?;
+    let tls_policies = svc.tls.list().await?;
+
+    let egress_ips: Vec<String> = vmtas
+        .iter()
+        .filter(|v| v.enabled)
+        .map(|v| v.ip_address.clone())
+        .collect();
+
+    let mut targets: Vec<CheckTarget> = Vec::new();
+
+    // VMTAs → DNS checks (EHLO A, egress PTR, FCrDNS, MX).
+    for v in vmtas.iter().filter(|v| v.enabled) {
+        targets.push(CheckTarget::Vmta {
+            ehlo_hostname: v.ehlo_domain.clone(),
+            egress_ip: v.ip_address.clone(),
+        });
+    }
+
+    // Enabled DKIM domains → DKIM checks; their domains are also the SPF sending domains.
+    let mut sending_domains: BTreeSet<String> = BTreeSet::new();
+    for d in dkim_domains.iter().filter(|d| d.enabled) {
+        targets.push(CheckTarget::DkimDomain {
+            domain: d.domain.clone(),
+            selector: d.selector.clone(),
+            configured_public_key: d.public_key.clone(),
+        });
+        sending_domains.insert(d.domain.clone());
+    }
+    for domain in sending_domains {
+        targets.push(CheckTarget::SendingDomain {
+            domain,
+            egress_ips: egress_ips.clone(),
+        });
+    }
+
+    // Listeners offering STARTTLS → on-disk certificate checks.
+    for l in listeners.iter().filter(|l| l.enabled && l.tls_enabled) {
+        if l.tls_cert_path.is_empty() {
+            continue;
+        }
+        targets.push(CheckTarget::TlsEndpoint {
+            kind: TlsEndpointKind::ListenerCert,
+            hostname: l.hostname.clone(),
+            cert_path: Some(l.tls_cert_path.clone()),
+            target_domain: None,
+        });
+    }
+
+    // Per-domain egress TLS policies that REQUIRE TLS → live endpoint checks.
+    for p in tls_policies.iter().filter(|p| p.mode == "require") {
+        targets.push(CheckTarget::TlsEndpoint {
+            kind: TlsEndpointKind::EgressRequire,
+            hostname: p.domain.clone(),
+            cert_path: None,
+            target_domain: Some(p.domain.clone()),
+        });
+    }
+
+    let report = iris_selftest::run(
+        targets,
+        SelfTestOptions::default(),
+        Arc::new(LiveDns::from_system()),
+        Arc::new(LiveTls::new()),
+    )
+    .await;
+
+    Ok(Json(json!({ "data": report })))
+}

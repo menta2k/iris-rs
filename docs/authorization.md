@@ -21,6 +21,16 @@ The injection listener (`POST /api/v1/inject`) is the one endpoint not behind a
 session: it authenticates a managed **injection credential** (GreenArrow-compatible)
 instead, rejecting invalid/disabled credentials with 401.
 
+## Tools → Self Test
+
+`POST /api/v1/tools/self-test` (UI: **Tools → Self Test**) runs a read-only,
+system-wide health sweep over the current configuration — DNS (EHLO A/AAAA, egress
+PTR + forward-confirmed reverse DNS, MX), DKIM (published `v=DKIM1` key matches the
+configured key), SPF (`v=spf1` presence/single-record + egress-IP scan), and TLS
+(chain trust, expiry with a near-expiry warning, hostname match) — and returns one
+aggregated report (`healthy` / `warnings` / `failures`). It changes nothing and is
+gated by the `tools:read` permission (granted to `owner`, `operator`, and `viewer`).
+
 ## Audit
 
 Privileged actions (config apply, service control, …) are recorded to the audit

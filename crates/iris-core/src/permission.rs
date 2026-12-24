@@ -43,6 +43,8 @@ pub enum Permission {
     ClusterRead,
     /// Register node identity / write cluster coordination state. Spec 003.
     ClusterWrite,
+    /// Read access to operator diagnostic tools (Tools → Self Test). Spec 006.
+    ToolsRead,
     /// Wildcard: grants everything. Reserved for `owner`.
     All,
 }
@@ -80,6 +82,7 @@ impl Permission {
             Permission::MonitoringWrite => "monitoring:write",
             Permission::ClusterRead => "cluster:read",
             Permission::ClusterWrite => "cluster:write",
+            Permission::ToolsRead => "tools:read",
             Permission::All => "*",
         }
     }
@@ -116,6 +119,7 @@ impl Permission {
             "monitoring:write" => Permission::MonitoringWrite,
             "cluster:read" => Permission::ClusterRead,
             "cluster:write" => Permission::ClusterWrite,
+            "tools:read" => Permission::ToolsRead,
             "*" => Permission::All,
             _ => return None,
         })
@@ -220,6 +224,7 @@ pub fn builtin_role_permissions(name: &str) -> Option<Vec<Permission>> {
             P::MonitoringWrite,
             P::ClusterRead,
             P::ClusterWrite,
+            P::ToolsRead,
         ],
         role::SECURITY_ADMIN => vec![
             P::UserRead,
@@ -250,6 +255,7 @@ pub fn builtin_role_permissions(name: &str) -> Option<Vec<Permission>> {
             P::InjectionRead,
             P::MonitoringRead,
             P::ClusterRead,
+            P::ToolsRead,
         ],
         _ => return None,
     })
