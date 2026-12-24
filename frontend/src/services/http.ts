@@ -53,7 +53,21 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   })
 
   const text = await response.text()
-  const payload: unknown = text.length > 0 ? JSON.parse(text) : null
+
+  // The body is not guaranteed to be JSON: gateways/proxies (HAProxy, nginx) and
+  // the dev server can return an HTML error page on 5xx. Parse defensively so a
+  // non-JSON body surfaces as a clean ApiError, never a raw JSON SyntaxError.
+  let payload: unknown = null
+  if (text.length > 0) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      if (!response.ok) {
+        throw new ApiError(response.status, 'UNKNOWN', `request failed (${response.status})`)
+      }
+      throw new ApiError(response.status, 'MALFORMED_RESPONSE', 'The server returned a non-JSON response.')
+    }
+  }
 
   if (!response.ok) {
     const err = payload as Partial<ApiErrorBody> | null

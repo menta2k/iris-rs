@@ -1,0 +1,26 @@
+[package]
+name = "iris-selftest"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+futures = { workspace = true }
+async-trait = "0.1"
+# Live probes (behind the DnsProbe/TlsProbe traits; unit tests use fakes instead).
+hickory-resolver = { workspace = true }
+# `ring` provider enabled so the crypto provider can be installed explicitly and
+# deterministically (the default aws-lc-rs provider does not always resolve at runtime).
+tokio-rustls = { workspace = true, features = ["ring"] }
+webpki-roots = { workspace = true }
+rustls-pki-types = "1"
+x509-parser = "0.16"
+
+[dev-dependencies]
+tokio = { workspace = true }

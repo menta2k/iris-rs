@@ -186,6 +186,7 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::deliverability::dmarc_domains),
         )
         .route("/domain-check", post(handlers::domain_check::domain_check))
+        .route("/tools/self-test", post(handlers::self_test::self_test))
         // ---- Inbound (US5) ----
         .route(
             "/inbound-routes",

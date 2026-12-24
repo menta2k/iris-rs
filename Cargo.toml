@@ -15,6 +15,7 @@ members = [
     "crates/iris-llm",
     "crates/iris-auth",
     "crates/iris-api",
+    "crates/iris-selftest",
     "crates/iris-workers",
     "crates/iris-testkit",
     "bin/iris",
@@ -40,6 +41,7 @@ iris-monitoring = { path = "crates/iris-monitoring" }
 iris-llm = { path = "crates/iris-llm" }
 iris-auth = { path = "crates/iris-auth" }
 iris-api = { path = "crates/iris-api" }
+iris-selftest = { path = "crates/iris-selftest" }
 iris-workers = { path = "crates/iris-workers" }
 iris-testkit = { path = "crates/iris-testkit" }
 
