@@ -203,6 +203,7 @@ pub struct ConfigReconciler {
     supported_format: i32,
     materializers: Vec<Arc<dyn SecretMaterializer>>,
     adopted_epoch: i64,
+    adopted_checksum: Option<String>,
     last_init_checksum: Option<String>,
 }
 
@@ -223,6 +224,7 @@ impl ConfigReconciler {
             supported_format,
             materializers: Vec::new(),
             adopted_epoch: 0,
+            adopted_checksum: None,
             last_init_checksum: None,
         }
     }
@@ -279,7 +281,9 @@ impl ConfigReconciler {
         let decision = reconcile_decision(
             published.epoch,
             published.policy_format,
+            &published.checksum,
             self.adopted_epoch,
+            self.adopted_checksum.as_deref(),
             self.supported_format,
         );
         match decision {
@@ -376,6 +380,7 @@ impl ConfigReconciler {
 
         self.last_init_checksum = Some(rendered.init_checksum.clone());
         self.adopted_epoch = published.epoch;
+        self.adopted_checksum = Some(published.checksum.clone());
         self.registry
             .set_adopted(
                 &self.node_id,

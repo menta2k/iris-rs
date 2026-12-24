@@ -33,6 +33,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # Shared state (guarded by _LOCK): recorded messages + programmed per-recipient
@@ -42,6 +43,14 @@ _MESSAGES: list[dict] = []
 _BEHAVIORS: dict[str, dict] = {}  # recipient -> {stage, code, message}
 _WEBHOOKS: list[dict] = []  # received webhook POSTs: {headers, body, status}
 _WEBHOOK_FAIL_FIRST = [0]  # mutable cell: fail the next N webhook POSTs with 503
+# Concurrency oracle (cluster connection-cap scenario, spec 005 T037): a high-water
+# mark of simultaneously-open SMTP sessions. With a shared per-source connection
+# limit N, this must stay <= N across ALL nodes; without sharing it would reach N
+# per node. `_HOLD_MS` makes each DATA dwell so connections overlap long enough to
+# observe — otherwise deliveries are too fast to ever be concurrent.
+_ACTIVE = [0]
+_MAX_CONCURRENT = [0]
+_HOLD_MS = [0]
 
 
 def _record(msg: dict) -> None:
@@ -80,6 +89,10 @@ class SmtpSession:
         return data.decode("utf-8", "replace").rstrip("\r\n")
 
     async def run(self) -> None:
+        with _LOCK:
+            _ACTIVE[0] += 1
+            if _ACTIVE[0] > _MAX_CONCURRENT[0]:
+                _MAX_CONCURRENT[0] = _ACTIVE[0]
         await self._send("220 sink.test ESMTP iris-e2e-sink")
         try:
             while True:
@@ -120,6 +133,8 @@ class SmtpSession:
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
+            with _LOCK:
+                _ACTIVE[0] -= 1
             try:
                 self.writer.close()
             except Exception:
@@ -140,8 +155,15 @@ class SmtpSession:
             self.mail_from = None
             self.rcpts = []
             return
+        # Optional dwell so this connection stays open long enough for the
+        # concurrency oracle to observe overlap (connection-cap scenario).
+        with _LOCK:
+            hold_ms = _HOLD_MS[0]
+        if hold_ms > 0:
+            await asyncio.sleep(hold_ms / 1000.0)
         _record(
             {
+                "ts": time.time(),
                 "ehlo": self.ehlo,
                 "peer_ip": self.peer_ip,
                 "mail_from": self.mail_from,
@@ -190,6 +212,17 @@ class _Control(BaseHTTPRequestHandler):
         elif self.path == "/webhooks":
             with _LOCK:
                 self._json(200, list(_WEBHOOKS))
+        elif self.path == "/stats":
+            with _LOCK:
+                self._json(
+                    200,
+                    {
+                        "active": _ACTIVE[0],
+                        "max_concurrent": _MAX_CONCURRENT[0],
+                        "total": len(_MESSAGES),
+                        "hold_ms": _HOLD_MS[0],
+                    },
+                )
         else:
             self._json(404, {"error": "not found"})
 
@@ -229,7 +262,18 @@ class _Control(BaseHTTPRequestHandler):
                 _BEHAVIORS.clear()
                 _WEBHOOKS.clear()
                 _WEBHOOK_FAIL_FIRST[0] = 0
+                _MAX_CONCURRENT[0] = _ACTIVE[0]
+                _HOLD_MS[0] = 0
             self._json(200, {"status": "reset"})
+        elif self.path == "/hold":
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                self._json(400, {"error": "bad json"})
+                return
+            with _LOCK:
+                _HOLD_MS[0] = int(b.get("ms", 0))
+            self._json(200, {"status": "programmed", "hold_ms": _HOLD_MS[0]})
         elif self.path == "/behavior":
             try:
                 b = json.loads(raw or b"{}")

@@ -1,0 +1,42 @@
+# Throughput tuning for the real-kumod cluster e2e (spec 005 US7).
+#
+# Mounted at /etc/iris/iris.yaml on every cluster iris node (the image's default
+# --config path). Only the `throughput` block is set here; everything else comes
+# from the IRIS_* environment overrides in docker-compose.cluster.yml, which are
+# applied on top of this file.
+#
+# The two knobs under test:
+#   cluster_throttles        -> renders `kumo.configure_redis_throttles{cluster=true}`
+#                               so KumoMTA's throttles are backed by the shared Valkey
+#                               cluster: a limit set once is enforced in AGGREGATE
+#                               across all nodes, not N× independently (T037).
+#   max_connections_per_source-> renders `connection_limit = N` on every egress path;
+#                               combined with the shared throttles above, the cap is
+#                               cluster-wide. This is the one throttle iris actually
+#                               renders (iris has no per-domain message-RATE knob), so
+#                               T037 asserts the aggregate CONNECTION cap.
+#   pinned_pools             -> per-message egress-source pinning for these pools, so a
+#                               message keeps one source across retries (T038).
+throughput:
+  cluster_throttles: true
+  max_connections_per_source: 2
+  pinned_pools:
+    - bulk-pool
+
+# Node-identity plane (FR-013): listeners are node-scoped, not shared config, so a
+# relay/submission listener must be declared here (render_for_node binds node.listeners,
+# never the shared /listeners catalog). All three nodes mount this file, so each node's
+# kumod binds 0.0.0.0:587 and relays mail from the docker subnet (10.0.0.0/8 covers the
+# 10.80.0.0/24 default network + its gateway), which is what the injector reaches.
+cluster:
+  identity:
+    listeners:
+      - name: relay
+        kind: submission
+        bind: 0.0.0.0
+        port: 587
+        hostname: smtp.example.com
+        relay_allowlist:
+          - 127.0.0.1/32
+          - 10.0.0.0/8
+        enabled: true

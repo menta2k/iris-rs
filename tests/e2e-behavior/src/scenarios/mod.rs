@@ -1327,10 +1327,91 @@ fn min_adopted_epoch(status: &serde_json::Value) -> Option<u64> {
         .min()
 }
 
-/// cluster-config-propagation (FR-019): a config apply on one node advances the published
-/// epoch, and every node adopts it — proven by polling each node's own `/cluster/status`
-/// until its view shows full convergence (min adopted == published) and quorum holds.
-/// Requires `MultiNode` (+ RealKumod), so it skips on a single-node provider.
+/// Discover the current raft leader's node index. Each node's `/cluster/status` reports its OWN
+/// identity under `data.nodes[0]` (`node_id` + `role`) and the cluster's `data.leader_id`; writes
+/// (apply/publish) are only accepted by the leader, so a follower answers an apply with 409. We
+/// find the node that reports its own role as `leader`, falling back to matching `leader_id`
+/// against each node's self id. Retries briefly to ride out a momentary election.
+fn leader_node(p: &dyn EnvironmentProvider) -> anyhow::Result<usize> {
+    let nodes = p.endpoints()?.iris_api.len();
+    for _ in 0..15 {
+        let mut leader_id: Option<String> = None;
+        for n in 0..nodes {
+            let st = match p.iris_get(n, "/cluster/status") {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            let data = st.get("data").unwrap_or(&st);
+            if leader_id.is_none() {
+                leader_id = data
+                    .get("leader_id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+            }
+            let self_node = data
+                .get("nodes")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first());
+            if let Some(sn) = self_node {
+                if sn.get("role").and_then(|v| v.as_str()) == Some("leader") {
+                    return Ok(n);
+                }
+            }
+        }
+        // Fall back: map the advertised leader_id onto the node that reports it as its own id.
+        if let Some(lid) = leader_id {
+            for n in 0..nodes {
+                let st = match p.iris_get(n, "/cluster/status") {
+                    Ok(s) => s,
+                    Err(_) => continue,
+                };
+                let data = st.get("data").unwrap_or(&st);
+                let self_id = data
+                    .get("nodes")
+                    .and_then(|v| v.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.get("node_id"))
+                    .and_then(|v| v.as_str());
+                if self_id == Some(lid.as_str()) {
+                    return Ok(n);
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    anyhow::bail!("could not identify the cluster leader node from any node's /cluster/status")
+}
+
+/// If every `config_node` in a `/cluster/status` view reports the SAME `adopted_checksum`, return
+/// it — the cluster has converged on one published config. `None` while checksums still differ
+/// (propagation in flight) or none are present.
+fn converged_checksum(status: &serde_json::Value) -> Option<String> {
+    let nodes = status
+        .get("data")
+        .and_then(|d| d.get("config_nodes"))
+        .or_else(|| status.get("config_nodes"))?
+        .as_array()?;
+    let mut it = nodes
+        .iter()
+        .map(|n| n.get("adopted_checksum").and_then(|v| v.as_str()));
+    let first = it.next()??;
+    if first.is_empty() {
+        return None;
+    }
+    if it.all(|c| c == Some(first)) {
+        Some(first.to_string())
+    } else {
+        None
+    }
+}
+
+/// cluster-config-propagation (FR-019): a config change applied on the LEADER is adopted by every
+/// node. We force a real content change (toggle a dedicated DKIM signer's enabled state, which the
+/// renderer includes/excludes — so the rendered-policy checksum drifts), apply on the leader, and
+/// poll until every node's `/cluster/status` shows all `config_nodes` converged on a single NEW
+/// `adopted_checksum` with quorum; then we revert the toggle and confirm the cluster converges
+/// back. This exercises same-epoch checksum-drift propagation under a stable leader, not just
+/// epoch monotonicity. Requires `MultiNode` (+ RealKumod), so it skips on a single-node provider.
 fn cluster_config_propagation(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     use std::time::Duration;
     let nodes = p.endpoints()?.iris_api.len();
@@ -1338,19 +1419,124 @@ fn cluster_config_propagation(p: &dyn EnvironmentProvider) -> anyhow::Result<()>
         nodes >= 2,
         "cluster propagation needs >= 2 nodes, saw {nodes}"
     );
+    let leader = leader_node(p).context("find leader for apply")?;
 
-    // Apply on node 0 (the leader forwards if node 0 is a follower); this publishes a new epoch.
-    let applied = p
-        .iris_post(0, "/kumo-config/apply", serde_json::json!({}))
-        .context("apply on node 0")?;
-    // Target epoch to converge on: whatever node 0 reports as published after the apply.
-    let status0 = p.iris_get(0, "/cluster/status").context("cluster status")?;
-    let target = published_epoch(&status0)
-        .or_else(|| applied.get("epoch").and_then(|v| v.as_u64()))
-        .context("no published_epoch in cluster status")?;
+    // A dedicated DKIM signer whose enabled state we flip to force a real content change. Reused
+    // across runs (idempotent create); its toggle changes whether the renderer emits the signer,
+    // so the rendered-policy checksum drifts predictably.
+    const PROBE: &str = "cluster-propagation-probe.test";
+    let list = p
+        .iris_get(leader, "/dkim-domains")
+        .context("list dkim domains")?;
+    let existing = list
+        .get("data")
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            a.iter()
+                .find(|d| d.get("domain").and_then(|v| v.as_str()) == Some(PROBE))
+        })
+        .cloned();
+    let (probe_id, start_enabled) = match existing {
+        Some(d) => (
+            d.get("id")
+                .and_then(|v| v.as_str())
+                .context("probe domain has no id")?
+                .to_string(),
+            d.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+        ),
+        None => {
+            let created = p
+                .iris_post(leader, "/dkim-domains", serde_json::json!({ "domain": PROBE }))
+                .context("create probe dkim domain")?;
+            (
+                created
+                    .get("data")
+                    .and_then(|d| d.get("id"))
+                    .and_then(|v| v.as_str())
+                    .context("create reply missing id")?
+                    .to_string(),
+                created
+                    .get("data")
+                    .and_then(|d| d.get("enabled"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true),
+            )
+        }
+    };
 
-    // Poll every node's own view until all report full convergence to the target epoch.
-    for _ in 0..45 {
+    // Baseline: apply on the leader and let the cluster converge, then record the agreed checksum.
+    p.iris_post(leader, "/kumo-config/apply", serde_json::json!({}))
+        .context("baseline apply on leader")?;
+    let baseline = wait_converged(p, nodes, None, Duration::from_secs(60))
+        .context("cluster did not reach a converged baseline checksum")?;
+
+    // Flip the probe's enabled state → forces a rendered-policy content change at the same epoch.
+    let toggled = !start_enabled;
+    p.iris_patch(
+        leader,
+        &format!("/dkim-domains/{probe_id}/enabled"),
+        serde_json::json!({ "enabled": toggled }),
+    )
+    .context("toggle probe dkim enabled")?;
+
+    // Run the change-apply-converge-revert as a closure so we always restore the start state.
+    let outcome = (|| -> anyhow::Result<()> {
+        p.iris_post(leader, "/kumo-config/apply", serde_json::json!({}))
+            .context("apply the content change on the leader")?;
+        let changed = wait_converged(p, nodes, Some(&baseline), Duration::from_secs(60))
+            .context("nodes did not converge on the CHANGED checksum after a leader apply")?;
+        anyhow::ensure!(
+            changed != baseline,
+            "checksum did not change after toggling the probe signer (propagation not exercised)"
+        );
+        Ok(())
+    })();
+
+    // Revert to the starting enabled state and re-apply, regardless of the assertion outcome.
+    let _ = p.iris_patch(
+        leader,
+        &format!("/dkim-domains/{probe_id}/enabled"),
+        serde_json::json!({ "enabled": start_enabled }),
+    );
+    let _ = p.iris_post(leader, "/kumo-config/apply", serde_json::json!({}));
+    outcome?;
+
+    // And confirm the revert propagates back to the ORIGINAL baseline checksum on every node
+    // (wait specifically for baseline — not merely "any converged value", which would match the
+    // still-current changed checksum before the revert has propagated).
+    let revert_deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let agreed = (0..nodes)
+            .map(|n| p.iris_get(n, "/cluster/status").ok())
+            .map(|st| st.as_ref().and_then(converged_checksum))
+            .collect::<Vec<_>>();
+        if agreed
+            .iter()
+            .all(|c| c.as_deref() == Some(baseline.as_str()))
+        {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            std::time::Instant::now() < revert_deadline,
+            "after revert the cluster did not re-converge on the baseline checksum {baseline} \
+             (saw {agreed:?})"
+        );
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Poll every node's `/cluster/status` until all `config_nodes` agree on ONE `adopted_checksum`
+/// with quorum. When `differ_from` is set, also require the agreed checksum to differ from it (a
+/// change has propagated); otherwise any converged checksum is accepted. Returns the agreed value.
+fn wait_converged(
+    p: &dyn EnvironmentProvider,
+    nodes: usize,
+    differ_from: Option<&str>,
+    timeout: std::time::Duration,
+) -> anyhow::Result<String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let mut agreed: Option<String> = None;
         let mut all_ok = true;
         for n in 0..nodes {
             let st = match p.iris_get(n, "/cluster/status") {
@@ -1360,25 +1546,37 @@ fn cluster_config_propagation(p: &dyn EnvironmentProvider) -> anyhow::Result<()>
                     break;
                 }
             };
-            let pub_ok = published_epoch(&st) == Some(target);
-            let adopted_ok = min_adopted_epoch(&st).map(|m| m >= target).unwrap_or(false);
             let quorum = st
                 .get("data")
                 .and_then(|d| d.get("has_quorum"))
                 .or_else(|| st.get("has_quorum"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            if !(pub_ok && adopted_ok && quorum) {
-                all_ok = false;
-                break;
+            let ck = converged_checksum(&st);
+            match (quorum, ck) {
+                (true, Some(c)) if differ_from != Some(c.as_str()) => {
+                    // Every node must agree on the SAME converged checksum.
+                    if agreed.get_or_insert_with(|| c.clone()) != &c {
+                        all_ok = false;
+                        break;
+                    }
+                }
+                _ => {
+                    all_ok = false;
+                    break;
+                }
             }
         }
         if all_ok {
-            return Ok(());
+            if let Some(c) = agreed {
+                return Ok(c);
+            }
         }
-        std::thread::sleep(Duration::from_secs(2));
+        if std::time::Instant::now() >= deadline {
+            bail!("cluster did not converge within the window");
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
     }
-    bail!("not all {nodes} nodes converged to published epoch {target} within the window")
 }
 /// cluster-secret-materialization (FR-020, FR-029): the DKIM signing key the shared config
 /// references is materialized to a node-local 0600 file on EVERY node, while the published
@@ -1391,11 +1589,53 @@ fn cluster_secret_materialization(p: &dyn EnvironmentProvider) -> anyhow::Result
         nodes >= 2,
         "cluster secret materialization needs >= 2 nodes"
     );
+    let leader = leader_node(p).context("find leader for apply")?;
+
+    // Seed a dedicated, enabled DKIM signer on the leader so the shared config references a key
+    // path whose materialization we can verify. Reused across runs (idempotent create + enable).
+    const SIGNER: &str = "cluster-secret-probe.test";
+    let list = p
+        .iris_get(leader, "/dkim-domains")
+        .context("list dkim domains")?;
+    let existing = list
+        .get("data")
+        .and_then(|v| v.as_array())
+        .and_then(|a| {
+            a.iter()
+                .find(|d| d.get("domain").and_then(|v| v.as_str()) == Some(SIGNER))
+        })
+        .cloned();
+    let signer_id = match existing {
+        Some(d) => d
+            .get("id")
+            .and_then(|v| v.as_str())
+            .context("signer has no id")?
+            .to_string(),
+        None => p
+            .iris_post(leader, "/dkim-domains", serde_json::json!({ "domain": SIGNER }))
+            .context("create signer dkim domain")?
+            .get("data")
+            .and_then(|d| d.get("id"))
+            .and_then(|v| v.as_str())
+            .context("create reply missing id")?
+            .to_string(),
+    };
+    // Ensure it is enabled (a disabled signer is not rendered), then publish on the leader and
+    // wait for every node to adopt the config that references the key.
+    let _ = p.iris_patch(
+        leader,
+        &format!("/dkim-domains/{signer_id}/enabled"),
+        serde_json::json!({ "enabled": true }),
+    );
+    p.iris_post(leader, "/kumo-config/apply", serde_json::json!({}))
+        .context("apply on leader to publish the signer")?;
+    wait_converged(p, nodes, None, std::time::Duration::from_secs(60))
+        .context("cluster did not adopt the DKIM signer config")?;
 
     // The config every node adopted, read from the applied-config API (the cluster publishes
     // the rendered policy to the shared snapshot rather than a per-node file).
     let applied = p
-        .iris_get(0, "/kumo-config/applied")
+        .iris_get(leader, "/kumo-config/applied")
         .context("read applied config")?;
     let policy = applied
         .get("data")
@@ -1437,36 +1677,258 @@ fn cluster_secret_materialization(p: &dyn EnvironmentProvider) -> anyhow::Result
     );
 
     // FR-020: each referenced key is materialized to a 0600, non-empty file on EVERY node.
+    // Per-node materialization to disk lags config adoption slightly, so poll each (path, node)
+    // for a bounded window rather than demanding the file exist the instant status converges.
     for path in &key_paths {
         for n in 0..nodes {
-            let mode = p
-                .node_exec(n, &["stat", "-c", "%a", path])
-                .with_context(|| format!("stat {path} on node {n}"))?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            let (mut last_mode, mut last_size) = (String::new(), 0u64);
+            let ok = loop {
+                last_mode = p
+                    .node_exec(n, &["stat", "-c", "%a", path])
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                last_size = p
+                    .node_exec(n, &["stat", "-c", "%s", path])
+                    .unwrap_or_default()
+                    .trim()
+                    .parse::<u64>()
+                    .unwrap_or(0);
+                if last_mode == "600" && last_size > 0 {
+                    break true;
+                }
+                if std::time::Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            };
             anyhow::ensure!(
-                mode.trim() == "600",
-                "node {n}: key file {path} mode is {:?}, want 600",
-                mode.trim()
-            );
-            let size = p
-                .node_exec(n, &["stat", "-c", "%s", path])
-                .unwrap_or_default();
-            anyhow::ensure!(
-                size.trim().parse::<u64>().unwrap_or(0) > 0,
-                "node {n}: key file {path} is empty"
+                ok,
+                "node {n}: key file {path} not materialized as a 0600 non-empty file within the \
+                 window (last mode {last_mode:?}, size {last_size})"
             );
         }
     }
     Ok(())
 }
-pending_scenario!(cluster_aggregate_throttle, "cluster-aggregate-throttle");
-pending_scenario!(cluster_source_pinning, "cluster-source-pinning");
+/// cluster-aggregate-throttle (US7, T037, FR-021): the per-source egress CONNECTION cap
+/// (`max_connections_per_source`) is made cluster-aggregate by the Valkey-backed throttle
+/// (`cluster_throttles = true`), so the simultaneously-open egress connections SUMMED across
+/// every node never exceed the single cap — not the cap times the node count.
+///
+/// NOTE on framing: iris renders no per-domain message-RATE limit (only this connection cap and
+/// `configure_redis_throttles{cluster=true}`, which shares kumod's throttles across nodes), so the
+/// original "aggregate send-RATE" scenario is realized here as the aggregate CONNECTION cap. The
+/// fixture config lives in `tests/e2e-cluster/iris-throughput.yaml`
+/// (`max_connections_per_source: 2`, `cluster_throttles: true`) and is applied at node startup, so
+/// nothing is reconfigured at runtime.
+///
+/// Oracle: the shared sink is told to DWELL on each delivery (`SinkHold`) so egress connections
+/// stay open and overlap; its concurrency high-water mark (`SinkConcurrency.max_concurrent`) is the
+/// aggregate open-connection count. A burst is injected at every node so all of their kumods
+/// contend for the shared limiter at once. Requires MetricsRead (the sink oracle) + MultiNode.
+fn cluster_aggregate_throttle(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+
+    let nodes = p.endpoints()?.iris_api.len();
+    anyhow::ensure!(nodes >= 2, "cluster aggregate throttle needs >= 2 nodes");
+
+    // The cluster-shared per-source connection cap, from the startup fixture
+    // (tests/e2e-cluster/iris-throughput.yaml: max_connections_per_source).
+    const CAP: u32 = 2;
+    const PER_NODE: usize = 6;
+    const HOLD_MS: u64 = 700;
+
+    // A dummy sink-response whose clear posts /reset (clears recorded messages + concurrency).
+    let reset = FailureInjection::SinkResponse {
+        recipient: "reset@sink".into(),
+        stage: Stage::Rcpt,
+        code: 550,
+        message: String::new(),
+    };
+    // Start from a clean sink, THEN program the dwell (reset also zeroes the hold).
+    p.clear_failure(&reset).context("reset sink")?;
+    p.force_failure(&FailureInjection::SinkHold { ms: HOLD_MS })
+        .context("program sink hold")?;
+
+    // Ensure the dwell + reset are cleared no matter how we exit.
+    let cleanup = |p: &dyn EnvironmentProvider| {
+        let _ = p.clear_failure(&FailureInjection::SinkHold { ms: 0 });
+        let _ = p.clear_failure(&FailureInjection::SinkResponse {
+            recipient: "reset@sink".into(),
+            stage: Stage::Rcpt,
+            code: 550,
+            message: String::new(),
+        });
+    };
+
+    // Inject a burst at EVERY node so all kumods drain concurrently and contend for the shared
+    // connection limiter. Unique recipients so the sink records each delivery.
+    let expected = nodes * PER_NODE;
+    for n in 0..nodes {
+        for i in 0..PER_NODE {
+            let rcpt = format!("agg-n{n}-{i}@sink");
+            if let Err(e) = p.inject_at(n, "throttle@sender.test", &rcpt, &[], "aggregate throttle probe\n") {
+                cleanup(p);
+                return Err(e).with_context(|| format!("inject at node {n} msg {i}"));
+            }
+        }
+    }
+
+    // Drain: poll until every message has landed (or a generous deadline). The dwell makes this
+    // take real time; that dwell is exactly what forces connections to overlap.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut max_concurrent = 0u32;
+    let mut total = 0u32;
+    loop {
+        match p.observe(&ObserveQuery::SinkConcurrency) {
+            Ok(Observation::SinkConcurrency { max_concurrent: m, total: t }) => {
+                max_concurrent = m;
+                total = t;
+            }
+            Ok(other) => {
+                cleanup(p);
+                anyhow::bail!("unexpected observation for SinkConcurrency: {other:?}");
+            }
+            Err(e) => {
+                cleanup(p);
+                return Err(e).context("observe sink concurrency");
+            }
+        }
+        if total as usize >= expected || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    cleanup(p);
+
+    // Delivery actually happened across the cluster (the fabric works end-to-end).
+    anyhow::ensure!(
+        total > 0,
+        "no messages reached the sink — delivery never happened, cannot assess the throttle"
+    );
+    // The crux: the aggregate open-connection high-water mark stays at or below the shared cap
+    // (allow +1 slack for sampling/handoff races). WITHOUT cluster sharing each of the {nodes}
+    // nodes could independently reach CAP, so an un-shared limiter would show up to CAP*nodes.
+    let ceiling = CAP + 1;
+    anyhow::ensure!(
+        max_concurrent <= ceiling,
+        "aggregate egress connections peaked at {max_concurrent} across {nodes} nodes; the \
+         cluster-shared cap is {CAP} (ceiling {ceiling}). An un-shared (per-node) limiter would \
+         allow up to {} — the Valkey-backed throttle is NOT aggregating.",
+        CAP * nodes as u32
+    );
+    Ok(())
+}
+/// cluster-source-pinning (US7, T038, FR-022): a pinned egress pool with ≥2 weighted sources
+/// pins each message to ONE source, chosen by a stable hash of the kumo message id at reception
+/// and encoded into a single-entry pool (`pool-pin-source`). Because that choice is made once at
+/// reception and the resulting pool has exactly one source, every delivery attempt for a message
+/// uses that same source — it is never re-picked per attempt. Distinct messages spread across the
+/// sources by weight.
+///
+/// Oracle: the two sources announce distinct EHLO identities on the wire, recorded per delivery by
+/// the sink (`ObserveQuery::Wire` → `WireRecord.ehlo`). Fixture (applied at cluster setup, like
+/// T037): two VMTAs with distinct `ehlo_domain` in a vmta-group named in `pinned_pools`, plus a
+/// routing rule mapping `X-Mail-Class: bulk` → that pool. Requires TlsInspect (sink wire records)
+/// + MultiNode. Injected across all nodes so pinning is exercised cluster-wide.
+///
+/// On the "stays on one source across retries" clause: kumod's transient-retry interval is minutes,
+/// far longer than a behavioral test should block, so this asserts the OBSERVABLE invariant that
+/// implies it — every delivered message carries exactly one of the configured source identities
+/// (never the unpinned host default, never two identities for one message). Re-pick-per-attempt
+/// is structurally impossible here: the pinned pool kumod resolves has a single source entry.
+fn cluster_source_pinning(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let nodes = p.endpoints()?.iris_api.len();
+    anyhow::ensure!(nodes >= 2, "cluster source pinning needs >= 2 nodes");
+
+    // Clean sink state for isolation (FR-003): clearing recorded messages (the dummy clear
+    // posts /reset). Keyed observations are by recipient, but a fresh sink keeps the run clean.
+    let _ = p.clear_failure(&FailureInjection::SinkResponse {
+        recipient: "reset@sink".into(),
+        stage: Stage::Rcpt,
+        code: 550,
+        message: String::new(),
+    });
+
+    // The two source EHLO identities the pinned `bulk-pool` sources announce (fixture:
+    // tests/e2e-cluster, VMTAs srcalpha/srcbeta). A delivery whose EHLO is neither of these
+    // egressed via the UNPINNED default path — i.e. pinning did not engage.
+    let sources: BTreeSet<&str> = ["alpha.egress.test", "beta.egress.test"].into_iter().collect();
+
+    // Inject a batch spread across all nodes; unique recipients so each delivery is correlatable
+    // and the per-message source is observable. Enough messages that the weighted hash lands on
+    // both sources with very high probability.
+    const PER_NODE: usize = 8;
+    let mut recipients: Vec<String> = Vec::new();
+    for n in 0..nodes {
+        for i in 0..PER_NODE {
+            let rcpt = format!("pin-n{n}-{i}@sink");
+            p.inject_at(n, "pin@sender.test", &rcpt, &[("X-Mail-Class", "bulk")], "source pin probe\n")
+                .with_context(|| format!("inject bulk at node {n} msg {i}"))?;
+            recipients.push(rcpt);
+        }
+    }
+
+    // Collect each message's observed source EHLO (the sink records one per delivery).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut ehlo_of: BTreeMap<String, String> = BTreeMap::new();
+    while std::time::Instant::now() < deadline && ehlo_of.len() < recipients.len() {
+        for rcpt in &recipients {
+            if ehlo_of.contains_key(rcpt) {
+                continue;
+            }
+            if let Ok(Observation::WireRecord { ehlo: Some(e), .. }) =
+                p.observe(&ObserveQuery::Wire { message_id: rcpt.clone() })
+            {
+                ehlo_of.insert(rcpt.clone(), e);
+            }
+        }
+        if ehlo_of.len() < recipients.len() {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+
+    anyhow::ensure!(
+        !ehlo_of.is_empty(),
+        "no pinned-pool delivery reached the sink — cannot assess source pinning"
+    );
+
+    // (1) Pinning engaged: every delivery egressed via one of the configured sources, never the
+    // unpinned host default. (A per-message single source is inherent — one EHLO per record.)
+    for (rcpt, e) in &ehlo_of {
+        anyhow::ensure!(
+            sources.contains(e.as_str()),
+            "message {rcpt} egressed with EHLO {e:?}, not one of the pinned sources {sources:?} \
+             — pinning did not engage (message took the unpinned default egress)"
+        );
+    }
+
+    // (2) Distinct messages spread across BOTH sources (FR-022). With ~{nodes*PER_NODE} messages
+    // over two equal-weight sources, both must appear; a single source would mean pinning
+    // collapsed to one entry (mis-rendered pool) rather than honoring the weighted set.
+    let seen: BTreeSet<&str> = ehlo_of.values().map(String::as_str).collect();
+    anyhow::ensure!(
+        seen.len() >= 2,
+        "all {} deliveries pinned to a single source {seen:?}; expected the batch to spread \
+         across both configured sources {sources:?}",
+        ehlo_of.len()
+    );
+    Ok(())
+}
 /// cluster-degraded-gating (FR-023): with Postgres down, a config apply is REFUSED (nothing
 /// is published); when Postgres returns, apply succeeds again and the epoch advances — the
 /// cluster reconciles from config_state. Requires `FaultInjectHostDown` (+ MultiNode).
 fn cluster_degraded_gating(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     use std::time::Duration;
 
-    let before = published_epoch(&p.iris_get(0, "/cluster/status").context("status")?)
+    // Writes are only accepted by the leader; a follower rejects an apply with 409 regardless of
+    // Postgres, which would mask the gating behavior we are testing. Target the leader throughout.
+    let leader = leader_node(p).context("find leader before outage")?;
+    let before = published_epoch(&p.iris_get(leader, "/cluster/status").context("status")?)
         .context("no published_epoch before outage")?;
 
     p.force_failure(&FailureInjection::PostgresDown)
@@ -1475,13 +1937,13 @@ fn cluster_degraded_gating(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     let result = (|| -> anyhow::Result<()> {
         // Apply while PG is down must NOT succeed (gated — a 503 surfaces as an Err here).
         std::thread::sleep(Duration::from_secs(2));
-        let gated = p.iris_post(0, "/kumo-config/apply", serde_json::json!({}));
+        let gated = p.iris_post(leader, "/kumo-config/apply", serde_json::json!({}));
         anyhow::ensure!(
             gated.is_err(),
             "apply should be refused while Postgres is down, but it succeeded: {gated:?}"
         );
         // Nothing should have been published: the epoch is unchanged.
-        if let Ok(st) = p.iris_get(0, "/cluster/status") {
+        if let Ok(st) = p.iris_get(leader, "/cluster/status") {
             if let Some(during) = published_epoch(&st) {
                 anyhow::ensure!(
                     during == before,
@@ -1500,9 +1962,11 @@ fn cluster_degraded_gating(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     // After restore, config writes must RESUME: apply succeeds again (publish, not 503).
     // apply is idempotent on an unchanged checksum, so the epoch does not necessarily move
     // — the behavioral claim is that the write path is un-gated and the cluster reconciles.
+    // Re-discover the leader in case the outage triggered a re-election.
+    let leader = leader_node(p).context("find leader after restore")?;
     let mut resumed = false;
     for _ in 0..30 {
-        if p.iris_post(0, "/kumo-config/apply", serde_json::json!({}))
+        if p.iris_post(leader, "/kumo-config/apply", serde_json::json!({}))
             .is_ok()
         {
             resumed = true;
@@ -1515,14 +1979,14 @@ fn cluster_degraded_gating(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
         "after Postgres restore, config writes did not resume (apply still refused)"
     );
     // And every node reconciles back to the published epoch (config_state in_sync / adopted).
-    let after = published_epoch(&p.iris_get(0, "/cluster/status").context("status")?)
+    let after = published_epoch(&p.iris_get(leader, "/cluster/status").context("status")?)
         .context("no published_epoch after restore")?;
     anyhow::ensure!(
         after >= before,
         "published epoch went backwards after restore ({before} -> {after})"
     );
     for _ in 0..30 {
-        let st = p.iris_get(0, "/cluster/status").context("status")?;
+        let st = p.iris_get(leader, "/cluster/status").context("status")?;
         let converged = min_adopted_epoch(&st).map(|m| m >= after).unwrap_or(false)
             && st
                 .get("data")

@@ -34,6 +34,9 @@ pub struct ComposeProvider {
     project: String,
     kumod_service: String,
     endpoints: Endpoints,
+    /// Per-node SMTP submission endpoints (`host:port`), one per iris/kumod node. Single-node
+    /// stacks hold one entry (== `endpoints.smtp_inject`); the cluster holds three.
+    smtp_nodes: Vec<String>,
     sink_url: String,
     rspamd_ctrl: String,
     admin_user: String,
@@ -75,6 +78,22 @@ impl ComposeProvider {
         let api_csv = env_or("E2E_IRIS_API", default_api);
         let iris_api: Vec<String> = api_csv.split(',').map(|s| s.trim().to_string()).collect();
 
+        // Per-node SMTP submission endpoints + the sink's control URL differ by stack: the
+        // mail stack publishes one kumod on :2525 with the sink control on :8025; the cluster
+        // publishes kumod-1/2/3 on :2591/2592/2593 with the sink control on :8096.
+        let (default_smtp_nodes, default_sink) = match pass {
+            Pass::Standalone => ("127.0.0.1:2525", "http://127.0.0.1:8025"),
+            Pass::Cluster => (
+                "127.0.0.1:2591,127.0.0.1:2592,127.0.0.1:2593",
+                "http://127.0.0.1:8096",
+            ),
+        };
+        let smtp_nodes: Vec<String> = env_or("E2E_SMTP_NODES", default_smtp_nodes)
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
         // Capabilities reflect what each stack actually exposes.
         let mut caps = CapabilitySet::new()
             .with(Capability::RealKumod)
@@ -93,14 +112,17 @@ impl ComposeProvider {
                 .with(Capability::WebhookReceiver); // sink's /webhook endpoint captures POSTs
         }
         if pass == Pass::Cluster {
-            // The 3-node cluster runs stub kumod: iris applies + propagates config and
-            // materializes secrets, but there is no real SMTP delivery, so wire-level caps
-            // (TlsInspect/Maildir/Webhook/Rspamd) are NOT advertised — the two cluster
-            // scenarios that need on-the-wire behaviour (aggregate-throttle, source-pinning)
-            // therefore skip here and require a real-kumod cluster.
+            // The 3-node cluster runs a REAL kumod per node (one submission listener each,
+            // all delivering to the shared sink), with cluster-shared Valkey-backed throttles.
+            // It advertises the multi-node + fault caps plus the two wire caps the US7 cluster
+            // scenarios need: MetricsRead (the sink's concurrency oracle for the aggregate
+            // connection cap, T037) and TlsInspect (the sink's per-message EHLO/source records,
+            // the egress-source oracle for source pinning, T038).
             caps = caps
                 .with(Capability::MultiNode)
-                .with(Capability::FaultInjectHostDown);
+                .with(Capability::FaultInjectHostDown)
+                .with(Capability::MetricsRead)
+                .with(Capability::TlsInspect);
         }
         // VERP is opt-in: only advertise it when the stack was brought up with it enabled
         // (IRIS_VERP_* env on the iris container), signalled to the harness via E2E_VERP.
@@ -145,10 +167,11 @@ impl ComposeProvider {
             kumod_service: env_or("E2E_KUMOD_SERVICE", default_kumod),
             endpoints: Endpoints {
                 iris_api,
-                smtp_inject: env_or("E2E_SMTP_INJECT", "127.0.0.1:2525"),
+                smtp_inject: env_or("E2E_SMTP_INJECT", &smtp_nodes[0]),
                 http_inject: std::env::var("E2E_HTTP_INJECT").ok(),
             },
-            sink_url: env_or("E2E_SINK_URL", "http://127.0.0.1:8025"),
+            smtp_nodes,
+            sink_url: env_or("E2E_SINK_URL", default_sink),
             rspamd_ctrl: env_or("E2E_RSPAMD_CTRL", "http://127.0.0.1:11333"),
             admin_user: env_or("E2E_ADMIN_USER", "admin@example.com"),
             admin_pass: env_or("E2E_ADMIN_PASS", "change-me-now"),
@@ -289,23 +312,50 @@ impl ComposeProvider {
         })
     }
 
+    /// Program the sink to dwell `ms` before accepting each message (0 clears). Drives the
+    /// aggregate connection-cap oracle (T037): the dwell keeps egress connections overlapping.
+    fn sink_hold(&self, ms: u64) -> Result<(), ProviderError> {
+        let url = format!("{}/hold", self.sink_url);
+        let http = self.http.clone();
+        let payload = serde_json::json!({ "ms": ms });
+        self.rt.block_on(async move {
+            http.post(url)
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| ProviderError::Environment(e.to_string()))?;
+            Ok::<(), ProviderError>(())
+        })
+    }
+
+    /// Read the sink's concurrency high-water mark + total deliveries (`GET /stats`).
+    fn sink_stats(&self) -> Result<(u32, u32), ProviderError> {
+        let url = format!("{}/stats", self.sink_url);
+        let http = self.http.clone();
+        self.rt.block_on(async move {
+            let v: serde_json::Value = http
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| ProviderError::Observation(e.to_string()))?
+                .json()
+                .await
+                .map_err(|e| ProviderError::Observation(e.to_string()))?;
+            let max = v.get("max_concurrent").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+            let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+            Ok((max, total))
+        })
+    }
+
     /// Minimal SMTP submission over a plain TCP connection (real traffic to kumod :2525).
     fn smtp_submit(
         &self,
+        addr: &str,
         from: &str,
         to: &str,
         headers: &[(&str, &str)],
         body: &str,
     ) -> Result<(), ProviderError> {
-        let stream = TcpStream::connect(&self.endpoints.smtp_inject)
-            .map_err(|e| ProviderError::Environment(format!("smtp connect: {e}")))?;
-        stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
-        let mut writer = stream
-            .try_clone()
-            .map_err(|e| ProviderError::Environment(e.to_string()))?;
-        let mut reader = BufReader::new(stream);
-
-        let mut line = String::new();
         let expect = |reader: &mut BufReader<TcpStream>,
                       buf: &mut String|
          -> Result<String, ProviderError> {
@@ -321,24 +371,91 @@ impl ComposeProvider {
                 .map_err(|e| ProviderError::Environment(format!("smtp write: {e}")))
         };
 
-        expect(&mut reader, &mut line)?; // 220 banner
+        // A multi-line SMTP reply keeps `<code>-...` on every line but the last, which uses
+        // `<code> ...`. Draining continuations keeps the dialogue in lock-step — otherwise the
+        // client runs N lines behind and sends the DATA body before the real 354, so the server
+        // parses the body as commands and silently drops the message.
+        let expect_full = |reader: &mut BufReader<TcpStream>,
+                           buf: &mut String|
+         -> Result<String, ProviderError> {
+            loop {
+                let l = expect(reader, buf)?;
+                // Continuation line: 3 digits then '-'. Final line: 3 digits then ' ' (or short).
+                let is_continuation = l.len() >= 4 && l.as_bytes()[3] == b'-';
+                if !is_continuation {
+                    return Ok(l);
+                }
+            }
+        };
+
+        // Fail loudly on a non-2xx/3xx reply instead of silently returning Ok (a swallowed
+        // relay/greylist rejection is why "nothing reached the sink" with no other clue).
+        let want = |l: &str, ok: &[u8], step: &str| -> Result<(), ProviderError> {
+            if l.len() >= 1 && ok.contains(&l.as_bytes()[0]) {
+                Ok(())
+            } else {
+                Err(ProviderError::Environment(format!(
+                    "smtp {step} rejected: {l}"
+                )))
+            }
+        };
+
+        // Connect and read the 220 banner, retrying for a bounded window. In a live cluster an
+        // apply by another scenario reloads kumod, briefly refusing connections or withholding the
+        // banner; retrying keeps injection isolated from those windows (FR-003) instead of failing
+        // a test for a neighbor's reload.
+        let mut line = String::new();
+        let connect_deadline = std::time::Instant::now() + Duration::from_secs(25);
+        let (mut reader, mut writer) = loop {
+            let attempt = (|| -> Result<(BufReader<TcpStream>, TcpStream), ProviderError> {
+                let stream = TcpStream::connect(addr)
+                    .map_err(|e| ProviderError::Environment(format!("smtp connect: {e}")))?;
+                stream.set_read_timeout(Some(Duration::from_secs(15))).ok();
+                let writer = stream
+                    .try_clone()
+                    .map_err(|e| ProviderError::Environment(e.to_string()))?;
+                let mut reader = BufReader::new(stream);
+                let banner = expect_full(&mut reader, &mut line)?;
+                want(&banner, b"2", "banner")?;
+                Ok((reader, writer))
+            })();
+            match attempt {
+                Ok(pair) => break pair,
+                Err(e) => {
+                    if std::time::Instant::now() >= connect_deadline {
+                        return Err(ProviderError::Environment(format!(
+                            "smtp listener at {addr} not ready within window (last: {e})"
+                        )));
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+        };
         send(&mut writer, "EHLO e2e-behavior.test")?;
-        expect(&mut reader, &mut line)?;
+        let l = expect_full(&mut reader, &mut line)?; // multi-line 250 capabilities
+        want(&l, b"2", "EHLO")?;
         send(&mut writer, &format!("MAIL FROM:<{from}>"))?;
-        expect(&mut reader, &mut line)?;
+        let l = expect_full(&mut reader, &mut line)?;
+        want(&l, b"2", "MAIL FROM")?;
         send(&mut writer, &format!("RCPT TO:<{to}>"))?;
-        expect(&mut reader, &mut line)?;
+        let l = expect_full(&mut reader, &mut line)?;
+        want(&l, b"2", "RCPT TO")?;
         send(&mut writer, "DATA")?;
-        expect(&mut reader, &mut line)?;
+        let l = expect_full(&mut reader, &mut line)?; // 354 — must arrive before we send the body
+        want(&l, b"3", "DATA")?;
         let mut hdrs = format!("From: <{from}>\r\nTo: <{to}>\r\nSubject: e2e\r\n");
         for (k, v) in headers {
             hdrs.push_str(&format!("{k}: {v}\r\n"));
         }
-        let data = format!("{hdrs}\r\n{}\r\n.", body.replace("\r\n.", "\r\n.."));
+        // kumod rejects bare-LF data (552 must use CRLF), so normalize every newline to CRLF,
+        // then dot-stuff, then terminate. Headers are already CRLF.
+        let body_crlf = body.replace("\r\n", "\n").replace('\n', "\r\n");
+        let data = format!("{hdrs}\r\n{}\r\n.", body_crlf.replace("\r\n.", "\r\n.."));
         send(&mut writer, &data)?;
-        expect(&mut reader, &mut line)?; // 250 queued
+        let l = expect_full(&mut reader, &mut line)?; // 250 queued
+        want(&l, b"2", "end-of-DATA")?;
         send(&mut writer, "QUIT")?;
-        let _ = expect(&mut reader, &mut line);
+        let _ = expect_full(&mut reader, &mut line);
         Ok(())
     }
 }
@@ -417,8 +534,23 @@ impl EnvironmentProvider for ComposeProvider {
         headers: &[(&str, &str)],
         body: &str,
     ) -> Result<String, ProviderError> {
-        self.smtp_submit(from, to, headers, body)?;
+        self.smtp_submit(&self.endpoints.smtp_inject, from, to, headers, body)?;
         // Correlation handle is the recipient (the sink records messages keyed by rcpts).
+        Ok(to.to_string())
+    }
+
+    fn inject_at(
+        &self,
+        node: usize,
+        from: &str,
+        to: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<String, ProviderError> {
+        let addr = self.smtp_nodes.get(node).ok_or_else(|| {
+            ProviderError::Environment(format!("no SMTP endpoint for node {node}"))
+        })?;
+        self.smtp_submit(addr, from, to, headers, body)?;
         Ok(to.to_string())
     }
 
@@ -485,6 +617,9 @@ impl EnvironmentProvider for ComposeProvider {
             FailureInjection::WebhookFailFirst { count } => {
                 self.webhook_fail_first(*count)?;
             }
+            FailureInjection::SinkHold { ms } => {
+                self.sink_hold(*ms)?;
+            }
         }
         Ok(())
     }
@@ -493,6 +628,9 @@ impl EnvironmentProvider for ComposeProvider {
         match f {
             FailureInjection::WebhookFailFirst { .. } => {
                 self.webhook_fail_first(0)?;
+            }
+            FailureInjection::SinkHold { .. } => {
+                self.sink_hold(0)?;
             }
             FailureInjection::SinkResponse { .. } => {
                 let url = format!("{}/reset", self.sink_url);
@@ -667,6 +805,13 @@ impl EnvironmentProvider for ComposeProvider {
                     body_len,
                     content_type,
                     attempts,
+                })
+            }
+            ObserveQuery::SinkConcurrency => {
+                let (max_concurrent, total) = self.sink_stats()?;
+                Ok(Observation::SinkConcurrency {
+                    max_concurrent,
+                    total,
                 })
             }
             other => Err(ProviderError::Observation(format!(

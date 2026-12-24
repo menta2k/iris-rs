@@ -206,6 +206,8 @@ pub enum Observation {
     },
     /// The full raw DATA (headers + body) a delivered message carried, as the sink recorded it.
     Message { data: String },
+    /// The delivery sink's concurrency high-water mark + total deliveries since reset.
+    SinkConcurrency { max_concurrent: u32, total: u32 },
 }
 
 /// The SMTP stage at which the controllable sink applies a programmed response.
@@ -251,6 +253,10 @@ pub enum FailureInjection {
     /// recording each attempt, then succeed — drives the retry-on-non-2xx test (requires
     /// WebhookReceiver). `count: 0` clears the program.
     WebhookFailFirst { count: u32 },
+    /// Make the delivery sink dwell `ms` milliseconds before accepting each message, so egress
+    /// connections stay open long enough to overlap — exposing the aggregate connection cap
+    /// (T037). `ms: 0` clears it. Maps to the sink's `POST /hold`.
+    SinkHold { ms: u64 },
 }
 
 impl FailureInjection {
@@ -339,6 +345,20 @@ pub trait EnvironmentProvider: Send + Sync {
         body: &str,
     ) -> Result<String, ProviderError>;
 
+    /// Inject a message via a SPECIFIC node's submission listener (multi-node stacks). The
+    /// default ignores `node` and delegates to [`inject`] — single-node providers need no
+    /// per-node routing; cluster providers override to pick that node's SMTP endpoint (T037).
+    fn inject_at(
+        &self,
+        _node: usize,
+        from: &str,
+        to: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<String, ProviderError> {
+        self.inject(from, to, headers, body)
+    }
+
     /// Inject a failure condition.
     fn force_failure(&self, f: &FailureInjection) -> Result<(), ProviderError>;
 
@@ -423,6 +443,10 @@ pub enum ObserveQuery {
     Message {
         message_id: String,
     },
+    /// The delivery sink's high-water mark of simultaneously-open SMTP sessions (and total
+    /// deliveries) since the last reset — the oracle for the cluster-shared connection cap
+    /// (T037). Reads the sink's `/stats`.
+    SinkConcurrency,
 }
 
 impl ObserveQuery {
@@ -438,6 +462,7 @@ impl ObserveQuery {
             ObserveQuery::LoadedPolicyChecksum { .. } => Capability::RealKumod,
             ObserveQuery::Wire { .. } => Capability::TlsInspect,
             ObserveQuery::Message { .. } => Capability::TlsInspect,
+            ObserveQuery::SinkConcurrency => Capability::MetricsRead,
         }
     }
 }

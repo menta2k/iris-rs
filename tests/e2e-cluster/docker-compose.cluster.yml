@@ -11,6 +11,28 @@
 
 name: iris-e2e-cluster
 
+# Pin the default network to a 10.x subnet so the docker gateway (10.80.0.1) falls
+# inside the generated listener's relay_hosts (10.0.0.0/8): host-side SMTP injection
+# through a published port arrives from the gateway, so kumod will relay it. Service
+# -name DNS still works, so kumod resolves `sink`, `vk-1`, iris peers as before.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.80.0.0/24
+
+# One policy volume per node, shared between iris-N (writer) and kumod-N (reader).
+volumes:
+  policy1: {}
+  policy2: {}
+  policy3: {}
+  # Durable raft state per node (IRIS_CLUSTER_DATA_DIR). Raft term/log MUST persist
+  # like production: it was in ephemeral /tmp, so a container recreate reset the term
+  # below the durable Postgres config epoch and fenced every apply ("superseded").
+  raft1: {}
+  raft2: {}
+  raft3: {}
+
 x-valkey: &valkey
   image: valkey/valkey:8-alpine
   command:
@@ -51,6 +73,16 @@ x-iris: &iris
     # peer URLs. A real deployment fronts the RPC port with TLS and drops this.
     IRIS_CLUSTER_ALLOW_INSECURE: "true"
     IRIS_LOG_LEVEL: info
+    # Live kumod (spec 005 US7): each node's reconcile worker writes the adopted
+    # policy to its shared /policy volume and signals its kumod via flag files the
+    # supervisor watches. DKIM keys are materialized onto the same volume so kumod
+    # can read them. (Without these the node runs the stub adapter and no real
+    # kumod delivers mail.)
+    IRIS_KUMOMTA_STUB: "false"
+    IRIS_KUMOMTA_CONFIG_PATH: /policy/iris_generated.lua
+    IRIS_KUMOMTA_RELOAD_COMMAND: "touch /policy/.reload-requested"
+    IRIS_KUMOMTA_RESTART_COMMAND: "touch /policy/.restart-requested"
+    IRIS_DKIM_KEY_DIR: /policy/dkim
   depends_on:
     pg:
       condition: service_healthy
@@ -111,6 +143,10 @@ services:
       IRIS_NODE_HOSTNAME: mta1.example.com
       IRIS_NODE_OWNED_EGRESS_IPS: 203.0.113.11
       IRIS_NODE_PROXY_ENDPOINT: iris-1:5000
+    volumes:
+      - policy1:/policy
+      - raft1:/tmp/iris-cluster
+      - ./iris-throughput.yaml:/etc/iris/iris.yaml:ro
     ports:
       - "8092:8080"
   iris-2:
@@ -123,6 +159,10 @@ services:
       IRIS_NODE_HOSTNAME: mta2.example.com
       IRIS_NODE_OWNED_EGRESS_IPS: 203.0.113.12
       IRIS_NODE_PROXY_ENDPOINT: iris-2:5000
+    volumes:
+      - policy2:/policy
+      - raft2:/tmp/iris-cluster
+      - ./iris-throughput.yaml:/etc/iris/iris.yaml:ro
     ports:
       - "8093:8080"
   iris-3:
@@ -132,6 +172,10 @@ services:
       IRIS_CLUSTER_NODE_ID: iris-3
       IRIS_NODE_HOSTNAME: mta3.example.com
       IRIS_NODE_PROXY_ENDPOINT: iris-3:5000
+    volumes:
+      - policy3:/policy
+      - raft3:/tmp/iris-cluster
+      - ./iris-throughput.yaml:/etc/iris/iris.yaml:ro
     ports:
       - "8094:8080"
 
@@ -145,6 +189,64 @@ services:
     environment:
       REQUIRE_AUTH: "false"
     restart: unless-stopped
+
+  # Shared capturing SMTP sink — the delivery target + routing/throttle oracle for
+  # the real-kumod cluster scenarios (US7). Reused from the mail stack; records every
+  # delivery (peer IP, EHLO, ts) and tracks a high-water mark of concurrent sessions
+  # (the aggregate connection-cap oracle), with a programmable DATA dwell (/hold).
+  # Reached by kumod as `sink` via docker DNS; no MX, so kumod uses its A record.
+  sink:
+    image: python:3.12-alpine
+    volumes:
+      - ../e2e-mail/sink:/app:ro
+    environment:
+      SINK_SMTP_PORT: "25"
+      SINK_HTTP_PORT: "8025"
+    command: ["python3", "/app/smtp_sink.py"]
+    ports:
+      - "8096:8025"   # control API on the host for scenario assertions
+
+  # Real kumod per node (US7). Each shares its node's /policy volume: iris-N writes
+  # the adopted policy + DKIM keys there, this supervisor runs+reloads kumod against
+  # it. No `dns:` override, so kumod resolves `sink`/`vk-*` by docker DNS. The
+  # submission listener (0.0.0.0:587 in the generated policy) is published per node
+  # for host-side injection.
+  kumod-1:
+    image: ghcr.io/kumocorp/kumomta:latest
+    depends_on: [iris-1, sink]
+    volumes:
+      - policy1:/policy
+      - ../e2e-mail/kumod/entrypoint.sh:/entrypoint.sh:ro
+    environment:
+      KUMOD_POLICY: /policy/iris_generated.lua
+      KUMOD_USER: root
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    ports:
+      - "2591:587"
+  kumod-2:
+    image: ghcr.io/kumocorp/kumomta:latest
+    depends_on: [iris-2, sink]
+    volumes:
+      - policy2:/policy
+      - ../e2e-mail/kumod/entrypoint.sh:/entrypoint.sh:ro
+    environment:
+      KUMOD_POLICY: /policy/iris_generated.lua
+      KUMOD_USER: root
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    ports:
+      - "2592:587"
+  kumod-3:
+    image: ghcr.io/kumocorp/kumomta:latest
+    depends_on: [iris-3, sink]
+    volumes:
+      - policy3:/policy
+      - ../e2e-mail/kumod/entrypoint.sh:/entrypoint.sh:ro
+    environment:
+      KUMOD_POLICY: /policy/iris_generated.lua
+      KUMOD_USER: root
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    ports:
+      - "2593:587"
 
   haproxy:
     image: haproxy:2.9-alpine
