@@ -237,3 +237,74 @@ fn cluster_env_overrides_apply() {
     std::env::remove_var("IRIS_CLUSTER_PEERS");
     std::env::remove_var("IRIS_CLUSTER_SECRET");
 }
+
+// ---- 004 US1: VERP config validation ----
+
+use iris_config::{VerpConfig, VerpDomainMap};
+
+fn enabled_verp() -> VerpConfig {
+    VerpConfig {
+        enabled: true,
+        default_bounce_domain: "bounce.example.com".into(),
+        domain_map: vec![],
+        hmac_len: 16,
+    }
+}
+
+#[test]
+fn verp_disabled_always_valid() {
+    assert!(VerpConfig::default().validate().is_ok());
+    // Even with junk fields, a disabled VERP config validates.
+    let v = VerpConfig {
+        hmac_len: 0,
+        ..VerpConfig::default()
+    };
+    assert!(v.validate().is_ok());
+}
+
+#[test]
+fn verp_enabled_requires_bounce_domain() {
+    // The HMAC key is no longer config (operator-set env, FR-008); only the bounce
+    // domain is required when VERP is enabled.
+    let mut v = enabled_verp();
+    v.default_bounce_domain = "".into();
+    assert!(v.validate().is_err());
+}
+
+#[test]
+fn verp_hmac_len_must_be_in_range() {
+    let mut v = enabled_verp();
+    v.hmac_len = 4;
+    assert!(v.validate().is_err());
+    v.hmac_len = 65;
+    assert!(v.validate().is_err());
+    v.hmac_len = 16;
+    assert!(v.validate().is_ok());
+}
+
+#[test]
+fn verp_domain_map_entries_must_be_complete() {
+    let mut v = enabled_verp();
+    v.domain_map = vec![VerpDomainMap {
+        from_domain: "cars.bg".into(),
+        bounce_domain: "".into(),
+    }];
+    assert!(v.validate().is_err());
+}
+
+#[test]
+fn verp_resolve_lowercases_domains() {
+    let v = VerpConfig {
+        enabled: true,
+        default_bounce_domain: "Bounce.Example.COM".into(),
+        domain_map: vec![VerpDomainMap {
+            from_domain: "Cars.BG".into(),
+            bounce_domain: "B.Cars.BG".into(),
+        }],
+        hmac_len: 16,
+    };
+    let r = v.to_resolved();
+    assert_eq!(r.default_bounce_domain, "bounce.example.com");
+    assert_eq!(r.domain_map[0].from_domain, "cars.bg");
+    assert_eq!(r.domain_map[0].bounce_domain, "b.cars.bg");
+}

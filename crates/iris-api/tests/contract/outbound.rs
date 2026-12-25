@@ -143,7 +143,7 @@ async fn preview_apply_status_flow() {
         "/api/v1/listeners",
         Some(&t),
         Some(json!({
-            "name": "mx", "kind": "inbound-mx", "port": 25
+            "name": "mx", "kind": "inbound-mx", "port": 25, "hostname": "mx.example.com"
         })),
     )
     .await;
@@ -242,4 +242,320 @@ async fn service_control_accepts_reload() {
         )
         .await;
     assert_eq!(status, 400, "unknown action rejected");
+}
+
+#[tokio::test]
+async fn listener_create_full_fields_and_validation() {
+    // Parity with the original iris listener model: hostname + TLS cert/key +
+    // require_auth + max_message_size round-trip, and the new validation rules.
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    // Full submission listener with TLS + auth + size round-trips every field.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "submission-tls",
+                "kind": "submission",
+                "bind": "0.0.0.0",
+                "port": 587,
+                "hostname": "smtp.example.com",
+                "relay_allowlist": ["10.0.0.0/8"],
+                "tls_enabled": true,
+                "tls_cert_path": "/opt/kumomta/etc/tls/smtp.pem",
+                "tls_key_path": "/opt/kumomta/etc/tls/smtp.key",
+                "require_auth": true,
+                "max_message_size": 52428800
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "full listener should be accepted: {body}");
+    let d = &body["data"];
+    assert_eq!(d["hostname"], "smtp.example.com");
+    assert_eq!(d["tls_enabled"], true);
+    assert_eq!(d["tls_cert_path"], "/opt/kumomta/etc/tls/smtp.pem");
+    assert_eq!(d["require_auth"], true);
+    assert_eq!(d["max_message_size"], 52_428_800);
+
+    // Missing hostname → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({ "name": "no-host", "kind": "submission", "port": 2525 })),
+        )
+        .await;
+    assert_eq!(status, 400, "hostname is required");
+
+    // TLS enabled but no cert/key → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "tls-no-paths", "kind": "submission", "port": 2526,
+                "hostname": "x.example.com", "tls_enabled": true
+            })),
+        )
+        .await;
+    assert_eq!(status, 400, "tls cert/key required when TLS enabled");
+
+    // inbound-mx may not list relay hosts → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "mx-relay", "kind": "inbound-mx", "port": 2527,
+                "hostname": "mx.example.com", "relay_allowlist": ["10.0.0.0/8"]
+            })),
+        )
+        .await;
+    assert_eq!(status, 400, "inbound-mx must not list relay hosts");
+}
+
+#[tokio::test]
+async fn listener_allowed_from_domains_validation() {
+    // Spec 007 (US2): a submission listener accepts a list of allowed From: domains
+    // (stored lowercase); malformed entries and a non-empty list on an inbound-mx
+    // listener are rejected; omitting the field yields [].
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    // (a) submission listener with a valid (mixed-case) list → 201, lowercased.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "sub-af", "kind": "submission", "port": 587,
+                "hostname": "smtp.example.com",
+                "allowed_from_domains": ["Example.COM", "example.net"]
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "valid allowed_from accepted: {body}");
+    let got = body["data"]["allowed_from_domains"].as_array().unwrap();
+    let got: Vec<&str> = got.iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(
+        got.contains(&"example.com") && got.contains(&"example.net"),
+        "lowercased: {got:?}"
+    );
+
+    // (b) malformed entries → 400, nothing persisted.
+    for bad in [
+        json!(["cars .bg"]),
+        json!(["no-reply@example.com"]),
+        json!([""]),
+        json!(["cars"]),
+    ] {
+        let (status, _) = h
+            .request(
+                "POST",
+                "/api/v1/listeners",
+                Some(&t),
+                Some(json!({
+                    "name": "sub-bad", "kind": "submission", "port": 2600,
+                    "hostname": "smtp.example.com", "allowed_from_domains": bad
+                })),
+            )
+            .await;
+        assert_eq!(status, 400, "malformed allowed_from rejected: {bad:?}");
+    }
+
+    // (c) non-empty list on an inbound-mx listener → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "mx-af", "kind": "inbound-mx", "port": 2601,
+                "hostname": "mx.example.com", "allowed_from_domains": ["example.com"]
+            })),
+        )
+        .await;
+    assert_eq!(
+        status, 400,
+        "allowed_from only valid on submission listeners"
+    );
+
+    // (d) omitting the field → [].
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/listeners",
+            Some(&t),
+            Some(json!({
+                "name": "sub-none", "kind": "submission", "port": 2602,
+                "hostname": "smtp.example.com"
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(
+        body["data"]["allowed_from_domains"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn routing_match_types_and_validation() {
+    // Parity: route by recipient domain, recipient email, sender IP, or header —
+    // each needs its own match field, and egress_pool is always required.
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    // A recipient_email rule round-trips its match_type + value.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/routing-rules",
+            Some(&t),
+            Some(json!({
+                "priority": 10, "match_type": "recipient_email",
+                "match_recipient": "vip@example.com", "egress_pool": "vip"
+            })),
+        )
+        .await;
+    assert_eq!(
+        status, 201,
+        "recipient_email rule should be accepted: {body}"
+    );
+    assert_eq!(body["data"]["match_type"], "recipient_email");
+    assert_eq!(body["data"]["match_recipient"], "vip@example.com");
+
+    // A sender_ip rule.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/routing-rules",
+            Some(&t),
+            Some(json!({
+                "match_type": "sender_ip", "match_sender_ip": "203.0.113.7", "egress_pool": "ip-pool"
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "sender_ip rule should be accepted");
+
+    // recipient_email without a recipient value → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/routing-rules",
+            Some(&t),
+            Some(json!({ "match_type": "recipient_email", "egress_pool": "x" })),
+        )
+        .await;
+    assert_eq!(status, 400, "recipient match requires match_recipient");
+
+    // Any rule without an egress_pool → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/routing-rules",
+            Some(&t),
+            Some(json!({ "match_type": "recipient_domain", "match_recipient": "example.com" })),
+        )
+        .await;
+    assert_eq!(status, 400, "egress_pool is required");
+}
+
+#[tokio::test]
+async fn vmta_tls_mode_validation() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    // A valid non-default TLS mode round-trips.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/vmtas",
+            Some(&t),
+            Some(json!({
+                "name": "v-req", "ip_address": "10.0.0.5",
+                "ehlo_domain": "mail.example.com", "tls_mode": "required"
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "valid tls_mode should be accepted: {body}");
+    assert_eq!(body["data"]["tls_mode"], "required");
+
+    // An unknown TLS mode is rejected at the boundary.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/vmtas",
+            Some(&t),
+            Some(json!({
+                "name": "v-bad", "ip_address": "10.0.0.6",
+                "ehlo_domain": "mail.example.com", "tls_mode": "sometimes"
+            })),
+        )
+        .await;
+    assert_eq!(status, 400, "unknown tls_mode must be rejected");
+}
+
+#[tokio::test]
+async fn mailclass_rule_accepts_chained_conditions() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    // A mailclass rule with an OR-list of conditions round-trips.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/routing-rules",
+            Some(&t),
+            Some(json!({
+                "match_type": "mailclass",
+                "match_conditions": {"any": [
+                    {"header": "X-Mail-Class", "value": "bulk"},
+                    {"header": "X-Campaign", "value": "newsletter"}
+                ]},
+                "egress_pool": "promo"
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "chained conditions should be accepted: {body}");
+    assert_eq!(
+        body["data"]["match_conditions"]["any"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+
+    // A mailclass rule with neither a header nor any condition → 400.
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/routing-rules",
+            Some(&t),
+            Some(json!({ "match_type": "mailclass", "egress_pool": "x" })),
+        )
+        .await;
+    assert_eq!(
+        status, 400,
+        "a mailclass match needs a header or a condition"
+    );
 }

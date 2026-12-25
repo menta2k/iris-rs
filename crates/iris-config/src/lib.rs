@@ -23,6 +23,156 @@ pub struct Config {
     pub rspamd: RspamdConfig,
     pub log: LogConfig,
     pub cluster: ClusterConfig,
+    /// Spec 004 US1: outbound VERP return-path rewrite + bounce capture.
+    pub verp: VerpConfig,
+    /// Spec 004 US2: mass-mailing throughput tuning (throttles, pinning, timeouts).
+    pub throughput: ThroughputConfig,
+}
+
+/// Mass-mailing throughput tuning (spec 004 US2). All-default renders no extra
+/// policy, so the default deployment is unchanged.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ThroughputConfig {
+    /// Enable cluster-wide Redis egress throttles (SC-003). Only takes effect when
+    /// clustering + the redis seed are configured; single-node is unaffected.
+    pub cluster_throttles: bool,
+    /// Egress pool names whose source is pinned per message (SC-004).
+    pub pinned_pools: Vec<String>,
+    /// Per-source connection limit (0 = kumod default).
+    pub max_connections_per_source: u32,
+    /// Egress-path timeouts (kumod duration strings; empty = kumod default).
+    pub connect_timeout: String,
+    pub greeting_timeout: String,
+    pub mail_from_timeout: String,
+    pub rcpt_to_timeout: String,
+    pub data_timeout: String,
+    pub idle_timeout: String,
+    /// Traffic-shaping automation (SC-005): enable + shaping files + optional TSA
+    /// daemon URL. When enabled, shaping owns per-path config.
+    pub shaping_enabled: bool,
+    pub shaping_files: Vec<String>,
+    pub shaping_tsa_url: String,
+}
+
+impl ThroughputConfig {
+    /// Validate throughput settings at the config boundary (spec 004 US2).
+    ///
+    /// # Errors
+    /// Returns a message when shaping is enabled without any shaping files.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.shaping_enabled && self.shaping_files.iter().all(|f| f.trim().is_empty()) {
+            return Err(
+                "throughput.shaping_files must list at least one file when shaping_enabled".into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Resolve traffic-shaping settings into the renderer type.
+    #[must_use]
+    pub fn to_shaping(&self) -> iris_core::ShapingSettings {
+        iris_core::ShapingSettings {
+            enabled: self.shaping_enabled,
+            files: self.shaping_files.clone(),
+            tsa_url: self.shaping_tsa_url.clone(),
+        }
+    }
+
+    /// Resolve the egress-path timeouts/limits into the renderer type.
+    #[must_use]
+    pub fn to_path_tuning(&self) -> iris_core::EgressPathTuning {
+        iris_core::EgressPathTuning {
+            max_connections_per_source: self.max_connections_per_source,
+            connect_timeout: self.connect_timeout.clone(),
+            greeting_timeout: self.greeting_timeout.clone(),
+            mail_from_timeout: self.mail_from_timeout.clone(),
+            rcpt_to_timeout: self.rcpt_to_timeout.clone(),
+            data_timeout: self.data_timeout.clone(),
+            idle_timeout: self.idle_timeout.clone(),
+        }
+    }
+}
+
+/// VERP (return-path) configuration (spec 004 US1). Disabled by default; an
+/// unconfigured deployment renders no VERP policy. The HMAC key that
+/// authenticates per-message bounce addresses is NOT configured here: kumod
+/// reads it at policy runtime from the operator-set `IRIS_VERP_SECRET`
+/// environment variable, so the control plane never holds or renders it
+/// (FR-008).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct VerpConfig {
+    pub enabled: bool,
+    pub default_bounce_domain: String,
+    pub domain_map: Vec<VerpDomainMap>,
+    pub hmac_len: u8,
+}
+
+impl Default for VerpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            default_bounce_domain: String::new(),
+            domain_map: Vec::new(),
+            hmac_len: 16,
+        }
+    }
+}
+
+/// A per-From-domain → bounce-domain override.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct VerpDomainMap {
+    pub from_domain: String,
+    pub bounce_domain: String,
+}
+
+impl VerpConfig {
+    /// Validate VERP settings at the config boundary (spec 004 FR-053). A
+    /// disabled config always validates.
+    ///
+    /// # Errors
+    /// Returns a message describing the first invalid field.
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if self.default_bounce_domain.trim().is_empty() {
+            return Err("verp.default_bounce_domain is required when verp.enabled".into());
+        }
+        if !(8..=64).contains(&self.hmac_len) {
+            return Err(format!(
+                "verp.hmac_len must be between 8 and 64 (got {})",
+                self.hmac_len
+            ));
+        }
+        for m in &self.domain_map {
+            if m.from_domain.trim().is_empty() || m.bounce_domain.trim().is_empty() {
+                return Err("verp.domain_map entries need from_domain and bounce_domain".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve to the renderer's [`iris_core::VerpSettings`]. Lowercases domains
+    /// for stable matching against the From header.
+    #[must_use]
+    pub fn to_resolved(&self) -> iris_core::VerpSettings {
+        iris_core::VerpSettings {
+            enabled: self.enabled,
+            default_bounce_domain: self.default_bounce_domain.to_lowercase(),
+            domain_map: self
+                .domain_map
+                .iter()
+                .map(|m| iris_core::BounceDomainMapping {
+                    from_domain: m.from_domain.to_lowercase(),
+                    bounce_domain: m.bounce_domain.to_lowercase(),
+                })
+                .collect(),
+            hmac_len: self.hmac_len,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -99,6 +249,28 @@ pub struct KumoConfig {
     /// Optional base URL of the KumoMTA traffic-shaping-automation (`tsa-daemon`).
     /// When set, `iris doctor` probes its reachability; empty ⇒ not integrated.
     pub tsa_url: String,
+    /// HTTP endpoint the generated kumod policy ships log records to (the log
+    /// hook). Empty disables the hook. Logs reach iris's ingest pipeline here.
+    pub log_hook_url: String,
+    /// Mail-event log transport (spec 004 US3): `"http"` (default) uses the HTTP
+    /// log hook above; `"redis_stream"` makes the policy XADD records straight to
+    /// the shared stream (reusing the iris redis seed), lower-overhead for mass
+    /// mailing. Any other value is treated as `"http"`.
+    pub log_transport: String,
+    /// Stream name for `log_transport = "redis_stream"` (the `log-stream` worker
+    /// consumes `iris.mail.events`).
+    pub log_stream_name: String,
+    /// Where each node materializes the per-route webhook signing secrets as a
+    /// `0600` env file (spec 004 US4, FR-032), which kumod reads via
+    /// `EnvironmentFile=` to populate `IRIS_WEBHOOK_SECRET_<n>`. Empty disables
+    /// materialization (no signed webhook routes, or the operator wires it another
+    /// way). The VERP key is NOT written here — it is operator-set env (FR-008).
+    pub webhook_secret_env_path: String,
+    /// Where each node materializes the SMTP-AUTH credential passwords as a `0600`
+    /// env file (FR-006), which kumod reads to populate `IRIS_SMTP_PW_<index>` for
+    /// the generated `smtp_server_auth_plain` handler. Empty disables materialization
+    /// (no require-auth listener, or the operator wires it another way).
+    pub smtp_auth_env_path: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -107,6 +279,21 @@ pub struct RspamdConfig {
     pub base_url: String,
     pub stub: bool,
     pub mode: String,
+    /// Spec 004 US5: stamp `X-Spam*`/`X-Rspamd-Action` headers on scanned mail.
+    pub add_headers: bool,
+    /// Spec 004 US5: Redis stream for per-scan result rows (empty = off).
+    pub result_stream: String,
+}
+
+impl RspamdConfig {
+    /// Resolve the scan-enrichment settings for the renderer.
+    #[must_use]
+    pub fn to_scan_enrichment(&self) -> iris_core::ScanEnrichment {
+        iris_core::ScanEnrichment {
+            add_headers: self.add_headers,
+            result_stream: self.result_stream.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -144,6 +331,59 @@ pub struct ClusterConfig {
     /// review HIGH-1 transport confidentiality). Set `true` only for a trusted
     /// network or local testing.
     pub allow_insecure: bool,
+    /// This node's self-declared identity (spec 003 US2, FR-011): the node-scoped
+    /// facts the leader records and every node renders against — listener binds,
+    /// EHLO hostname, spool paths, the egress IPs this node owns, and its proxy
+    /// endpoint. Empty in single-node mode.
+    pub identity: NodeIdentityConfig,
+}
+
+/// Self-declared node identity (spec 003 US2). Plain config data; `bin/iris`
+/// converts it to an `iris_core::NodeRegistration` at startup.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NodeIdentityConfig {
+    /// EHLO / banner hostname this node presents.
+    pub hostname: String,
+    /// KumoMTA spool data + metadata directories (node-local).
+    pub spool_data_path: String,
+    pub spool_meta_path: String,
+    /// Egress IPs this node physically owns (binds directly); every other node
+    /// reaches them via this node's `proxy_endpoint`. A self-declared fact —
+    /// NOT which pool an IP serves (that is operator intent, kept separate).
+    pub owned_egress_ips: Vec<String>,
+    /// This node's SOCKS5 proxy `host:port` that peers hop for its owned IPs.
+    /// Empty ⇒ this node advertises no proxy (peers cannot egress via its IPs).
+    pub proxy_endpoint: String,
+    /// Node-scoped listeners (FR-013): binds moved out of the shared snapshot so
+    /// each node binds its own addresses.
+    pub listeners: Vec<NodeListenerConfig>,
+}
+
+/// A node-scoped listener spec (spec 003 US2, FR-013). Mirrors the renderable
+/// listener fields; `bin/iris` assigns a stable id at startup.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NodeListenerConfig {
+    pub name: String,
+    /// `inbound-mx` | `submission`.
+    pub kind: String,
+    pub bind: String,
+    pub port: u16,
+    /// EHLO/MX hostname this listener announces.
+    pub hostname: String,
+    pub relay_allowlist: Vec<String>,
+    /// Offer STARTTLS using the cert/key below.
+    pub tls_enabled: bool,
+    pub tls_cert_path: String,
+    pub tls_key_path: String,
+    /// Require SMTP AUTH (submission).
+    pub require_auth: bool,
+    /// Max accepted message size in bytes; 0 means no explicit cap.
+    pub max_message_size: i64,
+    /// Spec 007: authorized header `From:` domains (submission listeners).
+    pub allowed_from_domains: Vec<String>,
+    pub enabled: bool,
 }
 
 impl std::fmt::Debug for AuthConfig {
@@ -280,6 +520,32 @@ impl Default for KumoConfig {
             log_stream_redis_url: String::new(),
             proxy_url: String::new(),
             tsa_url: String::new(),
+            log_hook_url: String::new(),
+            log_transport: "http".into(),
+            log_stream_name: "iris.mail.events".into(),
+            webhook_secret_env_path: String::new(),
+            smtp_auth_env_path: String::new(),
+        }
+    }
+}
+impl KumoConfig {
+    /// Resolve the configured log transport (spec 004 US3). Anything other than
+    /// `"redis_stream"` (case-insensitive) is the default HTTP hook.
+    #[must_use]
+    pub fn resolve_log_transport(&self) -> iris_core::LogTransport {
+        if self
+            .log_transport
+            .trim()
+            .eq_ignore_ascii_case("redis_stream")
+        {
+            let stream = if self.log_stream_name.trim().is_empty() {
+                "iris.mail.events".to_string()
+            } else {
+                self.log_stream_name.clone()
+            };
+            iris_core::LogTransport::RedisStream { stream }
+        } else {
+            iris_core::LogTransport::Http
         }
     }
 }
@@ -289,6 +555,8 @@ impl Default for RspamdConfig {
             base_url: "http://localhost:11334".into(),
             stub: true,
             mode: String::new(),
+            add_headers: false,
+            result_stream: String::new(),
         }
     }
 }
@@ -309,6 +577,7 @@ impl Default for ClusterConfig {
             secret: String::new(),
             data_dir: String::new(),
             allow_insecure: false,
+            identity: NodeIdentityConfig::default(),
         }
     }
 }
@@ -394,6 +663,97 @@ impl Config {
             self.cluster.allow_insecure =
                 matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
         }
+        // Node-identity overrides (003 US2, FR-011): let a deployment template set
+        // per-node facts from the environment without a bespoke config file.
+        if let Ok(v) = var("IRIS_NODE_HOSTNAME") {
+            self.cluster.identity.hostname = v;
+        }
+        if let Ok(v) = var("IRIS_NODE_PROXY_ENDPOINT") {
+            self.cluster.identity.proxy_endpoint = v;
+        }
+        if let Ok(v) = var("IRIS_NODE_OWNED_EGRESS_IPS") {
+            self.cluster.identity.owned_egress_ips = v
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+        }
+        // KumoMTA adapter: `IRIS_KUMOMTA_STUB=false` switches iris from the
+        // in-memory stub to the live `kumod` driver; the config path and
+        // reload/restart hooks tell that driver where to write and how to
+        // reload/restart (used by the mail-routing e2e harness and real deploys).
+        if let Ok(v) = var("IRIS_KUMOMTA_STUB") {
+            self.kumomta.stub =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_CONFIG_PATH") {
+            self.kumomta.config_path = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RELOAD_COMMAND") {
+            self.kumomta.reload_command = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RELOAD_URL") {
+            self.kumomta.reload_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RESTART_COMMAND") {
+            self.kumomta.restart_command = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RESTART_URL") {
+            self.kumomta.restart_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_BASE_URL") {
+            self.kumomta.base_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_LOG_HOOK_URL") {
+            self.kumomta.log_hook_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_LOG_TRANSPORT") {
+            self.kumomta.log_transport = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_LOG_STREAM_NAME") {
+            self.kumomta.log_stream_name = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_WEBHOOK_SECRET_ENV_PATH") {
+            self.kumomta.webhook_secret_env_path = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_SMTP_AUTH_ENV_PATH") {
+            self.kumomta.smtp_auth_env_path = v;
+        }
+        // rspamd: base URL and enforce/report mode for the filtering integration.
+        if let Ok(v) = var("IRIS_RSPAMD_BASE_URL") {
+            self.rspamd.base_url = v;
+        }
+        if let Ok(v) = var("IRIS_RSPAMD_STUB") {
+            self.rspamd.stub =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_RSPAMD_MODE") {
+            self.rspamd.mode = v;
+        }
+        if let Ok(v) = var("IRIS_RSPAMD_ADD_HEADERS") {
+            self.rspamd.add_headers =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_RSPAMD_RESULT_STREAM") {
+            self.rspamd.result_stream = v;
+        }
+        // VERP (spec 004 US1): enable + bounce domain + HMAC length. The HMAC key
+        // itself (`IRIS_VERP_SECRET`) is NOT config: it is read straight from the
+        // environment at the point of use (policy render in kumod; bounce
+        // verification in the dsn worker) and never stored on the config (FR-008).
+        if let Ok(v) = var("IRIS_VERP_ENABLED") {
+            self.verp.enabled =
+                matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+        }
+        if let Ok(v) = var("IRIS_VERP_DEFAULT_BOUNCE_DOMAIN") {
+            self.verp.default_bounce_domain = v;
+        }
+        if let Ok(v) = var("IRIS_VERP_HMAC_LEN") {
+            if let Ok(n) = v.trim().parse::<u8>() {
+                self.verp.hmac_len = n;
+            }
+        }
     }
 
     /// Fail-fast validation of required secrets/invariants (spec FR-048, FR-005).
@@ -416,6 +776,10 @@ impl Config {
                 "data.database.min_conns exceeds max_conns",
             ));
         }
+        self.verp.validate().map_err(DomainError::validation)?;
+        self.throughput
+            .validate()
+            .map_err(DomainError::validation)?;
         if self.cluster.enabled {
             if self.cluster.node_id.trim().is_empty() {
                 return Err(DomainError::validation(

@@ -38,11 +38,64 @@ kumomta:
   # failing. Set to the daemon's base URL to have doctor check its reachability.
   proxy_url: ""              # kumo-proxy egress proxy
   tsa_url: ""                # KumoMTA traffic-shaping-automation (tsa-daemon)
+  # Mail-event log transport (spec 004 US3): "http" (default) posts each record to
+  # log_hook_url; "redis_stream" XADDs records straight to the shared stream
+  # (reuses data.redis), lower overhead for mass mailing. Same consumer either way.
+  log_transport: "http"
+  log_stream_name: "iris.mail.events"
+  # Where each node materializes per-route webhook signing secrets as a 0600 env
+  # file (spec 004 US4), which kumod reads via EnvironmentFile= to get
+  # IRIS_WEBHOOK_SECRET_<n>. Empty = no signed webhook routes (or wired elsewhere).
+  # NOTE: the VERP key is NOT written here — it is operator-set IRIS_VERP_SECRET.
+  webhook_secret_env_path: ""     # e.g. "/etc/iris/secrets/webhook.env"
+
+# Outbound VERP return-path rewrite + async-bounce capture (spec 004 US1).
+# Disabled by default: no VERP policy is generated. When enabled, outbound mail's
+# envelope return-path is rewritten to b+<hmac16>.<msgid>@<bounce_domain>; async
+# bounces return to the bounce domain, are verified (HMAC), correlated, and feed
+# auto-suppression. Requires the iris Redis/Valkey (data.redis) for DSN capture.
+# NOTE: the HMAC key is NOT configured here. It is a single server-wide value the
+# operator sets as the environment variable IRIS_VERP_SECRET — read by kumod (to
+# mint return-paths) and by the iris dsn worker (to verify them). The control plane
+# never stores or renders it (FR-008). Set the SAME value in both environments.
+verp:
+  enabled: false
+  default_bounce_domain: ""       # e.g. "bounce.kumo.example.com"
+  hmac_len: 16                    # authenticator hex length (8..=64)
+  domain_map: []                  # per-From-domain overrides:
+  #  - from_domain: "cars.bg"
+  #    bounce_domain: "bounce.kumo.cars.bg"
+
+# Mass-mailing throughput tuning (spec 004 US2). All-default = unchanged policy.
+throughput:
+  cluster_throttles: false        # SC-003: share egress rate limits across nodes
+                                  # (only when cluster + data.redis configured)
+  pinned_pools: []                # SC-004: egress pools pinned to one source per
+                                  # message (stable weighted hash of the msg id)
+  # SC-005: per-source connection limit + egress-path timeouts (empty = kumod default)
+  max_connections_per_source: 0
+  connect_timeout: ""
+  greeting_timeout: ""            # → kumod banner_timeout
+  mail_from_timeout: ""
+  rcpt_to_timeout: ""
+  data_timeout: ""
+  idle_timeout: ""
+  # SC-005: per-destination traffic shaping + IP warmup via kumod's shaping helper.
+  # When enabled, shaping owns per-path config (subsumes the timeouts above) and the
+  # policy won't load unless the shaping files exist. tsa_url points at a traffic-
+  # shaping-automation daemon for cross-node automation (empty = file-based only).
+  shaping_enabled: false
+  shaping_files: []               # e.g. ["/opt/kumomta/etc/shaping.toml"]
+  shaping_tsa_url: ""             # e.g. "http://127.0.0.1:8008"
 
 rspamd:
   base_url: "http://localhost:11334"
   stub: true
   mode: ""                   # "" / off | tag | enforce
+  # US5 scan enrichment (only affects scanning-on inbound routes; the scan path is
+  # always fail-open, so a scanner outage never blocks mail).
+  add_headers: false         # stamp X-Spam-Score / X-Rspamd-Action / X-Spam* headers
+  result_stream: ""          # Redis stream for per-scan result rows, e.g. "iris.rspamd.results"
 
 log:
   level: "info"

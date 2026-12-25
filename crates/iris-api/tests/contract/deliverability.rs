@@ -94,6 +94,34 @@ async fn suppressions_crud_and_ttl() {
 }
 
 #[tokio::test]
+async fn suppression_zero_ttl_is_permanent() {
+    // ttl_secs = 0 means a permanent entry (no expiry), not "expires now".
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+
+    let (status, _) = h
+        .request(
+            "POST",
+            "/api/v1/suppressions",
+            Some(&t),
+            Some(json!({ "address": "perm@example.com", "reason": "forever", "ttl_secs": 0 })),
+        )
+        .await;
+    assert_eq!(status, 201);
+
+    let (_, body) = h
+        .request("GET", "/api/v1/suppressions", Some(&t), None)
+        .await;
+    assert!(
+        body["data"][0]["expires_at"].is_null(),
+        "ttl_secs=0 must be permanent (expires_at null), got {}",
+        body["data"][0]["expires_at"]
+    );
+}
+
+#[tokio::test]
 async fn tls_policy_upsert_validates_mode() {
     let Some(h) = Harness::setup().await else {
         return;

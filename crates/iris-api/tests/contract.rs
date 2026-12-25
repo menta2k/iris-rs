@@ -26,5 +26,7 @@ mod operations;
 mod outbound;
 #[path = "contract/security_leak.rs"]
 mod security_leak;
+#[path = "contract/self_test.rs"]
+mod self_test;
 #[path = "contract/users.rs"]
 mod users;

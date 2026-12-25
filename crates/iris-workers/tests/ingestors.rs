@@ -192,6 +192,60 @@ async fn dsn_ingestor_without_auto_suppress_does_not_suppress() {
     assert!(supp.added.lock().unwrap().is_empty());
 }
 
+// ---- 004 US1: HMAC VERP correlation ----
+
+const VERP_SECRET: &[u8] = b"test-dsn-verp-secret";
+
+#[tokio::test]
+async fn dsn_ingestor_verp_authentic_bounce_suppresses_recipient_from_body() {
+    let bounces = Arc::new(FakeBounces::default());
+    let supp = Arc::new(OkSuppressions::default());
+    let ingestor = DsnIngestor::new(bounces.clone(), supp.clone(), true).with_verp_secret(
+        std::str::from_utf8(VERP_SECRET).unwrap(),
+        iris_core::VERP_DEFAULT_HMAC_LEN,
+    );
+
+    // A genuine VERP return-path for message "msg-abc"; the failed recipient is
+    // recovered from the DSN body, not the return-path.
+    let return_path = iris_core::encode_verp_return_path(
+        "msg-abc",
+        VERP_SECRET,
+        "bounce.example.com",
+        iris_core::VERP_DEFAULT_HMAC_LEN,
+    );
+    let raw = "Final-Recipient: rfc822; victim@dest.example\r\n\
+               Status: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 user unknown\r\n";
+
+    let outcome = ingestor.ingest(Some(&return_path), raw).await.unwrap();
+    assert_eq!(outcome.recipient.as_deref(), Some("victim@dest.example"));
+    assert!(outcome.suppressed, "authentic hard bounce must suppress");
+    assert_eq!(supp.added.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn dsn_ingestor_forged_verp_never_suppresses() {
+    // SC-002: a forged/tampered return-path must not cause a suppression.
+    let bounces = Arc::new(FakeBounces::default());
+    let supp = Arc::new(OkSuppressions::default());
+    let ingestor = DsnIngestor::new(bounces.clone(), supp.clone(), true).with_verp_secret(
+        std::str::from_utf8(VERP_SECRET).unwrap(),
+        iris_core::VERP_DEFAULT_HMAC_LEN,
+    );
+
+    // Correct shape, bogus authenticator → verification fails.
+    let forged = "b+00000000000000ff.msg-abc@bounce.example.com";
+    let raw = "Final-Recipient: rfc822; victim@dest.example\r\nStatus: 5.1.1\r\n";
+
+    let outcome = ingestor.ingest(Some(forged), raw).await.unwrap();
+    assert!(
+        !outcome.suppressed,
+        "forged VERP must not suppress (SC-002)"
+    );
+    assert!(supp.added.lock().unwrap().is_empty());
+    // It is still recorded (for audit), just never trusted to suppress.
+    assert_eq!(bounces.dsns.lock().unwrap().len(), 1);
+}
+
 #[tokio::test]
 async fn dmarc_ingestor_round_trips_gzip_base64() {
     let reports = Arc::new(FakeDmarc::default());

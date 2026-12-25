@@ -9,8 +9,8 @@ pub mod lint;
 pub mod render;
 pub mod snapshot;
 
-pub use apply::{PolicyService, PolicyStatus};
+pub use apply::{PolicyService, PolicyStatus, PublishOutcome};
 pub use checksum::{checksums, init_block, sha256_hex};
 pub use lint::lint;
-pub use render::render;
+pub use render::{render, render_for_node};
 pub use snapshot::assemble;

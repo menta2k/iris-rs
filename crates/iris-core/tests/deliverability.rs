@@ -1,8 +1,89 @@
 //! US4 unit tests: VERP decode, bounce classification, ARF + DMARC parsing.
+//! 004 US1 unit tests: VERP return-path HMAC authenticator (encode/verify).
 
 use iris_core::{
-    classification_suppresses, classify_bounce, decode_verp, parse_arf, parse_dmarc_xml,
+    classification_suppresses, classify_bounce, decode_verp, encode_verp_return_path, parse_arf,
+    parse_dmarc_xml, verify_verp_return_path, VERP_DEFAULT_HMAC_LEN,
 };
+
+const SECRET: &[u8] = b"test-verp-secret-value";
+
+#[test]
+fn verp_round_trip_recovers_msgid() {
+    let msgid = "d1b3c0ffee1234567890abcdef";
+    let rp = encode_verp_return_path(msgid, SECRET, "bounce.kumo.cars.bg", VERP_DEFAULT_HMAC_LEN);
+    assert!(rp.starts_with("b+"));
+    assert!(rp.ends_with("@bounce.kumo.cars.bg"));
+    assert_eq!(
+        verify_verp_return_path(&rp, SECRET, VERP_DEFAULT_HMAC_LEN).as_deref(),
+        Some(msgid),
+    );
+}
+
+#[test]
+fn verp_rejects_tampered_authenticator() {
+    // SC-002: a forged/tampered return-path must NOT verify (no suppression).
+    let msgid = "abc123";
+    let rp = encode_verp_return_path(msgid, SECRET, "bounce.example.com", VERP_DEFAULT_HMAC_LEN);
+    // Flip the first hex char of the authenticator.
+    let first = rp.as_bytes()[2];
+    let repl = if first == b'0' { b'1' } else { b'0' };
+    let mut bytes = rp.into_bytes();
+    bytes[2] = repl;
+    let tampered = String::from_utf8(bytes).unwrap();
+    assert_eq!(
+        verify_verp_return_path(&tampered, SECRET, VERP_DEFAULT_HMAC_LEN),
+        None,
+    );
+}
+
+#[test]
+fn verp_rejects_wrong_secret() {
+    let msgid = "abc123";
+    let rp = encode_verp_return_path(msgid, SECRET, "bounce.example.com", VERP_DEFAULT_HMAC_LEN);
+    assert_eq!(
+        verify_verp_return_path(&rp, b"different-secret", VERP_DEFAULT_HMAC_LEN),
+        None,
+    );
+}
+
+#[test]
+fn verp_rejects_non_verp_addresses() {
+    assert_eq!(
+        verify_verp_return_path("plain@example.com", SECRET, VERP_DEFAULT_HMAC_LEN),
+        None,
+    );
+    assert_eq!(
+        verify_verp_return_path("bounce+user=d.com@m.com", SECRET, VERP_DEFAULT_HMAC_LEN),
+        None,
+    );
+}
+
+#[test]
+fn verp_preserves_msgids_containing_dots() {
+    // The authenticator is split by fixed length, so a dotted msgid survives.
+    let msgid = "2026.12.23.deadbeef";
+    let rp = encode_verp_return_path(msgid, SECRET, "b.example.com", VERP_DEFAULT_HMAC_LEN);
+    assert_eq!(
+        verify_verp_return_path(&rp, SECRET, VERP_DEFAULT_HMAC_LEN).as_deref(),
+        Some(msgid),
+    );
+}
+
+#[test]
+fn verp_honors_hmac_len() {
+    let msgid = "lenfixed";
+    let rp = encode_verp_return_path(msgid, SECRET, "b.example.com", 24);
+    // local part before '@' is "b+" + 24 hex + "." + msgid
+    let local = rp.split('@').next().unwrap();
+    let auth = &local[2..2 + 24];
+    assert_eq!(auth.len(), 24);
+    assert!(auth.bytes().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(
+        verify_verp_return_path(&rp, SECRET, 24).as_deref(),
+        Some(msgid),
+    );
+}
 
 #[test]
 fn decodes_verp_return_path() {

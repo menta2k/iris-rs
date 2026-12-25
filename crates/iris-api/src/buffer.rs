@@ -24,3 +24,13 @@ pub struct BufferStatus {
 pub trait BufferProbe: Send + Sync {
     async fn status(&self) -> BufferStatus;
 }
+
+/// Announces a newly-published config epoch to the cluster (spec 003 US1, FR-004)
+/// so peers reconcile promptly instead of waiting for their periodic tick. The
+/// concrete kicker (Valkey pub/sub) is wired in the binary; it is optional and
+/// best-effort — a failed kick never fails an apply, because the periodic
+/// reconcile is the correctness backstop.
+#[async_trait]
+pub trait ConfigKicker: Send + Sync + std::fmt::Debug {
+    async fn kick(&self, epoch: i64);
+}

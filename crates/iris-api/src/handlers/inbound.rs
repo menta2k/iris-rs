@@ -28,6 +28,16 @@ pub struct RouteBody {
     pub destination: String,
     #[serde(default = "off")]
     pub spam_scan: String,
+    /// `address` | `domain` (US4, FR-033); empty defaults to `domain`.
+    #[serde(default)]
+    pub match_kind: String,
+    /// US4: sign webhook POSTs with an HMAC (secret from kumod env at runtime).
+    #[serde(default)]
+    pub webhook_sign: bool,
+    /// Write-only plaintext signing secret (FR-032). Encrypted at this boundary and
+    /// never echoed back. Omit on update to keep the stored secret unchanged.
+    #[serde(default)]
+    pub webhook_secret: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -42,21 +52,29 @@ fn yes() -> bool {
 }
 
 impl RouteBody {
-    fn into_new(self) -> NewInboundRoute {
+    /// Build the domain record, carrying the already-encrypted signing secret.
+    fn into_new(self, webhook_secret_enc: String) -> NewInboundRoute {
         NewInboundRoute {
             domain: self.domain,
             kind: self.kind,
             destination: self.destination,
             spam_scan: self.spam_scan,
+            match_kind: self.match_kind,
+            webhook_sign: self.webhook_sign,
+            webhook_secret_enc,
             enabled: self.enabled,
         }
     }
 }
 
 fn route_json(r: &iris_core::InboundRoute) -> Value {
+    // `type` is the historical response key; `kind` mirrors it so the UI edit form
+    // (whose field key is `kind`) pre-fills the delivery type correctly. The
+    // webhook signing secret is intentionally never returned.
     json!({
-        "id": r.id, "domain": r.domain, "type": r.kind, "destination": r.destination,
-        "spam_scan": r.spam_scan, "enabled": r.enabled,
+        "id": r.id, "domain": r.domain, "type": r.kind, "kind": r.kind,
+        "destination": r.destination, "spam_scan": r.spam_scan, "match_kind": r.match_kind,
+        "webhook_sign": r.webhook_sign, "enabled": r.enabled,
     })
 }
 
@@ -74,7 +92,13 @@ pub async fn create_route(
     Json(b): Json<RouteBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::WebhookWrite)?;
-    let r = s.services()?.inbound.create(b.into_new()).await?;
+    let svc = s.services()?;
+    // Encrypt the signing secret at the boundary; the plaintext never leaves here.
+    let enc = match b.webhook_secret.as_deref().filter(|s| !s.is_empty()) {
+        Some(pt) => svc.auth.cipher().encrypt_str(pt)?,
+        None => String::new(),
+    };
+    let r = svc.inbound.create(b.into_new(enc)).await?;
     Ok((StatusCode::CREATED, Json(json!({ "data": route_json(&r) }))))
 }
 
@@ -85,11 +109,21 @@ pub async fn update_route(
     Json(b): Json<RouteBody>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::WebhookWrite)?;
-    let r = s
-        .services()?
-        .inbound
-        .update(id(&pid)?, b.into_new())
-        .await?;
+    let svc = s.services()?;
+    let rid = id(&pid)?;
+    // A new plaintext secret is re-encrypted; omitting it keeps the stored token.
+    let enc = match b.webhook_secret.as_deref().filter(|s| !s.is_empty()) {
+        Some(pt) => svc.auth.cipher().encrypt_str(pt)?,
+        None => svc
+            .inbound
+            .list()
+            .await?
+            .into_iter()
+            .find(|r| r.id == rid)
+            .map(|r| r.webhook_secret_enc)
+            .unwrap_or_default(),
+    };
+    let r = svc.inbound.update(rid, b.into_new(enc)).await?;
     Ok(Json(json!({ "data": route_json(&r) })))
 }
 

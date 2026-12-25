@@ -1,6 +1,7 @@
 //! sqlx implementations of the `iris-core` repository traits.
 
 mod audit;
+mod cluster;
 mod deliverability;
 mod inbound;
 mod injection;
@@ -13,6 +14,7 @@ mod user;
 mod worker_error;
 
 pub use audit::PgAuditRepository;
+pub use cluster::PgNodeRegistryRepository;
 pub use deliverability::{
     PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
     PgSuppressionRepository, PgTlsPolicyRepository,

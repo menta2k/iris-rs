@@ -8,6 +8,13 @@ vi.mock('../src/services/observe', () => ({
   streamEvents: vi.fn(() => () => undefined),
 }))
 
+// MailLogs reads route.query for drill-down filters; mounted without a real
+// router here, so provide a minimal empty-query route.
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => ({ path: '/operations/mail-logs', query: {} }),
+}))
+
 import MailLogs from '../src/pages/operations/MailLogs.vue'
 import { listMail, streamEvents } from '../src/services/observe'
 import type { MailRecord } from '../src/services/observe'

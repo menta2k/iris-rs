@@ -9,12 +9,46 @@ interface ClusterNode {
   membership_status: string
   healthy: boolean
 }
+interface ConfigNode {
+  node_id: string
+  status: string
+  hostname: string
+  owned_egress_ips: string[]
+  adopted_epoch: number
+  adopted_checksum: string
+  policy_format_supported: number
+  config_state: string
+}
+interface Rollout {
+  restarting_node: string | null
+  halted: boolean
+}
 interface ClusterStatus {
   enabled: boolean
   leader_id: string | null
   term: number
   has_quorum: boolean
   nodes: ClusterNode[]
+  // 003 config propagation (present in cluster mode only).
+  config_nodes?: ConfigNode[]
+  published_epoch?: number
+  policy_format?: number
+  rollout?: Rollout
+}
+
+// Map a derived per-node config state to a badge style.
+function configBadge(state: string): string {
+  switch (state) {
+    case 'in_sync':
+      return 'badge-ok'
+    case 'catching_up':
+      return 'badge-warn'
+    case 'incompatible':
+    case 'conflict':
+      return 'badge-bad'
+    default:
+      return 'badge-off'
+  }
 }
 interface BufferBacklog {
   pending_count: number
@@ -106,6 +140,53 @@ onMounted(load)
         </table>
       </div>
 
+      <template v-if="status.config_nodes && status.config_nodes.length">
+        <h3 class="section">Configuration propagation</h3>
+        <p
+          v-if="status.rollout && status.rollout.halted"
+          class="banner banner-bad"
+          role="alert"
+        >
+          Rolling restart halted — a node failed health. Reconcile the affected node before re-applying.
+        </p>
+        <p
+          v-else-if="status.rollout && status.rollout.restarting_node"
+          class="banner banner-warn"
+        >
+          Rolling restart in progress: <span class="mono">{{ status.rollout.restarting_node }}</span> is restarting.
+        </p>
+        <p class="published">
+          Published epoch <span class="mono">{{ status.published_epoch ?? '—' }}</span>
+          · policy format <span class="mono">{{ status.policy_format ?? '—' }}</span>
+        </p>
+        <div class="card table-card">
+          <table>
+            <thead>
+              <tr>
+                <th>Node</th>
+                <th>Hostname</th>
+                <th>Owned egress IPs</th>
+                <th>Config state</th>
+                <th>Adopted epoch</th>
+                <th>Checksum</th>
+                <th>Format</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="n in status.config_nodes" :key="n.node_id">
+                <td class="mono">{{ n.node_id }}</td>
+                <td class="mono">{{ n.hostname || '—' }}</td>
+                <td class="mono">{{ n.owned_egress_ips && n.owned_egress_ips.length ? n.owned_egress_ips.join(', ') : '—' }}</td>
+                <td><span :class="['badge', configBadge(n.config_state)]">{{ n.config_state }}</span></td>
+                <td class="mono">{{ n.adopted_epoch }}</td>
+                <td class="mono">{{ n.adopted_checksum ? n.adopted_checksum.slice(0, 12) : '—' }}</td>
+                <td class="mono">{{ n.policy_format_supported }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+
       <h3 class="section">Event buffer</h3>
       <div v-if="buffer" class="grid">
         <div class="card stat">
@@ -161,5 +242,10 @@ onMounted(load)
 .table-card :deep(th),
 .table-card :deep(td) {
   padding-left: 1.25rem;
+}
+.published {
+  color: var(--color-ink-soft);
+  font-size: 0.875rem;
+  margin: 0.25rem 0 0.9rem;
 }
 </style>

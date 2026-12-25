@@ -10,7 +10,10 @@ workspace = true
 iris-core = { workspace = true }
 async-trait = "0.1"
 serde = { workspace = true }
+serde_json = { workspace = true }
 tracing = { workspace = true }
+tokio = { workspace = true, features = ["fs", "process"] }
+reqwest = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "fs", "process", "net", "io-util"] }

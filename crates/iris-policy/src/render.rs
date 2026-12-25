@@ -2,7 +2,7 @@
 //! [`ConfigSnapshot`] renders to byte-identical Lua via a minijinja template;
 //! checksums and the lint gate are computed on the result.
 
-use iris_core::{ConfigSnapshot, DomainError, DomainResult, RenderedPolicy};
+use iris_core::{ConfigSnapshot, DomainError, DomainResult, NodeIdentity, RenderedPolicy};
 use minijinja::{context, Environment};
 
 use crate::checksum::checksums;
@@ -10,11 +10,58 @@ use crate::lint::lint;
 
 const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
 
+/// Spec 007: a guarded submission listener for the allowed-From render view —
+/// its `received_via` key (`bind:port`) and its authorized `From:` domains.
+#[derive(Debug, serde::Serialize)]
+struct AllowedFromView {
+    via: String,
+    domains: Vec<String>,
+}
+
+/// Map iris's TLS-mode vocabulary (`opportunistic`, `require`, `disabled`, …)
+/// to KumoMTA's `enable_tls` enum (`Opportunistic`, `Required`, `Disabled`, …),
+/// case-insensitively. Unknown values pass through unchanged so an already-valid
+/// kumod enum (or a future value) is preserved rather than silently mangled.
+/// Render a string as a safely-escaped Lua single-quoted string literal, so a
+/// value like an SMTP-AUTH username can never break out of the quotes or inject
+/// Lua. Escapes backslash, single quote, and control characters.
+fn lua_str(value: String) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\{}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+fn tls_enum(value: String) -> String {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "opportunistic" => "Opportunistic",
+        "opportunistic_insecure" | "opportunisticinsecure" | "relax" => "OpportunisticInsecure",
+        "require" | "required" => "Required",
+        "require_insecure" | "required_insecure" | "requiredinsecure" => "RequiredInsecure",
+        "disabled" | "disable" | "off" | "none" => "Disabled",
+        _ => return value,
+    }
+    .to_string()
+}
+
 fn environment() -> Environment<'static> {
     let mut env = Environment::new();
     // `lstrip_blocks`/`trim_blocks` keep the output stable and readable.
     env.set_lstrip_blocks(true);
     env.set_trim_blocks(true);
+    env.add_filter("tls_enum", tls_enum);
+    env.add_filter("lua_str", lua_str);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
     env
@@ -29,8 +76,22 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
     let snap = snapshot.clone().sorted();
     let env = environment();
     let tmpl = env.get_template("policy").expect("template present");
+    // Spec 007: per-listener allowed-From guard view. Only enabled submission
+    // listeners with a non-empty (normalized) list are guarded; keyed by
+    // `bind:port`, which equals kumod's `received_via`. When this is empty no
+    // guard Lua is emitted and the policy renders byte-identically to before.
+    let allowed_from: Vec<AllowedFromView> = snap
+        .listeners
+        .iter()
+        .filter(|l| l.enabled && l.kind == "submission" && !l.allowed_from_domains.is_empty())
+        .map(|l| AllowedFromView {
+            via: format!("{}:{}", l.bind, l.port),
+            domains: l.allowed_from_domains.clone(),
+        })
+        .collect();
     let content = tmpl
         .render(context! {
+            allowed_from => allowed_from,
             listeners => snap.listeners,
             vmtas => snap.vmtas,
             vmta_groups => snap.vmta_groups,
@@ -38,6 +99,7 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
             dkim_signers => snap.dkim_signers,
             tls_policies => snap.tls_policies,
             inbound_routes => snap.inbound_routes,
+            smtp_auth_users => snap.smtp_auth_users,
             global => snap.global,
         })
         .map_err(|e| DomainError::internal(format!("policy render: {e}")))?;
@@ -52,4 +114,31 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
         init_checksum,
         lint_issues,
     })
+}
+
+/// Render the shared snapshot **for a specific node** (spec 003, research D2/D7).
+/// The node binds its OWN listeners (plane ②) and renders egress node-relative:
+/// an egress IP this node owns binds directly (`source_address`); an IP owned by
+/// another node is emitted through that owner's SOCKS5 proxy. Produces the same
+/// deterministic output as [`render`] for the resulting per-node snapshot.
+///
+/// # Errors
+/// Returns an internal error only if templating itself fails (a bug).
+pub fn render_for_node(
+    snapshot: &ConfigSnapshot,
+    node: &NodeIdentity,
+) -> DomainResult<RenderedPolicy> {
+    let mut snap = snapshot.clone();
+    // Node-scoped listeners: this node binds its own, not the shared catalog.
+    snap.listeners = node.listeners.clone();
+    // Node-relative egress: own IP → direct; else hop the owner's proxy.
+    for v in &mut snap.vmtas {
+        if node.owns_ip(&v.ip_address) {
+            v.proxy_server = None;
+        } else if let Some(proxy) = node.egress_owner_map.get(&v.ip_address) {
+            v.proxy_server = Some(proxy.clone());
+        }
+        // else: leave as configured (unmapped IP / single-proxy fallback).
+    }
+    render(&snap)
 }

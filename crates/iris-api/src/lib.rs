@@ -9,6 +9,7 @@ pub mod caching;
 pub mod envelope;
 pub mod error;
 pub mod handlers;
+pub mod pagination;
 pub mod routes;
 pub mod state;
 
@@ -17,7 +18,7 @@ use axum::Router;
 use tower_http::trace::TraceLayer;
 
 pub use auth::AuthUser;
-pub use buffer::{BufferProbe, BufferStatus};
+pub use buffer::{BufferProbe, BufferStatus, ConfigKicker};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
@@ -156,6 +157,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/bounces", get(handlers::deliverability::list_bounces))
         .route("/dsn-messages", get(handlers::deliverability::list_dsn))
         .route(
+            "/dsn-messages/ingest",
+            post(handlers::deliverability::ingest_dsn),
+        )
+        .route(
             "/feedback-loops",
             get(handlers::deliverability::list_feedback_loops)
                 .post(handlers::deliverability::upsert_feedback_loop),
@@ -169,6 +174,10 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::deliverability::list_feedback_reports),
         )
         .route(
+            "/feedback-reports/ingest",
+            post(handlers::deliverability::ingest_feedback_report),
+        )
+        .route(
             "/dmarc/reports",
             get(handlers::deliverability::list_dmarc_reports),
         )
@@ -177,6 +186,7 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::deliverability::dmarc_domains),
         )
         .route("/domain-check", post(handlers::domain_check::domain_check))
+        .route("/tools/self-test", post(handlers::self_test::self_test))
         // ---- Inbound (US5) ----
         .route(
             "/inbound-routes",
@@ -220,6 +230,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/dashboard/summary",
             get(handlers::operations::dashboard_summary),
+        )
+        .route(
+            "/dashboard/stats",
+            get(handlers::operations::dashboard_stats),
         )
         .route("/queues", get(handlers::operations::list_queues))
         .route("/queues/action", post(handlers::operations::queue_action))
@@ -297,8 +311,17 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/inject", post(handlers::injection::inject))
         // 002-cluster-ha US6: operator-facing cluster health (read-only).
+        .route(
+            "/cluster/leader-health",
+            get(handlers::cluster::leader_health),
+        )
         .route("/cluster/status", get(handlers::cluster::cluster_status))
         .route("/cluster/buffer", get(handlers::cluster::cluster_buffer))
+        // 003 US2: node self-registration (leader-only; RBAC cluster:write).
+        .route(
+            "/cluster/nodes/register",
+            post(handlers::cluster::register_node),
+        )
         .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));

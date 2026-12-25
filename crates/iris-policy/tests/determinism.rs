@@ -13,6 +13,7 @@ fn vmta(name: &str) -> Vmta {
         ehlo_domain: "mail.example.com".into(),
         tls_mode: "Opportunistic".into(),
         egress_identity: None,
+        proxy_server: None,
         enabled: true,
     }
 }
@@ -21,6 +22,7 @@ fn rule(priority: i32, mailclass: &str) -> RoutingRule {
     RoutingRule {
         id: Uuid::new_v4(),
         priority,
+        match_type: "recipient_domain".into(),
         match_header: None,
         match_conditions: serde_json::json!({}),
         match_recipient: Some("example.com".into()),
@@ -97,9 +99,14 @@ fn init_checksum_isolates_listener_changes() {
             kind: "inbound-mx".into(),
             bind: "0.0.0.0".into(),
             port: 25,
+            hostname: "mx.example.com".into(),
             relay_allowlist: vec![],
-            role: "mx".into(),
-            tls_mode: "Opportunistic".into(),
+            tls_enabled: false,
+            tls_cert_path: String::new(),
+            tls_key_path: String::new(),
+            require_auth: false,
+            max_message_size: 0,
+            allowed_from_domains: vec![],
             enabled: true,
         }],
         ..Default::default()

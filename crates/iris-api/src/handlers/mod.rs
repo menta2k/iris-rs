@@ -12,4 +12,5 @@ pub mod monitoring;
 pub mod observe;
 pub mod operations;
 pub mod outbound;
+pub mod self_test;
 pub mod users;
