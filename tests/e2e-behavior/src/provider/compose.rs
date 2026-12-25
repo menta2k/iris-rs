@@ -341,7 +341,10 @@ impl ComposeProvider {
                 .json()
                 .await
                 .map_err(|e| ProviderError::Observation(e.to_string()))?;
-            let max = v.get("max_concurrent").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+            let max = v
+                .get("max_concurrent")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0) as u32;
             let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
             Ok((max, total))
         })
@@ -391,7 +394,7 @@ impl ComposeProvider {
         // Fail loudly on a non-2xx/3xx reply instead of silently returning Ok (a swallowed
         // relay/greylist rejection is why "nothing reached the sink" with no other clue).
         let want = |l: &str, ok: &[u8], step: &str| -> Result<(), ProviderError> {
-            if l.len() >= 1 && ok.contains(&l.as_bytes()[0]) {
+            if !l.is_empty() && ok.contains(&l.as_bytes()[0]) {
                 Ok(())
             } else {
                 Err(ProviderError::Environment(format!(
