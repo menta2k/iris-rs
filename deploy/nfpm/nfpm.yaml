@@ -8,7 +8,10 @@
 name: iris
 arch: amd64
 platform: linux
-version: ${IRIS_VERSION:-0.1.0}
+# nfpm's env expansion does NOT support the bash `:-default` syntax (it would
+# treat the whole `IRIS_VERSION:-x` as the var name and fall back to its
+# 0.0.0-rc0 placeholder), so use the plain form. IRIS_VERSION must be set.
+version: ${IRIS_VERSION}
 section: mail
 priority: optional
 maintainer: iris-rs maintainers <maintainers@example.com>
