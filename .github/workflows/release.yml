@@ -126,8 +126,12 @@ jobs:
           ls -la "$GITHUB_WORKSPACE/dist/"
           # Fail loudly if nfpm didn't stamp the real version into the packages
           # (e.g. env expansion silently fell back to its 0.0.0-rc0 placeholder).
-          if ! ls "$GITHUB_WORKSPACE"/dist/ | grep -q "${IRIS_VERSION}"; then
-            echo "::error::nfpm did not stamp IRIS_VERSION=${IRIS_VERSION} into package names"
+          # nfpm normalizes a prerelease '-' to '~' in deb/rpm versions
+          # (0.0.0-dev.abc -> 0.0.0~dev.abc), so check for the normalized form;
+          # a clean release tag like 0.1.0 has no '-' and is unchanged.
+          expected="${IRIS_VERSION//-/~}"
+          if ! ls "$GITHUB_WORKSPACE"/dist/ | grep -q "$expected"; then
+            echo "::error::nfpm did not stamp version ${IRIS_VERSION} (expected '$expected') into package names"
             exit 1
           fi
 
