@@ -113,13 +113,17 @@ jobs:
           nfpm --version
 
       - name: Build .deb and .rpm
-        # nfpm.yaml reads ${IRIS_VERSION} for the package version and resolves its
-        # content paths (../../target/release/iris) relative to its own directory.
+        # nfpm resolves `src`/script paths relative to the CURRENT WORKING DIR,
+        # not the config file, so run it from deploy/nfpm/ where its ../../target,
+        # ../../configs and ./iris.service paths are correct. Output to the
+        # repo-root dist/ that the upload/release steps below reference.
+        # nfpm.yaml reads ${IRIS_VERSION} for the package version.
         run: |
           mkdir -p dist
-          nfpm package -f deploy/nfpm/nfpm.yaml -p deb -t dist/
-          nfpm package -f deploy/nfpm/nfpm.yaml -p rpm -t dist/
-          ls -la dist/
+          cd deploy/nfpm
+          nfpm package -f nfpm.yaml -p deb -t "$GITHUB_WORKSPACE/dist/"
+          nfpm package -f nfpm.yaml -p rpm -t "$GITHUB_WORKSPACE/dist/"
+          ls -la "$GITHUB_WORKSPACE/dist/"
 
       - name: Upload packages as workflow artifacts
         uses: actions/upload-artifact@v4

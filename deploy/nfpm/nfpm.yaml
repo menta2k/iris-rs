@@ -1,7 +1,10 @@
 # nfpm config for Debian/RPM packages of the iris-rs control plane.
-# Build the binary first (`cargo build --release --bin iris`), then:
-#   nfpm package -f deploy/nfpm/nfpm.yaml -p deb -t dist/
-#   nfpm package -f deploy/nfpm/nfpm.yaml -p rpm -t dist/
+# nfpm resolves the src/script paths below relative to the CURRENT WORKING
+# DIRECTORY, not this file, so run it from this directory (deploy/nfpm/).
+# Build the binary first (`cargo build --release --bin iris` from the repo
+# root), then, from deploy/nfpm/:
+#   nfpm package -f nfpm.yaml -p deb -t "$REPO_ROOT/dist/"
+#   nfpm package -f nfpm.yaml -p rpm -t "$REPO_ROOT/dist/"
 name: iris
 arch: amd64
 platform: linux
