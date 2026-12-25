@@ -35,6 +35,15 @@ jobs:
       IRIS_TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@v4
+      # The push-only coverage step does an llvm-cov instrumented rebuild of the
+      # whole workspace (roughly doubling the target dir), which fills the ~14GB
+      # runner disk and makes the rust-cache save step fail with "No space left
+      # on device". Drop large preinstalled SDKs we never use to reclaim ~12GB.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          df -h /
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
