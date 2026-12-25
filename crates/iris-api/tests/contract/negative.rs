@@ -68,7 +68,7 @@ async fn unknown_ids_are_404() {
             &format!("/api/v1/inbound-routes/{missing}"),
             Some(&t),
             Some(json!({
-                "domain": "x.example", "kind": "maildir"
+                "domain": "x.example", "kind": "maildir", "destination": "/var/mail/x"
             })),
         )
         .await;
@@ -95,7 +95,9 @@ async fn duplicate_unique_resource_is_409() {
     };
     let t = h.owner_token().await;
 
-    let body = json!({ "domain": "dup.example.com", "kind": "maildir" });
+    // A maildir route requires an absolute-path destination (spec 004 US4 validation).
+    let body =
+        json!({ "domain": "dup.example.com", "kind": "maildir", "destination": "/var/mail/dup" });
     let (status, _) = h
         .request(
             "POST",
