@@ -124,6 +124,12 @@ jobs:
           nfpm package -f nfpm.yaml -p deb -t "$GITHUB_WORKSPACE/dist/"
           nfpm package -f nfpm.yaml -p rpm -t "$GITHUB_WORKSPACE/dist/"
           ls -la "$GITHUB_WORKSPACE/dist/"
+          # Fail loudly if nfpm didn't stamp the real version into the packages
+          # (e.g. env expansion silently fell back to its 0.0.0-rc0 placeholder).
+          if ! ls "$GITHUB_WORKSPACE"/dist/ | grep -q "${IRIS_VERSION}"; then
+            echo "::error::nfpm did not stamp IRIS_VERSION=${IRIS_VERSION} into package names"
+            exit 1
+          fi
 
       - name: Upload packages as workflow artifacts
         uses: actions/upload-artifact@v4
