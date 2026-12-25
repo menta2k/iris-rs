@@ -18,6 +18,7 @@ members = [
     "crates/iris-selftest",
     "crates/iris-workers",
     "crates/iris-testkit",
+    "crates/iris-doctor",
     "bin/iris",
     "tests/e2e-behavior",
 ]
@@ -33,6 +34,7 @@ iris-secrets = { path = "crates/iris-secrets" }
 iris-db = { path = "crates/iris-db" }
 iris-redis = { path = "crates/iris-redis" }
 iris-cluster = { path = "crates/iris-cluster" }
+iris-doctor = { path = "crates/iris-doctor" }
 iris-policy = { path = "crates/iris-policy" }
 iris-mta = { path = "crates/iris-mta" }
 iris-rspamd = { path = "crates/iris-rspamd" }
@@ -109,6 +111,7 @@ utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
 # Misc
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 time = "0.3"
 
 [workspace.lints.rust]

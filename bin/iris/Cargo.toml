@@ -20,8 +20,13 @@ iris-secrets = { workspace = true }
 iris-workers = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-acme = { workspace = true }
+iris-doctor = { workspace = true }
 axum = { workspace = true }
 sqlx = { workspace = true }
+reqwest = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+sysinfo = { workspace = true }
 async-trait = "0.1"
 uuid = { workspace = true }
 tokio = { workspace = true }

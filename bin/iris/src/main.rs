@@ -30,6 +30,8 @@ use iris_workers::{
 };
 use tracing_subscriber::EnvFilter;
 
+mod doctor;
+
 /// A fixed, well-known AES key used ONLY when `auth.dev_bypass` is set and no
 /// real key is configured — never in production (config validation requires a
 /// real key otherwise).
@@ -43,6 +45,17 @@ const CONFIG_RECONCILE_INTERVAL_SECS: u64 = 5;
 async fn main() -> anyhow::Result<()> {
     let config_path = parse_config_arg();
     let cfg = Config::load(config_path.as_deref())?;
+
+    // `iris doctor [--json]` — one-shot health diagnostics over the control
+    // plane's dependencies, then exit with a status reflecting the worst check.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "doctor") {
+        // Keep probe-level logging out of the human report; the report is the output.
+        init_tracing("error");
+        let json = args.iter().any(|a| a == "--json");
+        let code = doctor::run(&cfg, json).await;
+        std::process::exit(code);
+    }
 
     init_tracing(&cfg.log.level);
     tracing::info!(

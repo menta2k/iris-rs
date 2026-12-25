@@ -4,6 +4,7 @@
 pub mod ackgate;
 pub mod cache;
 pub mod conn;
+pub mod health;
 pub mod injauth;
 pub mod kick;
 pub mod streams;

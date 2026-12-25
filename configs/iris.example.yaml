@@ -33,6 +33,11 @@ kumomta:
   restart_command: ""
   restart_url: ""
   log_stream_redis_url: ""
+  # Optional sidecar daemons probed by `iris doctor`. Leave empty when not run
+  # alongside iris: doctor then reports them as "not configured" rather than
+  # failing. Set to the daemon's base URL to have doctor check its reachability.
+  proxy_url: ""              # kumo-proxy egress proxy
+  tsa_url: ""                # KumoMTA traffic-shaping-automation (tsa-daemon)
   # Mail-event log transport (spec 004 US3): "http" (default) posts each record to
   # log_hook_url; "redis_stream" XADDs records straight to the shared stream
   # (reuses data.redis), lower overhead for mass mailing. Same consumer either way.

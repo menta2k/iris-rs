@@ -243,6 +243,12 @@ pub struct KumoConfig {
     pub restart_command: String,
     pub restart_url: String,
     pub log_stream_redis_url: String,
+    /// Optional base URL of the `kumo-proxy` egress proxy daemon. When set,
+    /// `iris doctor` probes its reachability; empty ⇒ not integrated/managed.
+    pub proxy_url: String,
+    /// Optional base URL of the KumoMTA traffic-shaping-automation (`tsa-daemon`).
+    /// When set, `iris doctor` probes its reachability; empty ⇒ not integrated.
+    pub tsa_url: String,
     /// HTTP endpoint the generated kumod policy ships log records to (the log
     /// hook). Empty disables the hook. Logs reach iris's ingest pipeline here.
     pub log_hook_url: String,
@@ -512,6 +518,8 @@ impl Default for KumoConfig {
             restart_command: String::new(),
             restart_url: String::new(),
             log_stream_redis_url: String::new(),
+            proxy_url: String::new(),
+            tsa_url: String::new(),
             log_hook_url: String::new(),
             log_transport: "http".into(),
             log_stream_name: "iris.mail.events".into(),
