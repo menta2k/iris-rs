@@ -171,25 +171,6 @@ fn verp_bounce_suppress(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
     bail!("recipient {to} was not auto-suppressed within 30s after a forced bounce")
 }
 
-// ---------------------------------------------------------------------------
-// Pending live scenarios (registered + tagged; bodies to be completed against live infra).
-// They fail loudly if run live, never false-pass; they are skipped against the stub.
-// ---------------------------------------------------------------------------
-
-fn pending(p: &dyn EnvironmentProvider, what: &str) -> anyhow::Result<()> {
-    // Touch the provider so the signature is used, then report the gap explicitly.
-    let _ = p.endpoints();
-    bail!("scenario '{what}' body pending live-infra implementation (see tasks.md)")
-}
-
-macro_rules! pending_scenario {
-    ($name:ident, $what:literal) => {
-        fn $name(p: &dyn EnvironmentProvider) -> anyhow::Result<()> {
-            pending(p, $what)
-        }
-    };
-}
-
 /// A rustls certificate verifier that accepts anything — used ONLY by the test SMTP
 /// client to STARTTLS into kumod's self-signed listener cert (a throwaway test fixture).
 /// The test is asserting AUTH enforcement, not certificate trust.
@@ -1913,7 +1894,8 @@ fn cluster_secret_materialization(p: &dyn EnvironmentProvider) -> anyhow::Result
     for path in &key_paths {
         for n in 0..nodes {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-            let (mut last_mode, mut last_size) = (String::new(), 0u64);
+            let mut last_mode;
+            let mut last_size;
             let ok = loop {
                 last_mode = p
                     .node_exec(n, &["stat", "-c", "%a", path])
@@ -2016,8 +1998,8 @@ fn cluster_aggregate_throttle(p: &dyn EnvironmentProvider) -> anyhow::Result<()>
     // Drain: poll until every message has landed (or a generous deadline). The dwell makes this
     // take real time; that dwell is exactly what forces connections to overlap.
     let deadline = Instant::now() + Duration::from_secs(60);
-    let mut max_concurrent = 0u32;
-    let mut total = 0u32;
+    let mut max_concurrent;
+    let mut total;
     loop {
         match p.observe(&ObserveQuery::SinkConcurrency) {
             Ok(Observation::SinkConcurrency {
