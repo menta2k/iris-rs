@@ -2443,7 +2443,8 @@ mod tests {
 
     #[test]
     fn ids_match_catalog_count() {
-        // 2 meta + 6 US1 + 3 US2 + 4 US3 + 2 US4 + 2 US6 + 2 US7 + 1 US8 = 22
-        assert_eq!(all().len(), 22);
+        // 2 meta + 7 US1 + 3 US2 + 4 US3 + 2 US4 + 2 US6 + 2 US7 + 1 US8 = 23
+        // (US1 includes submission-allowed-from, spec 007)
+        assert_eq!(all().len(), 23);
     }
 }
