@@ -18,6 +18,8 @@ mod injection;
 mod monitoring;
 #[path = "contract/negative.rs"]
 mod negative;
+#[path = "contract/node_identity.rs"]
+mod node_identity;
 #[path = "contract/observe.rs"]
 mod observe;
 #[path = "contract/operations.rs"]

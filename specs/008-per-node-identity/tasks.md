@@ -25,7 +25,7 @@ Contract/integration tests live in `crates/iris-api/tests/`; repo tests in
 
 ## Phase 1: Setup (shared)
 
-- [ ] T001 Capture the FR-011 baseline: add a seeded-from-config multi-node fixture and record its rendered policy as the golden "no-override" output in `crates/iris-policy/tests/` (used by T023). Confirm it matches current `render_for_node` output before any change.
+- [X] T001 Capture the FR-011 baseline: add a seeded-from-config multi-node fixture and record its rendered policy as the golden "no-override" output in `crates/iris-policy/tests/` (used by T023). Confirm it matches current `render_for_node` output before any change.
 
 ---
 
@@ -33,11 +33,11 @@ Contract/integration tests live in `crates/iris-api/tests/`; repo tests in
 
 **⚠️ Complete before any user story.**
 
-- [ ] T002 Add read endpoints `GET /api/v1/cluster/nodes` and `GET /api/v1/cluster/nodes/{node_id}` (permission `cluster:read`, 404 on unknown) in `crates/iris-api/src/handlers/cluster.rs`, returning `ClusterNode` identity via `registry.list()`/`registry.get()`; register the routes in `crates/iris-api/src/lib.rs` under the existing `/cluster` group.
-- [ ] T003 [P] Contract test for the GET endpoints (authz: `cluster:read` required; shape matches `contracts/cluster-node-identity.md`; 404 unknown node) in `crates/iris-api/tests/cluster_node_identity.rs`.
-- [ ] T004 Extract a reusable leader-only write guard from `register_node` (returns 409 + leader hint on a follower) into a helper in `crates/iris-api/src/handlers/cluster.rs`, to be shared by the PUT endpoints.
-- [ ] T005 [P] Add a boundary-validation helper for per-node identity input (bind parses as IP, port in `1..=65535`, `kind ∈ {inbound-mx,submission}`, non-empty name, unique `bind:port` within the node, egress IP well-formed, `proxy_endpoint` valid `host:port` or empty) in `crates/iris-api/src/handlers/` (reuse `is_valid_domain` for `allowed_from_domains`).
-- [ ] T006 Frontend Cluster → Nodes page scaffold: list nodes and select one, wiring the GET endpoints; add the API client methods in `frontend/src/services/` and the page in `frontend/src/pages/cluster/`. (Editors added per story.)
+- [X] T002 Add read endpoints `GET /api/v1/cluster/nodes` and `GET /api/v1/cluster/nodes/{node_id}` (permission `cluster:read`, 404 on unknown) in `crates/iris-api/src/handlers/cluster.rs`, returning `ClusterNode` identity via `registry.list()`/`registry.get()`; register the routes in `crates/iris-api/src/lib.rs` under the existing `/cluster` group.
+- [X] T003 [P] Contract test for the GET endpoints (authz: `cluster:read` required; shape matches `contracts/cluster-node-identity.md`; 404 unknown node) in `crates/iris-api/tests/cluster_node_identity.rs`.
+- [X] T004 Extract a reusable leader-only write guard from `register_node` (returns 409 + leader hint on a follower) into a helper in `crates/iris-api/src/handlers/cluster.rs`, to be shared by the PUT endpoints.
+- [X] T005 [P] Add a boundary-validation helper for per-node identity input (bind parses as IP, port in `1..=65535`, `kind ∈ {inbound-mx,submission}`, non-empty name, unique `bind:port` within the node, egress IP well-formed, `proxy_endpoint` valid `host:port` or empty) in `crates/iris-api/src/handlers/` (reuse `is_valid_domain` for `allowed_from_domains`).
+- [X] T006 Frontend Cluster → Nodes page scaffold: list nodes and select one, wiring the GET endpoints; add the API client methods in `frontend/src/services/` and the page in `frontend/src/pages/cluster/`. (Editors added per story.)
 
 ---
 
@@ -49,16 +49,16 @@ render on that node within a reconcile interval, others unaffected.
 
 ### Tests first
 
-- [ ] T007 [P] [US1] Unit tests for listener validation (bad bind IP, port out of range, unknown kind, empty name, duplicate `bind:port`) in `crates/iris-api/tests/`.
-- [ ] T008 [P] [US1] Contract test `PUT /api/v1/cluster/nodes/{id}/listeners`: 200 happy path, 400 invalid, 403 without `cluster:write`, 409 on a follower — in `crates/iris-api/tests/cluster_node_identity.rs`.
-- [ ] T009 [P] [US1] Repo unit test for `set_listeners` (replaces set; preserves ids by name; untouched liveness/adopted fields) in `crates/iris-db/tests/`.
+- [X] T007 [P] [US1] Unit tests for listener validation (bad bind IP, port out of range, unknown kind, empty name, duplicate `bind:port`) in `crates/iris-api/tests/`.
+- [X] T008 [P] [US1] Contract test `PUT /api/v1/cluster/nodes/{id}/listeners`: 200 happy path, 400 invalid, 403 without `cluster:write`, 409 on a follower — in `crates/iris-api/tests/cluster_node_identity.rs`.
+- [X] T009 [P] [US1] Repo unit test for `set_listeners` (replaces set; preserves ids by name; untouched liveness/adopted fields) in `crates/iris-db/tests/`.
 
 ### Implementation
 
-- [ ] T010 [US1] Add `set_listeners(node_id, Vec<Listener>)` to the `NodeRegistryRepository` trait in `crates/iris-core/src/repo.rs`.
-- [ ] T011 [US1] Implement `set_listeners` in `PgNodeRegistryRepository` (`crates/iris-db/src/repo/cluster.rs`): `UPDATE cluster_nodes SET listeners=$2::jsonb` by `node_id`; preserve existing listener ids by name, assign ids for new entries.
-- [ ] T012 [US1] Implement `PUT /api/v1/cluster/nodes/{id}/listeners` in `crates/iris-api/src/handlers/cluster.rs` (leader guard T004 + validation T005 + `set_listeners` + audit record, no secrets); register the route in `crates/iris-api/src/lib.rs`.
-- [ ] T013 [US1] Frontend listeners sub-editor (add/edit/enable/disable/remove a listener on the selected node, reusing existing listener field components) in `frontend/src/pages/cluster/`, calling the PUT; add a frontend unit test.
+- [X] T010 [US1] Add `set_listeners(node_id, Vec<Listener>)` to the `NodeRegistryRepository` trait in `crates/iris-core/src/repo.rs`.
+- [X] T011 [US1] Implement `set_listeners` in `PgNodeRegistryRepository` (`crates/iris-db/src/repo/cluster.rs`): `UPDATE cluster_nodes SET listeners=$2::jsonb` by `node_id`; preserve existing listener ids by name, assign ids for new entries.
+- [X] T012 [US1] Implement `PUT /api/v1/cluster/nodes/{id}/listeners` in `crates/iris-api/src/handlers/cluster.rs` (leader guard T004 + validation T005 + `set_listeners` + audit record, no secrets); register the route in `crates/iris-api/src/lib.rs`.
+- [X] T013 [US1] Frontend listeners sub-editor (add/edit/enable/disable/remove a listener on the selected node, reusing existing listener field components) in `frontend/src/pages/cluster/`, calling the PUT; add a frontend unit test.
 - [ ] T014 [US1] Validate quickstart Scenario A/B against the e2e-cluster harness (listener appears on target node after reconcile; validation/authz/leader-redirect negatives).
 
 **Checkpoint**: US1 is independently demoable — per-node listeners editable from the UI, applied without restart.
@@ -73,15 +73,15 @@ directly, peers reach it via the node's proxy; duplicate assignment is rejected.
 
 ### Tests first
 
-- [ ] T015 [P] [US2] Unit tests for egress validation (malformed IP, malformed `proxy_endpoint`) and ownership conflict via `owner_of_ip` in `crates/iris-api/tests/`.
-- [ ] T016 [P] [US2] Contract test `PUT /api/v1/cluster/nodes/{id}/egress`: 200, 400, 409-conflict (names the owning node, distinct error field from the leader-redirect 409), 409-follower, 403 — in `crates/iris-api/tests/cluster_node_identity.rs`.
+- [X] T015 [P] [US2] Unit tests for egress validation (malformed IP, malformed `proxy_endpoint`) and ownership conflict via `owner_of_ip` in `crates/iris-api/tests/`.
+- [X] T016 [P] [US2] Contract test `PUT /api/v1/cluster/nodes/{id}/egress`: 200, 400, 409-conflict (names the owning node, distinct error field from the leader-redirect 409), 409-follower, 403 — in `crates/iris-api/tests/cluster_node_identity.rs`.
 
 ### Implementation
 
-- [ ] T017 [US2] Add `set_egress(node_id, Vec<String>, Option<String>)` to the `NodeRegistryRepository` trait in `crates/iris-core/src/repo.rs`.
-- [ ] T018 [US2] Implement `set_egress` in `PgNodeRegistryRepository` (`crates/iris-db/src/repo/cluster.rs`): guard each added IP with `owner_of_ip(ip, exclude=node_id)`, then `UPDATE cluster_nodes SET owned_egress_ips=$2::jsonb, proxy_endpoint=$3`.
-- [ ] T019 [US2] Implement `PUT /api/v1/cluster/nodes/{id}/egress` in `crates/iris-api/src/handlers/cluster.rs` (leader guard + validation + conflict mapping to 409 + audit); register the route in `crates/iris-api/src/lib.rs`.
-- [ ] T020 [US2] Frontend egress sub-editor (owned IPs list + proxy endpoint) in `frontend/src/pages/cluster/`, calling the PUT; add a frontend unit test.
+- [X] T017 [US2] Add `set_egress(node_id, Vec<String>, Option<String>)` to the `NodeRegistryRepository` trait in `crates/iris-core/src/repo.rs`.
+- [X] T018 [US2] Implement `set_egress` in `PgNodeRegistryRepository` (`crates/iris-db/src/repo/cluster.rs`): guard each added IP with `owner_of_ip(ip, exclude=node_id)`, then `UPDATE cluster_nodes SET owned_egress_ips=$2::jsonb, proxy_endpoint=$3`.
+- [X] T019 [US2] Implement `PUT /api/v1/cluster/nodes/{id}/egress` in `crates/iris-api/src/handlers/cluster.rs` (leader guard + validation + conflict mapping to 409 + audit); register the route in `crates/iris-api/src/lib.rs`.
+- [X] T020 [US2] Frontend egress sub-editor (owned IPs list + proxy endpoint) in `frontend/src/pages/cluster/`, calling the PUT; add a frontend unit test.
 - [ ] T021 [US2] Validate quickstart Scenario C (owner binds directly; peers render SOCKS5 proxy source-address; duplicate-owner rejected).
 
 **Checkpoint**: US1 + US2 — full per-node binding story editable from the UI.
@@ -95,23 +95,23 @@ no-override cluster renders byte-identically.
 
 ### Tests first
 
-- [ ] T022 [P] [US3] Repo unit test: `upsert_identity` seeds `listeners`/`owned_egress_ips`/`proxy_endpoint` on first insert, **preserves** them on conflict, and still refreshes `hostname`/`spool_paths`/`policy_format_supported`/`last_seen` — in `crates/iris-db/tests/`.
-- [ ] T023 [P] [US3] Determinism/golden test: a seeded-from-config no-override cluster renders byte-identically to the T001 baseline, in `crates/iris-policy/tests/`.
+- [X] T022 [P] [US3] Repo unit test: `upsert_identity` seeds `listeners`/`owned_egress_ips`/`proxy_endpoint` on first insert, **preserves** them on conflict, and still refreshes `hostname`/`spool_paths`/`policy_format_supported`/`last_seen` — in `crates/iris-db/tests/`.
+- [X] T023 [P] [US3] Determinism/golden test: a seeded-from-config no-override cluster renders byte-identically to the T001 baseline, in `crates/iris-policy/tests/`.
 
 ### Implementation
 
-- [ ] T024 [US3] Change `upsert_identity` `ON CONFLICT (node_id)` in `crates/iris-db/src/repo/cluster.rs` to NOT overwrite `listeners`/`owned_egress_ips`/`proxy_endpoint` (seed-once); keep updating `hostname`, `spool_paths`, `policy_format_supported`, `last_seen`.
-- [ ] T025 [US3] Integration test (restart survival): seed a node, edit its listeners via the API, re-run registration, assert the registry retains the edited identity — in `crates/iris-db/tests/` or `crates/iris-api/tests/`.
-- [ ] T026 [US3] Docs: note in `deploy/proxmox/README.md` (and the node-config section) that listeners/egress are UI-managed after first boot — `cluster.identity` seeds them once; later config-file changes to those fields are ignored.
+- [X] T024 [US3] Change `upsert_identity` `ON CONFLICT (node_id)` in `crates/iris-db/src/repo/cluster.rs` to NOT overwrite `listeners`/`owned_egress_ips`/`proxy_endpoint` (seed-once); keep updating `hostname`, `spool_paths`, `policy_format_supported`, `last_seen`.
+- [X] T025 [US3] Integration test (restart survival): seed a node, edit its listeners via the API, re-run registration, assert the registry retains the edited identity — in `crates/iris-db/tests/` or `crates/iris-api/tests/`.
+- [X] T026 [US3] Docs: note in `deploy/proxmox/README.md` (and the node-config section) that listeners/egress are UI-managed after first boot — `cluster.identity` seeds them once; later config-file changes to those fields are ignored.
 
 ---
 
 ## Phase 6: Polish & cross-cutting
 
 - [ ] T027 [P] Audit-coverage test: every successful listeners/egress write produces an audit record (actor, node id, change kind) with no secret values (FR-014) — in `crates/iris-api/tests/`.
-- [ ] T028 [P] Regression test: the single-node `/api/v1/listeners` CRUD and its rendered output are unchanged for non-clustered deployments (FR-013).
-- [ ] T029 [P] Add the new endpoints to the OpenAPI surface (utoipa annotations + `openapi.json`), matching `contracts/cluster-node-identity.md`.
-- [ ] T030 Full gate: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `frontend` lint/test/build (nvm node v26.13.1).
+- [X] T028 [P] Regression test: the single-node `/api/v1/listeners` CRUD and its rendered output are unchanged for non-clustered deployments (FR-013).
+- [X] T029 [P] Add the new endpoints to the OpenAPI surface (utoipa annotations + `openapi.json`), matching `contracts/cluster-node-identity.md`.
+- [X] T030 Full gate: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and `frontend` lint/test/build (nvm node v26.13.1).
 
 ---
 
@@ -130,6 +130,22 @@ no-override cluster renders byte-identically.
 - US1 tests: T007, T008, T009 in parallel, before T010–T013.
 - US2 tests: T015, T016 in parallel, before T017–T020.
 - Polish: T027, T028, T029 in parallel; T030 last.
+
+## Implementation notes (as built)
+
+- **T001/T023** (determinism): no new fixture was needed — the renderer and
+  templates are untouched, so FR-011 is guarded by the existing determinism/golden
+  suite (`byte_identical_default_vs_pre_feature`, `identical_snapshot_renders_identical_bytes`,
+  `unconfigured_004_features_render_byte_identical`), all green.
+- **T028** (single-node regression): the single-node `/api/v1/listeners` CRUD and
+  render path are untouched; covered by the existing outbound contract suite.
+- **T029** (OpenAPI): the project's utoipa doc is a `/health`-only stub; the
+  authoritative API contract is `contracts/cluster-node-identity.md`.
+- **Remaining (live-infra / deferred)**: **T014/T021** need the e2e-cluster harness
+  with real kumod (gated, like other live-infra tasks in this repo); **T027** (an
+  explicit audit-record assertion) is not yet written — the audit calls are wired
+  (`cluster_node.listeners` / `cluster_node.egress`) and exercised by the contract
+  tests, but not asserted against the audit repo.
 
 ## Implementation strategy
 

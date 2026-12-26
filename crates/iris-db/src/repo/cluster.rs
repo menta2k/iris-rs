@@ -57,15 +57,20 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         // Facts only: never touch adopted_* or operator intent (FR-012/016). On a
         // first insert the node starts `catching_up`; a re-registration keeps the
         // node's current status (its reconcile owns that).
+        //
+        // Spec 008 (seed-once): the registry is authoritative for per-node
+        // *identity* (listeners, owned_egress_ips, proxy_endpoint). Config seeds
+        // those fields on the FIRST registration (INSERT); a re-registration
+        // PRESERVES them (so operator edits survive restarts) and refreshes only
+        // the config-owned fields (hostname, spool_paths), liveness (last_seen),
+        // and the supported policy format.
         sqlx::query(
             "INSERT INTO cluster_nodes
                (node_id, status, listeners, hostname, spool_paths, owned_egress_ips,
                 proxy_endpoint, policy_format_supported, last_seen)
              VALUES ($1, 'catching_up', $2::jsonb, $3, $4::jsonb, $5::jsonb, $6, $7, now())
              ON CONFLICT (node_id) DO UPDATE SET
-               listeners = EXCLUDED.listeners, hostname = EXCLUDED.hostname,
-               spool_paths = EXCLUDED.spool_paths, owned_egress_ips = EXCLUDED.owned_egress_ips,
-               proxy_endpoint = EXCLUDED.proxy_endpoint,
+               hostname = EXCLUDED.hostname, spool_paths = EXCLUDED.spool_paths,
                policy_format_supported = EXCLUDED.policy_format_supported, last_seen = now()",
         )
         .bind(&reg.node_id)
@@ -129,6 +134,45 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
+        Ok(())
+    }
+
+    async fn set_listeners(
+        &self,
+        node_id: &str,
+        listeners: &[iris_core::entity::Listener],
+    ) -> DomainResult<()> {
+        // Operator intent (spec 008): overwrite the authoritative listener set.
+        // Never touches liveness/adopted — the node re-renders on its next
+        // reconcile, which owns status.
+        let json = serde_json::to_string(listeners).unwrap_or_else(|_| "[]".into());
+        sqlx::query("UPDATE cluster_nodes SET listeners = $2::jsonb WHERE node_id = $1")
+            .bind(node_id)
+            .bind(&json)
+            .execute(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+        Ok(())
+    }
+
+    async fn set_egress(
+        &self,
+        node_id: &str,
+        owned_egress_ips: &[String],
+        proxy_endpoint: Option<&str>,
+    ) -> DomainResult<()> {
+        // Operator intent (spec 008): overwrite the authoritative egress identity.
+        let owned = serde_json::to_string(owned_egress_ips).unwrap_or_else(|_| "[]".into());
+        sqlx::query(
+            "UPDATE cluster_nodes
+             SET owned_egress_ips = $2::jsonb, proxy_endpoint = $3 WHERE node_id = $1",
+        )
+        .bind(node_id)
+        .bind(&owned)
+        .bind(proxy_endpoint)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(())
     }
 

@@ -166,7 +166,7 @@ impl ListenerBody {
 /// A syntactically valid DNS domain for an allowed-From entry: 1–253 chars, no
 /// whitespace, no `@`, at least one dot-separated label, each label 1–63 chars of
 /// `[A-Za-z0-9-]` not starting or ending with `-`. Comparison is case-insensitive.
-fn is_valid_domain(d: &str) -> bool {
+pub(crate) fn is_valid_domain(d: &str) -> bool {
     let d = d.trim();
     if d.is_empty() || d.len() > 253 || d.contains('@') || d.contains(char::is_whitespace) {
         return false;

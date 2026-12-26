@@ -327,6 +327,23 @@ pub fn build_router(state: AppState) -> Router {
             "/cluster/nodes/register",
             post(handlers::cluster::register_node),
         )
+        // 008 per-node-identity: operator-managed listeners + egress identity.
+        .route(
+            "/cluster/nodes",
+            get(handlers::cluster::list_node_identities),
+        )
+        .route(
+            "/cluster/nodes/:node_id",
+            get(handlers::cluster::get_node_identity),
+        )
+        .route(
+            "/cluster/nodes/:node_id/listeners",
+            put(handlers::cluster::set_node_listeners),
+        )
+        .route(
+            "/cluster/nodes/:node_id/egress",
+            put(handlers::cluster::set_node_egress),
+        )
         .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));

@@ -92,6 +92,19 @@ mod tests {
                 .push((id.into(), status.into()));
             Ok(())
         }
+        async fn set_listeners(
+            &self,
+            _: &str,
+            _: &[iris_core::entity::Listener],
+        ) -> DomainResult<()> {
+            Ok(())
+        }
+        async fn set_egress(&self, id: &str, ips: &[String], _: Option<&str>) -> DomainResult<()> {
+            let mut g = self.owners.lock().unwrap();
+            g.retain(|(nid, _)| nid != id);
+            g.push((id.into(), ips.to_vec()));
+            Ok(())
+        }
         async fn owner_of_ip(&self, ip: &str, exclude: &str) -> DomainResult<Option<String>> {
             Ok(self
                 .owners
