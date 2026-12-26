@@ -130,9 +130,9 @@ load_settings() {
 	# shellcheck disable=SC1090
 	. "$ENV_FILE"
 
-	: "${IRIS_VERSION:=0.2.0}"
-	[[ ${IRIS_VERSION} == 0.2.0 && -z ${IRIS_DEB_SHA256:-} ]] &&
-		IRIS_DEB_SHA256=71121c76669ffb85f14beae0d17edbd052950761a526963df30f8d06ef075fad
+	: "${IRIS_VERSION:=0.2.1}"
+	[[ ${IRIS_VERSION} == 0.2.1 && -z ${IRIS_DEB_SHA256:-} ]] &&
+		IRIS_DEB_SHA256=e4eab4b80d7d169fa9497b0d8d0e93aef6696eebd0ace822838ca176f8b235ed
 	: "${IRIS_DEB_SHA256:=}"
 	: "${DATA_DISK:=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1}"
 	: "${CLUSTER_IP:=}" "${CLUSTER_NET:=}" "${PEERS:=}" "${CLUSTER_BIND:=0.0.0.0:7000}"
