@@ -181,9 +181,8 @@ pub enum LogTransport {
 /// rendering (see [`ConfigSnapshot::sort`]).
 ///
 /// Spec 003: this is the **cluster-shared** desired state — identical on every
-/// node. Node-specific inputs (listeners, which egress IPs a node owns) are NOT
-/// here; they come from [`NodeIdentity`] at render time. `listeners` remains for
-/// the single-node path until US2 moves it fully node-scoped.
+/// node. Per-node scope is carried on the entries themselves (`Listener.node_id`,
+/// `Vmta.owner_node`) and resolved per node at render time (spec 008).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ConfigSnapshot {
     pub global: ResolvedGlobalSettings,
@@ -204,6 +203,12 @@ pub struct ConfigSnapshot {
     // snapshot) unless a listener requires auth, so the default render is unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub smtp_auth_users: Vec<String>,
+    /// Spec 008: the snapshot was assembled by a binary that keeps per-node scope
+    /// in the catalog (`Listener.node_id` / `Vmta.owner_node`). Absent on snapshots
+    /// published by <= v0.3.0, whose per-node listeners and egress ownership must
+    /// still be taken from the node registry until the next publish.
+    #[serde(default)]
+    pub node_scoped: bool,
     // Cluster propagation (spec 003): the published epoch (== leader term at
     // publish) and the minimum renderer format required to render this snapshot.
     pub epoch: u64,
@@ -222,6 +227,7 @@ impl Default for ConfigSnapshot {
             tls_policies: Vec::new(),
             inbound_routes: Vec::new(),
             smtp_auth_users: Vec::new(),
+            node_scoped: false,
             epoch: 0,
             policy_format: CURRENT_POLICY_FORMAT,
         }

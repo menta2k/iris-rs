@@ -116,8 +116,14 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
     })
 }
 
+/// Whether two bind addresses on the same port would claim the same socket.
+fn binds_overlap(a: &str, b: &str) -> bool {
+    let wildcard = |s: &str| matches!(s, "" | "0.0.0.0" | "::" | "[::]");
+    a == b || wildcard(a) || wildcard(b)
+}
+
 /// Render the shared snapshot **for a specific node** (spec 003, research D2/D7).
-/// The node binds its OWN listeners (plane ②) and renders egress node-relative:
+/// The node binds the all-nodes listeners plus its own, with egress node-relative:
 /// an egress IP this node owns binds directly (`source_address`); an IP owned by
 /// another node is emitted through that owner's SOCKS5 proxy. Produces the same
 /// deterministic output as [`render`] for the resulting per-node snapshot.
@@ -136,6 +142,20 @@ pub fn render_for_node(
     let me = node.node_id.as_str();
     snap.listeners
         .retain(|l| l.node_id.is_none() || l.node_id.as_deref() == Some(me));
+    // The node's own listener wins over an all-nodes one it would collide with:
+    // kumod cannot bind the same socket twice, so emitting both would break it.
+    let own: Vec<(String, i32)> = snap
+        .listeners
+        .iter()
+        .filter(|l| l.enabled && l.node_id.is_some())
+        .map(|l| (l.bind.clone(), l.port))
+        .collect();
+    snap.listeners.retain(|l| {
+        l.node_id.is_some()
+            || !own
+                .iter()
+                .any(|(bind, port)| *port == l.port && binds_overlap(bind, &l.bind))
+    });
     // Node-relative egress: own IP → direct; else hop the owner's proxy.
     for v in &mut snap.vmtas {
         if node.owns_ip(&v.ip_address) {

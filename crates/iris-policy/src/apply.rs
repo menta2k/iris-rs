@@ -13,6 +13,7 @@ use iris_core::{
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
+use crate::checksum::publish_checksum;
 use crate::render::render;
 use crate::snapshot::assemble;
 
@@ -275,13 +276,14 @@ impl PolicyService {
                 rendered.lint_issues.len()
             )));
         }
+        let checksum = publish_checksum(&snapshot, &rendered.checksum);
         let snapshot_json = serde_json::to_string(&snapshot)
             .map_err(|e| DomainError::internal(format!("serialize snapshot: {e}")))?;
         self.state
             .publish(&iris_core::PublishedConfig {
                 snapshot_json: &snapshot_json,
                 content: &rendered.content,
-                checksum: &rendered.checksum,
+                checksum: &checksum,
                 init_checksum: &rendered.init_checksum,
                 policy_format: iris_core::CURRENT_POLICY_FORMAT as i32,
                 epoch,
@@ -297,7 +299,7 @@ impl PolicyService {
         .await;
         Ok(PublishOutcome {
             epoch,
-            checksum: rendered.checksum,
+            checksum,
             policy_format: iris_core::CURRENT_POLICY_FORMAT,
         })
     }
@@ -352,17 +354,25 @@ impl PolicyService {
     }
 
     /// Drift + restart-required status comparing applied vs current desired.
-    pub async fn status(&self) -> DomainResult<PolicyStatus> {
+    /// `cluster` selects the checksum [`Self::publish`] records (which also covers
+    /// per-node scope) instead of the one [`Self::apply`] records.
+    pub async fn status(&self, cluster: bool) -> DomainResult<PolicyStatus> {
         let applied = self.state.get().await?;
-        let rendered = self.preview().await?;
-        let drift = applied.checksum != rendered.checksum;
+        let snapshot = self.assemble_snapshot().await?;
+        let rendered = render(&snapshot)?;
+        let current = if cluster {
+            publish_checksum(&snapshot, &rendered.checksum)
+        } else {
+            rendered.checksum.clone()
+        };
+        let drift = applied.checksum != current;
         let restart_required = applied.init_checksum != rendered.init_checksum;
         let valid = rendered.is_valid();
         Ok(PolicyStatus {
             drift,
             restart_required,
             applied_checksum: applied.checksum,
-            current_checksum: rendered.checksum,
+            current_checksum: current,
             valid,
         })
     }

@@ -113,7 +113,14 @@ async function loadNodeOptions(): Promise<void> {
 /** Resolve a select field's choices, expanding a dynamic `optionsSource`. */
 function optionsFor(f: FieldSpec): SelectOption[] {
   if (f.optionsSource === 'cluster-nodes') {
-    return [{ label: f.noneLabel ?? '— none —', value: '' }, ...nodeOptions.value]
+    // Keep a stored node selectable even if the node list could not be loaded.
+    const current = String(form[f.key] ?? '')
+    const known = !current || nodeOptions.value.some((o) => o.value === current)
+    return [
+      { label: f.noneLabel ?? '— none —', value: '' },
+      ...nodeOptions.value,
+      ...(known ? [] : [{ label: current, value: current }]),
+    ]
   }
   return f.options ?? []
 }

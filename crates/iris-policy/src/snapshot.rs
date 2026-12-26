@@ -110,6 +110,7 @@ pub async fn assemble(
         tls_policies,
         inbound_routes,
         smtp_auth_users,
+        node_scoped: true,
         ..ConfigSnapshot::default()
     };
     Ok(snapshot.sorted())

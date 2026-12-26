@@ -158,3 +158,52 @@ async fn put_proxy_on_a_follower_is_refused() {
         .await;
     assert_eq!(s, 409, "a follower must refuse identity writes: {b}");
 }
+
+#[tokio::test]
+async fn scope_and_owner_round_trip_and_reject_unknown_nodes() {
+    let Some(h) = Harness::setup_cluster().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    register(&h, &t, "iris-1", "203.0.113.5", "10.70.0.31").await;
+
+    let cases = [
+        (
+            "/api/v1/listeners",
+            "node_id",
+            json!({ "name": "sub", "port": 587, "hostname": "smtp.example.com" }),
+        ),
+        (
+            "/api/v1/vmtas",
+            "owner_node",
+            json!({ "name": "v1", "ip_address": "203.0.113.5", "ehlo_domain": "v1.example.com" }),
+        ),
+    ];
+    for (path, field, base) in cases {
+        let with = |node: &str| {
+            let mut b = base.clone();
+            b[field] = json!(node);
+            b
+        };
+        let (s, b) = h
+            .request("POST", path, Some(&t), Some(with("iris-typo")))
+            .await;
+        assert_eq!(s, 400, "{path}: unknown node must be rejected: {b}");
+
+        let (s, b) = h
+            .request("POST", path, Some(&t), Some(with("iris-1")))
+            .await;
+        assert_eq!(s, 201, "{path}: {b}");
+        assert_eq!(b["data"][field], "iris-1");
+
+        // Clearing the scope on edit goes back to unscoped.
+        let one = format!("{path}/{}", b["data"]["id"].as_str().unwrap());
+        let (s, b) = h
+            .request("PATCH", &one, Some(&t), Some(with("iris-typo")))
+            .await;
+        assert_eq!(s, 400, "{path}: {b}");
+        let (s, b) = h.request("PATCH", &one, Some(&t), Some(with(""))).await;
+        assert_eq!(s, 200, "{path}: {b}");
+        assert!(b["data"][field].is_null(), "{b}");
+    }
+}

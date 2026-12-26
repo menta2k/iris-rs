@@ -141,7 +141,8 @@ pub async fn applied(State(s): State<AppState>, u: AuthUser) -> Result<Json<Valu
 
 pub async fn status(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
-    let st = s.services()?.policy.status().await?;
+    let svc = s.services()?;
+    let st = svc.policy.status(svc.cluster_enabled).await?;
     Ok(Json(json!({ "data": {
         "drift": st.drift,
         "restart_required": st.restart_required,
