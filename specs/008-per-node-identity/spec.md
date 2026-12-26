@@ -8,6 +8,40 @@
 
 **Input**: User description: "Operator-managed per-node cluster identity (listeners + egress) via the API and web UI."
 
+## Revision — consolidated into existing resources (2026-12-26)
+
+The first implementation (shipped in v0.3.0) added a **separate "Node Identity"
+page** that let an operator edit, per node, a full copy of that node's listeners
+and egress IP list, stored on the `cluster_nodes` registry. Operator feedback: a
+listener then existed in **two places** (the Listeners page and Node Identity),
+with no clear source of truth, and the per-node egress IP list **duplicated the
+VMTAs** that already pin egress IPs. This revision removes that duplication by
+folding per-node scope **onto the resources that already exist**, so there is one
+place for each concept:
+
+- **Listener scope** — a listener gains an optional **Scope** = "All nodes"
+  (default) or a specific cluster node (`Listener.node_id`). Each node renders
+  the all-nodes listeners **plus** the ones scoped to itself (union). The
+  separate per-node listener editor is retired; scope is a dropdown in the
+  existing Listeners add/edit drawer. (Supersedes User Story 1 below.)
+- **Egress ownership** — a VMTA gains an optional **Owner node**
+  (`Vmta.owner_node`): the cluster node that physically binds that egress IP.
+  Peers reach it through the owner's kumo-proxy. The per-node `owned_egress_ips`
+  list is **removed** — ownership is derived from the VMTAs — eliminating the
+  overlap the operator flagged. (Supersedes the egress half of User Story 2.)
+- **Proxy endpoint** — each node's kumo-proxy address stays a genuine per-node
+  fact in the registry, seeded from config and editable inline on the **Cluster
+  Health** page (`cluster:write`). This is the only per-node setting that remains.
+
+Authority/seed-once/leader-only/no-restart/byte-identical constraints below still
+hold. Byte-identical is preserved because the default config leaves every
+`node_id`/`owner_node` unset, so the renderer's node filter keeps the full
+listener catalog and derives no proxy hop — producing the pre-feature Lua exactly.
+
+The user stories and requirements below are retained for history; where they
+describe a separate per-node editor or a registry-stored listener/egress list,
+read them as superseded by this revision.
+
 ## User Scenarios & Testing *(mandatory)*
 
 In a multi-node iris cluster, each node accepts and sends mail on its own network

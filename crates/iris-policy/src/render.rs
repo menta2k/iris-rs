@@ -129,8 +129,13 @@ pub fn render_for_node(
     node: &NodeIdentity,
 ) -> DomainResult<RenderedPolicy> {
     let mut snap = snapshot.clone();
-    // Node-scoped listeners: this node binds its own, not the shared catalog.
-    snap.listeners = node.listeners.clone();
+    // Per-node listener scope (spec 008): a node binds the shared/all-nodes
+    // listeners (`node_id` None) plus the ones scoped to itself. A listener
+    // scoped to a different node is dropped. With no node-scoped listeners this
+    // keeps the full catalog — byte-identical to the pre-feature behavior.
+    let me = node.node_id.as_str();
+    snap.listeners
+        .retain(|l| l.node_id.is_none() || l.node_id.as_deref() == Some(me));
     // Node-relative egress: own IP → direct; else hop the owner's proxy.
     for v in &mut snap.vmtas {
         if node.owns_ip(&v.ip_address) {

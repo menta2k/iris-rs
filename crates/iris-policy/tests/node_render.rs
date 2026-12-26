@@ -1,7 +1,8 @@
-//! T017/T021 (spec 003) — node-parameterized rendering. The shared snapshot is
-//! identical, but each node renders its OWN listeners and a node-relative egress:
-//! an IP it owns binds directly (`source_address`); an IP owned by another node
-//! is emitted through that owner's SOCKS5 proxy.
+//! T017/T021 (spec 003) + spec 008 consolidation — node-parameterized rendering.
+//! The shared snapshot is identical, but each node renders the all-nodes
+//! listeners plus the ones scoped to itself (`Listener.node_id`), and a
+//! node-relative egress: an IP it owns binds directly (`source_address`); an IP
+//! owned by another node is emitted through that owner's SOCKS5 proxy.
 
 use std::collections::BTreeMap;
 
@@ -19,14 +20,15 @@ fn vmta(name: &str, ip: &str) -> Vmta {
         tls_mode: "Opportunistic".into(),
         egress_identity: None,
         proxy_server: None,
+        owner_node: None,
         enabled: true,
     }
 }
 
-fn listener(bind: &str, hostname: &str) -> Listener {
+fn listener(name: &str, bind: &str, hostname: &str, node_id: Option<&str>) -> Listener {
     Listener {
         id: Uuid::new_v4(),
-        name: "mx".into(),
+        name: name.into(),
         kind: "inbound-mx".into(),
         bind: bind.into(),
         port: 2525,
@@ -38,15 +40,21 @@ fn listener(bind: &str, hostname: &str) -> Listener {
         require_auth: false,
         max_message_size: 0,
         allowed_from_domains: vec![],
+        node_id: node_id.map(str::to_string),
         enabled: true,
     }
 }
 
 /// Two egress IPs: 203.0.113.5 owned by iris-1, 203.0.113.6 owned by iris-2
-/// (whose proxy is 10.70.0.32:5000). The shared snapshot is identical on both.
+/// (whose proxy is 10.70.0.32:5000). Listeners are scoped per node. The shared
+/// snapshot is identical on both.
 fn shared_snapshot() -> ConfigSnapshot {
     ConfigSnapshot {
         vmtas: vec![vmta("v-a", "203.0.113.5"), vmta("v-b", "203.0.113.6")],
+        listeners: vec![
+            listener("mx1", "10.70.0.31", "mta1.example.com", Some("iris-1")),
+            listener("mx2", "10.70.0.32", "mta2.example.com", Some("iris-2")),
+        ],
         ..Default::default()
     }
 }
@@ -56,7 +64,6 @@ fn node_1() -> NodeIdentity {
     owner_map.insert("203.0.113.6".to_string(), "10.70.0.32:5000".to_string());
     NodeIdentity {
         node_id: "iris-1".into(),
-        listeners: vec![listener("10.70.0.31", "mta1.example.com")],
         hostname: "mta1.example.com".into(),
         spool_data_path: "/var/spool/kumomta/data".into(),
         spool_meta_path: "/var/spool/kumomta/meta".into(),
@@ -66,13 +73,17 @@ fn node_1() -> NodeIdentity {
 }
 
 #[test]
-fn node_binds_its_own_listeners() {
+fn node_binds_only_its_own_scoped_listeners() {
     let content = render_for_node(&shared_snapshot(), &node_1())
         .unwrap()
         .content;
     assert!(
         content.contains("listen = '10.70.0.31:2525'"),
-        "node must bind its own listener:\n{content}"
+        "node must bind its own scoped listener:\n{content}"
+    );
+    assert!(
+        !content.contains("listen = '10.70.0.32:2525'"),
+        "node must NOT bind another node's scoped listener:\n{content}"
     );
 }
 
@@ -101,7 +112,6 @@ fn same_shared_state_renders_differently_per_node() {
     owner_map.insert("203.0.113.5".to_string(), "10.70.0.31:5000".to_string());
     let node_2 = NodeIdentity {
         node_id: "iris-2".into(),
-        listeners: vec![listener("10.70.0.32", "mta2.example.com")],
         hostname: "mta2.example.com".into(),
         spool_data_path: "/var/spool/kumomta/data".into(),
         spool_meta_path: "/var/spool/kumomta/meta".into(),

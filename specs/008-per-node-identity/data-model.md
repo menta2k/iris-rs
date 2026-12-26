@@ -1,5 +1,18 @@
 # Phase 1 Data Model: per-node cluster identity
 
+> **Superseded by the consolidation revision** (see `spec.md` → "Revision —
+> consolidated into existing resources"). The authoritative model is now:
+> - `listeners.node_id text` (migration 0021) — `NULL` = all nodes, else the one
+>   node that binds it. The renderer keeps all-nodes + this-node listeners.
+> - `vmtas.owner_node text` (migration 0021) — the node that binds this egress
+>   IP; replaces the registry `owned_egress_ips` list (now derived from VMTAs).
+> - `cluster_nodes.proxy_endpoint` — unchanged; the only operator-set per-node
+>   fact, edited via `PUT /cluster/nodes/{id}/proxy`.
+>
+> The registry's `listeners`/`owned_egress_ips` columns remain for first-boot
+> seeding but are no longer read by the renderer. The original model below is
+> kept for history.
+
 Reuses existing entities and the `cluster_nodes` table; no new tables or columns.
 
 ## Entities

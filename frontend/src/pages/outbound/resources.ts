@@ -20,8 +20,18 @@ export interface FieldSpec {
   label: string
   type: FieldType
   default?: string | number | boolean
-  /** For `select`: the choices. */
+  /** For `select`: the static choices. */
   options?: SelectOption[]
+  /**
+   * For `select`: load the choices at runtime instead of listing them here.
+   * `cluster-nodes` fetches the cluster node list (`GET /cluster/nodes`) and
+   * prepends a "none" choice (empty value). In a non-clustered deployment the
+   * fetch yields no nodes, so only the "none" choice shows and behavior is
+   * unchanged. See spec 008 (per-node scope).
+   */
+  optionsSource?: 'cluster-nodes'
+  /** For `optionsSource` selects: label of the empty/"none" choice. */
+  noneLabel?: string
   /** Hint text (e.g. for `list` textareas). */
   placeholder?: string
   /** Show this field only when another field's value is one of `equals`. */
@@ -85,7 +95,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'Listeners',
     description: 'Inbound MX and submission listeners, with their bind address and relay rules.',
     path: '/listeners',
-    columns: ['name', 'kind', 'bind', 'port', 'hostname', 'tls_enabled', 'enabled'],
+    columns: ['name', 'kind', 'bind', 'port', 'hostname', 'node_id', 'tls_enabled', 'enabled'],
     fields: [
       { key: 'name', label: 'Name', type: 'text', required: true },
       {
@@ -119,6 +129,14 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         placeholder: 'example.com\nexample.net',
         showWhen: { field: 'kind', equals: ['submission'] },
       },
+      {
+        key: 'node_id',
+        label: 'Scope (which cluster node binds this listener)',
+        type: 'select',
+        default: '',
+        optionsSource: 'cluster-nodes',
+        noneLabel: 'All nodes',
+      },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],
     writePermission: 'vmta:write',
@@ -128,7 +146,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'VMTAs',
     description: 'Virtual MTAs — each pins an egress IP, EHLO identity and outbound TLS mode.',
     path: '/vmtas',
-    columns: ['name', 'ip_address', 'ehlo_domain', 'tls_mode', 'proxy_server', 'enabled'],
+    columns: ['name', 'ip_address', 'ehlo_domain', 'tls_mode', 'owner_node', 'enabled'],
     fields: [
       { key: 'name', label: 'Name', type: 'text', required: true },
       { key: 'ip_address', label: 'IP address', type: 'text' },
@@ -157,6 +175,14 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         label: 'Proxy server (optional SOCKS5 relay for egress, e.g. cross-node)',
         type: 'text',
         placeholder: 'socks5://10.0.0.5:1080',
+      },
+      {
+        key: 'owner_node',
+        label: 'Owner node (cluster node that binds this egress IP; peers proxy to it)',
+        type: 'select',
+        default: '',
+        optionsSource: 'cluster-nodes',
+        noneLabel: 'Unmanaged',
       },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],

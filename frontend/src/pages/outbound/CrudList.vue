@@ -9,9 +9,9 @@ import {
   updateResource,
   upsertResource,
 } from '../../services/outbound'
-import { RESOURCES, type FieldSpec, type ResourceSpec } from './resources'
+import { RESOURCES, type FieldSpec, type ResourceSpec, type SelectOption } from './resources'
 import { useAuthStore } from '../../stores/auth'
-import { ApiError } from '../../services/http'
+import { ApiError, apiFetch } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 
 type Row = Record<string, unknown>
@@ -91,6 +91,32 @@ function isVisible(f: FieldSpec): boolean {
 }
 
 const visibleFields = computed<FieldSpec[]>(() => spec.value.fields.filter(isVisible))
+
+/** Cluster node ids, for `optionsSource: 'cluster-nodes'` selects (spec 008). */
+const nodeOptions = ref<SelectOption[]>([])
+
+async function loadNodeOptions(): Promise<void> {
+  // Only clustered deployments expose this; a non-cluster node returns 409, in
+  // which case the scope/owner selects show only their "none" choice.
+  if (!spec.value.fields.some((f) => f.optionsSource === 'cluster-nodes')) {
+    nodeOptions.value = []
+    return
+  }
+  try {
+    const reply = await apiFetch<{ data: Array<{ node_id: string }> }>('/cluster/nodes')
+    nodeOptions.value = reply.data.map((n) => ({ label: n.node_id, value: n.node_id }))
+  } catch {
+    nodeOptions.value = []
+  }
+}
+
+/** Resolve a select field's choices, expanding a dynamic `optionsSource`. */
+function optionsFor(f: FieldSpec): SelectOption[] {
+  if (f.optionsSource === 'cluster-nodes') {
+    return [{ label: f.noneLabel ?? '— none —', value: '' }, ...nodeOptions.value]
+  }
+  return f.options ?? []
+}
 
 const canWrite = computed(() => !spec.value.readOnly && auth.can(spec.value.writePermission))
 const canRunAction = computed(
@@ -333,6 +359,7 @@ onMounted(() => {
   spec.value = resolveSpec()
   resetForm()
   void refresh()
+  void loadNodeOptions()
 })
 
 // Re-initialize when navigating between resource routes that share this component.
@@ -346,6 +373,7 @@ watch(
     editingId.value = null
     actionNote.value = ''
     void refresh()
+    void loadNodeOptions()
   },
 )
 </script>
@@ -421,7 +449,7 @@ watch(
                 :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
                 @blur="onBlurField(f)"
               >
-                <option v-for="o in f.options || []" :key="o.value" :value="o.value">{{ o.label }}</option>
+                <option v-for="o in optionsFor(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
               <textarea
                 v-else-if="f.type === 'list'"

@@ -170,6 +170,8 @@ pub struct NewListener {
     pub max_message_size: i64,
     /// Spec 007: authorized header `From:` domains (submission listeners).
     pub allowed_from_domains: Vec<String>,
+    /// Spec 008: per-node scope. `None` = all nodes; `Some(node_id)` = that node.
+    pub node_id: Option<String>,
     pub enabled: bool,
 }
 
@@ -183,6 +185,8 @@ pub struct NewVmta {
     pub egress_identity: Option<String>,
     /// Optional kumo-proxy SOCKS5 server (`host:port`) for cross-node egress.
     pub proxy_server: Option<String>,
+    /// Spec 008: the cluster node that owns/binds this egress IP (`None` = unmanaged).
+    pub owner_node: Option<String>,
     pub enabled: bool,
 }
 
@@ -357,20 +361,13 @@ pub trait NodeRegistryRepository: Send + Sync {
     ) -> DomainResult<()>;
     /// Update only a node's status (e.g. `conflict`, `down`).
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()>;
-    /// Operator write (spec 008): replace a node's listener set. The registry is
-    /// authoritative for per-node listeners; this overwrites the seeded value and
-    /// the node re-renders on its next reconcile. Does NOT touch liveness/adopted.
-    async fn set_listeners(
+    /// Operator write (spec 008): set a node's kumo-proxy endpoint — the SOCKS5
+    /// `host:port` peers use to egress through IPs this node owns. The only
+    /// per-node egress fact now (listeners live in the shared catalog scoped by
+    /// `Listener.node_id`; egress IP ownership lives on `Vmta.owner_node`).
+    async fn set_proxy_endpoint(
         &self,
         node_id: &str,
-        listeners: &[crate::entity::Listener],
-    ) -> DomainResult<()>;
-    /// Operator write (spec 008): set a node's owned egress IPs + proxy endpoint.
-    /// Egress-IP global uniqueness is validated by the caller via `owner_of_ip`.
-    async fn set_egress(
-        &self,
-        node_id: &str,
-        owned_egress_ips: &[String],
         proxy_endpoint: Option<&str>,
     ) -> DomainResult<()>;
     /// The node id currently owning `ip` (if any), for egress-IP conflict

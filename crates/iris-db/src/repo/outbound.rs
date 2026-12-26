@@ -43,6 +43,7 @@ fn row_to_listener(r: &sqlx::postgres::PgRow) -> Listener {
         require_auth: r.get("require_auth"),
         max_message_size: r.get("max_message_size"),
         allowed_from_domains: r.get("allowed_from_domains"),
+        node_id: r.get("node_id"),
         enabled: r.get("enabled"),
     }
 }
@@ -56,6 +57,7 @@ fn row_to_vmta(r: &sqlx::postgres::PgRow) -> Vmta {
         tls_mode: r.get("tls_mode"),
         egress_identity: r.get("egress_identity"),
         proxy_server: r.get("proxy_server"),
+        owner_node: r.get("owner_node"),
         enabled: r.get("enabled"),
     }
 }
@@ -119,8 +121,8 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "INSERT INTO listeners (name, kind, bind, port, hostname, relay_allowlist,
                  tls_enabled, tls_cert_path, tls_key_path, require_auth, max_message_size,
-                 allowed_from_domains, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *",
+                 allowed_from_domains, node_id, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *",
         )
         .bind(&n.name)
         .bind(&n.kind)
@@ -134,6 +136,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(n.require_auth)
         .bind(n.max_message_size)
         .bind(&n.allowed_from_domains)
+        .bind(&n.node_id)
         .bind(n.enabled)
         .fetch_one(&self.pool)
         .await
@@ -145,8 +148,8 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "UPDATE listeners SET name=$2, kind=$3, bind=$4, port=$5, hostname=$6,
              relay_allowlist=$7, tls_enabled=$8, tls_cert_path=$9, tls_key_path=$10,
-             require_auth=$11, max_message_size=$12, allowed_from_domains=$13, enabled=$14,
-             updated_at=now()
+             require_auth=$11, max_message_size=$12, allowed_from_domains=$13, node_id=$14,
+             enabled=$15, updated_at=now()
              WHERE id=$1 RETURNING *",
         )
         .bind(id)
@@ -162,6 +165,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(n.require_auth)
         .bind(n.max_message_size)
         .bind(&n.allowed_from_domains)
+        .bind(&n.node_id)
         .bind(n.enabled)
         .fetch_optional(&self.pool)
         .await
@@ -181,8 +185,8 @@ impl OutboundRepository for PgOutboundRepository {
 
     async fn create_vmta(&self, n: NewVmta) -> DomainResult<Vmta> {
         let r = sqlx::query(
-            "INSERT INTO vmtas (name, ip_address, ehlo_domain, tls_mode, egress_identity, proxy_server, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+            "INSERT INTO vmtas (name, ip_address, ehlo_domain, tls_mode, egress_identity, proxy_server, owner_node, enabled)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
         )
         .bind(&n.name)
         .bind(&n.ip_address)
@@ -190,6 +194,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.tls_mode)
         .bind(&n.egress_identity)
         .bind(&n.proxy_server)
+        .bind(&n.owner_node)
         .bind(n.enabled)
         .fetch_one(&self.pool)
         .await
@@ -200,7 +205,7 @@ impl OutboundRepository for PgOutboundRepository {
     async fn update_vmta(&self, id: Uuid, n: NewVmta) -> DomainResult<Vmta> {
         let r = sqlx::query(
             "UPDATE vmtas SET name=$2, ip_address=$3, ehlo_domain=$4, tls_mode=$5,
-             egress_identity=$6, proxy_server=$7, enabled=$8, updated_at=now() WHERE id=$1 RETURNING *",
+             egress_identity=$6, proxy_server=$7, owner_node=$8, enabled=$9, updated_at=now() WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(&n.name)
@@ -209,6 +214,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.tls_mode)
         .bind(&n.egress_identity)
         .bind(&n.proxy_server)
+        .bind(&n.owner_node)
         .bind(n.enabled)
         .fetch_optional(&self.pool)
         .await

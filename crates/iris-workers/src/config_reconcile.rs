@@ -245,31 +245,42 @@ impl ConfigReconciler {
         self.adopted_epoch
     }
 
-    /// Build this node's render identity from the registry: its own declared
-    /// facts plus the egress owner map (IP → owner node's proxy) for IPs it does
-    /// not own (research D7). Returns `None` if the node has not registered yet.
-    async fn node_identity(&self) -> DomainResult<Option<NodeIdentity>> {
+    /// Build this node's render identity (spec 008 consolidation): its own node
+    /// facts (hostname/spool from the registry) plus egress ownership *derived
+    /// from the shared snapshot's VMTAs* — a VMTA whose `owner_node` is this node
+    /// is bound directly; one owned by another node hops that node's kumo-proxy
+    /// (its `proxy_endpoint` from the registry). Listeners are no longer part of
+    /// node identity — they live in the snapshot and are filtered per node at
+    /// render time. Returns `None` if the node has not registered yet.
+    async fn node_identity(&self, snapshot: &ConfigSnapshot) -> DomainResult<Option<NodeIdentity>> {
         let Some(me) = self.registry.get(&self.node_id).await? else {
             return Ok(None);
         };
-        let mut egress_owner_map = BTreeMap::new();
-        for other in self.registry.list().await? {
-            if other.node_id == self.node_id {
-                continue;
+        // Every node's kumo-proxy address, for cross-node egress.
+        let mut proxies: BTreeMap<String, String> = BTreeMap::new();
+        for n in self.registry.list().await? {
+            if let Some(p) = n.proxy_endpoint {
+                proxies.insert(n.node_id, p);
             }
-            if let Some(proxy) = &other.proxy_endpoint {
-                for ip in &other.owned_egress_ips {
-                    egress_owner_map.insert(ip.clone(), proxy.clone());
-                }
+        }
+        let mut owned_egress_ips = Vec::new();
+        let mut egress_owner_map = BTreeMap::new();
+        for v in &snapshot.vmtas {
+            let Some(owner) = &v.owner_node else {
+                continue;
+            };
+            if owner == &self.node_id {
+                owned_egress_ips.push(v.ip_address.clone());
+            } else if let Some(proxy) = proxies.get(owner) {
+                egress_owner_map.insert(v.ip_address.clone(), proxy.clone());
             }
         }
         Ok(Some(NodeIdentity {
             node_id: me.node_id,
-            listeners: me.listeners,
             hostname: me.hostname,
             spool_data_path: me.spool_data_path,
             spool_meta_path: me.spool_meta_path,
-            owned_egress_ips: me.owned_egress_ips,
+            owned_egress_ips,
             egress_owner_map,
         }))
     }
@@ -301,13 +312,13 @@ impl ConfigReconciler {
             ReconcileDecision::Adopt => {}
         }
 
-        let Some(identity) = self.node_identity().await? else {
+        let snapshot: ConfigSnapshot = serde_json::from_str(&published.snapshot)
+            .map_err(|e| iris_core::DomainError::internal(format!("decode snapshot: {e}")))?;
+
+        let Some(identity) = self.node_identity(&snapshot).await? else {
             tracing::warn!(node_id = %self.node_id, "config: node not registered yet; deferring adopt");
             return Ok(ReconcileDecision::UpToDate);
         };
-
-        let snapshot: ConfigSnapshot = serde_json::from_str(&published.snapshot)
-            .map_err(|e| iris_core::DomainError::internal(format!("decode snapshot: {e}")))?;
 
         // Materialize secrets (DKIM key files) BEFORE rendering/installing (FR-020/021):
         // the policy references key paths that must exist on this node before the

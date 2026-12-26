@@ -103,7 +103,6 @@ const allGroups: NavGroup[] = [
     items: [
       { label: 'Operations Console', to: '/operations/console', permission: 'settings:read' },
       { label: 'Cluster Health', to: '/operations/cluster', permission: 'cluster:read' },
-      { label: 'Node Identity', to: '/operations/cluster-identity', permission: 'cluster:read' },
       { label: 'Subject Classifications', to: '/operations/classifications', permission: 'settings:read' },
       { label: 'Event Processors', to: '/operations/event-processors', permission: 'settings:read' },
       { label: 'TLS Certificates', to: '/operations/certificates', permission: 'settings:read' },

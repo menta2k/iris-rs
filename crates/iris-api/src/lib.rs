@@ -337,12 +337,8 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::cluster::get_node_identity),
         )
         .route(
-            "/cluster/nodes/:node_id/listeners",
-            put(handlers::cluster::set_node_listeners),
-        )
-        .route(
-            "/cluster/nodes/:node_id/egress",
-            put(handlers::cluster::set_node_egress),
+            "/cluster/nodes/:node_id/proxy",
+            put(handlers::cluster::set_node_proxy),
         )
         .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----

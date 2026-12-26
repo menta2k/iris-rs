@@ -51,6 +51,9 @@ pub struct ListenerBody {
     /// Spec 007: authorized header `From:` domains for authenticated submissions.
     #[serde(default)]
     pub allowed_from_domains: Vec<String>,
+    /// Spec 008: per-node scope. `None`/absent = all nodes; a node id = that node.
+    #[serde(default)]
+    pub node_id: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -158,6 +161,11 @@ impl ListenerBody {
                 .map(|d| d.trim().to_ascii_lowercase())
                 .filter(|d| !d.is_empty())
                 .collect(),
+            // Normalize an empty scope to "all nodes".
+            node_id: self
+                .node_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             enabled: self.enabled,
         }
     }
@@ -190,7 +198,7 @@ fn listener_json(l: &Listener) -> Value {
         "hostname": l.hostname, "relay_allowlist": l.relay_allowlist,
         "tls_enabled": l.tls_enabled, "tls_cert_path": l.tls_cert_path, "tls_key_path": l.tls_key_path,
         "require_auth": l.require_auth, "max_message_size": l.max_message_size,
-        "allowed_from_domains": l.allowed_from_domains, "enabled": l.enabled,
+        "allowed_from_domains": l.allowed_from_domains, "node_id": l.node_id, "enabled": l.enabled,
     })
 }
 
@@ -248,6 +256,9 @@ pub struct VmtaBody {
     pub egress_identity: Option<String>,
     #[serde(default)]
     pub proxy_server: Option<String>,
+    /// Spec 008: the cluster node that owns/binds this egress IP (`None` = unmanaged).
+    #[serde(default)]
+    pub owner_node: Option<String>,
     #[serde(default = "yes")]
     pub enabled: bool,
 }
@@ -278,12 +289,16 @@ impl VmtaBody {
             tls_mode: self.tls_mode,
             egress_identity: self.egress_identity,
             proxy_server: self.proxy_server,
+            owner_node: self
+                .owner_node
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             enabled: self.enabled,
         }
     }
 }
 fn vmta_json(v: &Vmta) -> Value {
-    json!({ "id": v.id, "name": v.name, "ip_address": v.ip_address, "ehlo_domain": v.ehlo_domain, "tls_mode": v.tls_mode, "egress_identity": v.egress_identity, "proxy_server": v.proxy_server, "enabled": v.enabled })
+    json!({ "id": v.id, "name": v.name, "ip_address": v.ip_address, "ehlo_domain": v.ehlo_domain, "tls_mode": v.tls_mode, "egress_identity": v.egress_identity, "proxy_server": v.proxy_server, "owner_node": v.owner_node, "enabled": v.enabled })
 }
 pub async fn list_vmtas(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;

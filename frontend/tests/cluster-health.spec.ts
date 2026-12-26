@@ -1,7 +1,8 @@
 // T044 [US6] — the Cluster Health page renders leadership, quorum, nodes and
 // the event backlog from /cluster/status + /cluster/buffer.
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 
 interface StatusData {
   enabled: boolean
@@ -45,6 +46,10 @@ vi.mock('../src/services/http', () => ({
 import ClusterHealth from '../src/pages/operations/ClusterHealth.vue'
 
 describe('ClusterHealth page', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
   it('renders leader, term, quorum, nodes and backlog', async () => {
     const wrapper = mount(ClusterHealth)
     await flushPromises()

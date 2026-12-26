@@ -235,7 +235,6 @@ impl Default for ConfigSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct NodeIdentity {
     pub node_id: String,
-    pub listeners: Vec<Listener>,
     pub hostname: String,
     pub spool_data_path: String,
     pub spool_meta_path: String,

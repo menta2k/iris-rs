@@ -35,6 +35,7 @@ fn listener(bind: &str) -> Listener {
         require_auth: false,
         max_message_size: 0,
         allowed_from_domains: vec![],
+        node_id: None,
         enabled: true,
     }
 }
@@ -111,10 +112,12 @@ async fn upsert_get_list_and_adopted_roundtrip() {
     assert_eq!(all.len(), 1);
 }
 
-/// Spec 008 (T009/T022/T025): operator writes overwrite the authoritative
-/// identity, and those edits survive a subsequent node re-registration.
+/// Spec 008 (consolidation): the operator-settable per-node fact is now just the
+/// kumo-proxy endpoint (listeners live in the shared catalog scoped by node_id;
+/// egress IP ownership lives on VMTAs). A proxy edit overwrites the seeded value
+/// and survives a subsequent node re-registration.
 #[tokio::test]
-async fn operator_writes_overwrite_and_survive_reregistration() {
+async fn operator_proxy_write_overwrites_and_survives_reregistration() {
     if !storage_available().await {
         eprintln!("skipping: Postgres not reachable");
         return;
@@ -122,45 +125,28 @@ async fn operator_writes_overwrite_and_survive_reregistration() {
     let db = TestDb::new().await;
     let repo = PgNodeRegistryRepository::new(db.pool().clone());
 
-    // First boot seeds identity from config.
+    // First boot seeds identity (incl. proxy endpoint) from config.
     repo.upsert_identity(&reg("iris-2", &["203.0.113.20"], "10.70.0.40"))
         .await
         .unwrap();
 
-    // Operator replaces the listener set and egress identity.
-    let mut submit = listener("10.70.0.41");
-    submit.name = "submit".into();
-    submit.kind = "submission".into();
-    submit.port = 587;
-    repo.set_listeners("iris-2", std::slice::from_ref(&submit))
+    // Operator points the node at a new kumo-proxy endpoint.
+    repo.set_proxy_endpoint("iris-2", Some("10.70.0.41:5000"))
         .await
         .unwrap();
-    repo.set_egress("iris-2", &["203.0.113.21".into()], Some("10.70.0.41:5000"))
-        .await
-        .unwrap();
-
     let got = repo.get("iris-2").await.unwrap().unwrap();
-    assert_eq!(got.listeners.len(), 1);
-    assert_eq!(got.listeners[0].name, "submit");
-    assert_eq!(got.listeners[0].port, 587);
-    assert_eq!(got.owned_egress_ips, vec!["203.0.113.21".to_string()]);
     assert_eq!(got.proxy_endpoint.as_deref(), Some("10.70.0.41:5000"));
 
-    // A node restart re-registers its config identity; the operator edits win.
+    // A node restart re-registers its config identity; the operator edit wins.
     repo.upsert_identity(&reg("iris-2", &["203.0.113.20"], "10.70.0.40"))
         .await
         .unwrap();
     let got = repo.get("iris-2").await.unwrap().unwrap();
     assert_eq!(
-        got.listeners[0].name, "submit",
-        "operator listener edit survives restart"
+        got.proxy_endpoint.as_deref(),
+        Some("10.70.0.41:5000"),
+        "operator proxy edit survives restart"
     );
-    assert_eq!(
-        got.owned_egress_ips,
-        vec!["203.0.113.21".to_string()],
-        "operator egress edit survives restart"
-    );
-    assert_eq!(got.proxy_endpoint.as_deref(), Some("10.70.0.41:5000"));
 }
 
 #[tokio::test]

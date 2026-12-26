@@ -1,7 +1,9 @@
-//! Spec 008 (T003/T008/T016) — contract tests for operator-managed per-node
-//! cluster identity: GET listing/one, PUT listeners, PUT egress. Uses the
-//! cluster-mode harness (registry enabled). Requires dev Postgres; skips if
-//! unreachable.
+//! Spec 008 (consolidation) — contract tests for the per-node cluster surface
+//! that survives consolidation: GET node listing/one (for the scope/owner
+//! dropdowns) and PUT the node's kumo-proxy endpoint. Per-node listeners and
+//! egress IP ownership now live on the shared Listeners/VMTAs resources, not
+//! here. Uses the cluster-mode harness (registry enabled). Requires dev
+//! Postgres; skips if unreachable.
 
 use crate::support::Harness;
 use serde_json::{json, Value};
@@ -62,8 +64,8 @@ async fn list_and_get_identity_are_rbac_gated() {
     assert_eq!(s, 200, "{body}");
     let nodes = body["data"].as_array().unwrap();
     let me = nodes.iter().find(|n| n["node_id"] == "iris-1").unwrap();
-    assert_eq!(me["owned_egress_ips"][0], "203.0.113.5");
-    assert_eq!(me["listeners"][0]["bind"], "10.70.0.31");
+    assert_eq!(me["node_id"], "iris-1");
+    assert_eq!(me["proxy_endpoint"], "10.70.0.31:5000");
 
     // GET one.
     let (s, body) = h
@@ -80,37 +82,45 @@ async fn list_and_get_identity_are_rbac_gated() {
 }
 
 #[tokio::test]
-async fn put_listeners_happy_and_invalid() {
+async fn put_proxy_happy_and_invalid() {
     let Some(h) = Harness::setup_cluster().await else {
         return;
     };
     let t = h.owner_token().await;
     register(&h, &t, "iris-1", "203.0.113.5", "10.70.0.31").await;
 
-    // Happy path: replace with a submission listener.
-    let body = json!({
-        "listeners": [
-            { "name": "submit", "kind": "submission", "bind": "10.1.111.81", "port": 587, "hostname": "submit.example.com", "require_auth": true }
-        ]
-    });
+    // Happy path: point the node at a new kumo-proxy endpoint.
+    let body = json!({ "proxy_endpoint": "10.70.0.31:5050" });
     let (s, b) = h
         .request(
             "PUT",
-            "/api/v1/cluster/nodes/iris-1/listeners",
+            "/api/v1/cluster/nodes/iris-1/proxy",
             Some(&t),
             Some(body),
         )
         .await;
     assert_eq!(s, 200, "{b}");
-    assert_eq!(b["data"]["listeners"][0]["name"], "submit");
-    assert_eq!(b["data"]["listeners"][0]["port"], 587);
+    assert_eq!(b["data"]["proxy_endpoint"], "10.70.0.31:5050");
 
-    // Invalid bind → 400.
-    let bad = json!({ "listeners": [{ "name": "x", "kind": "inbound-mx", "bind": "not-an-ip", "port": 25, "hostname": "h.example.com" }] });
+    // Clearing it (empty) is allowed.
+    let clear = json!({ "proxy_endpoint": "" });
+    let (s, b) = h
+        .request(
+            "PUT",
+            "/api/v1/cluster/nodes/iris-1/proxy",
+            Some(&t),
+            Some(clear),
+        )
+        .await;
+    assert_eq!(s, 200, "{b}");
+    assert!(b["data"]["proxy_endpoint"].is_null());
+
+    // Invalid endpoint (no port) → 400.
+    let bad = json!({ "proxy_endpoint": "not-a-host-port" });
     let (s, _b) = h
         .request(
             "PUT",
-            "/api/v1/cluster/nodes/iris-1/listeners",
+            "/api/v1/cluster/nodes/iris-1/proxy",
             Some(&t),
             Some(bad),
         )
@@ -118,11 +128,11 @@ async fn put_listeners_happy_and_invalid() {
     assert_eq!(s, 400);
 
     // Unknown node → 404.
-    let ok = json!({ "listeners": [] });
+    let ok = json!({ "proxy_endpoint": "10.0.0.9:5000" });
     let (s, _b) = h
         .request(
             "PUT",
-            "/api/v1/cluster/nodes/ghost/listeners",
+            "/api/v1/cluster/nodes/ghost/proxy",
             Some(&t),
             Some(ok),
         )
@@ -131,75 +141,20 @@ async fn put_listeners_happy_and_invalid() {
 }
 
 #[tokio::test]
-async fn put_listeners_on_a_follower_is_refused() {
+async fn put_proxy_on_a_follower_is_refused() {
     let Some(h) = Harness::setup_cluster_with_leadership(std::sync::Arc::new(FakeFollower)).await
     else {
         return;
     };
     let t = h.owner_token().await;
-    let body = json!({ "listeners": [] });
+    let body = json!({ "proxy_endpoint": "10.0.0.9:5000" });
     let (s, b) = h
         .request(
             "PUT",
-            "/api/v1/cluster/nodes/iris-1/listeners",
+            "/api/v1/cluster/nodes/iris-1/proxy",
             Some(&t),
             Some(body),
         )
         .await;
     assert_eq!(s, 409, "a follower must refuse identity writes: {b}");
-}
-
-#[tokio::test]
-async fn put_egress_happy_conflict_and_invalid() {
-    let Some(h) = Harness::setup_cluster().await else {
-        return;
-    };
-    let t = h.owner_token().await;
-    register(&h, &t, "iris-1", "203.0.113.5", "10.70.0.31").await;
-    register(&h, &t, "iris-2", "203.0.113.6", "10.70.0.32").await;
-
-    // Happy path: iris-2 sets a fresh egress IP + proxy endpoint.
-    let body = json!({ "owned_egress_ips": ["203.0.113.20"], "proxy_endpoint": "10.70.0.32:5000" });
-    let (s, b) = h
-        .request(
-            "PUT",
-            "/api/v1/cluster/nodes/iris-2/egress",
-            Some(&t),
-            Some(body),
-        )
-        .await;
-    assert_eq!(s, 200, "{b}");
-    assert_eq!(b["data"]["owned_egress_ips"][0], "203.0.113.20");
-    assert_eq!(b["data"]["proxy_endpoint"], "10.70.0.32:5000");
-
-    // Conflict: iris-2 claims an IP iris-1 already owns → 409 naming the owner.
-    let dup = json!({ "owned_egress_ips": ["203.0.113.5"] });
-    let (s, b) = h
-        .request(
-            "PUT",
-            "/api/v1/cluster/nodes/iris-2/egress",
-            Some(&t),
-            Some(dup),
-        )
-        .await;
-    assert_eq!(s, 409, "claiming an owned egress IP must conflict: {b}");
-    assert!(
-        b["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("iris-1"),
-        "conflict names the owning node: {b}"
-    );
-
-    // Invalid IP → 400.
-    let bad = json!({ "owned_egress_ips": ["nope"] });
-    let (s, _b) = h
-        .request(
-            "PUT",
-            "/api/v1/cluster/nodes/iris-2/egress",
-            Some(&t),
-            Some(bad),
-        )
-        .await;
-    assert_eq!(s, 400);
 }
