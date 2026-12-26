@@ -5,11 +5,13 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+use iris_core::entity::GlobalSettings;
 use iris_core::{
-    DomainError, DomainResult, IngestOutcome, IngestRepository, NewDsn, NewMailRecord,
-    NewSuppression,
+    DomainError, DomainResult, IngestEffect, IngestOutcome, IngestRepository, NewDsn,
+    NewMailRecord, NewSuppression,
 };
-use iris_workers::{IngestSettings, LogIngestor};
+use iris_testkit::FakeSettings;
+use iris_workers::{LogIngestor, SettingsProvider};
 use serde_json::json;
 
 /// Stores each id once, with its suppression.
@@ -24,9 +26,13 @@ impl IngestRepository for FakeRepo {
     async fn ingest_mail(
         &self,
         rec: NewMailRecord,
-        suppression: Option<NewSuppression>,
+        effect: IngestEffect,
     ) -> DomainResult<IngestOutcome> {
         let inserted = self.seen.lock().unwrap().insert(rec.kumo_id);
+        let suppression = match effect {
+            IngestEffect::Suppress(s) => Some(s),
+            _ => None,
+        };
         let suppressed = inserted && suppression.is_some();
         if inserted {
             self.suppressed.lock().unwrap().extend(suppression);
@@ -36,11 +42,7 @@ impl IngestRepository for FakeRepo {
             suppressed,
         })
     }
-    async fn ingest_dsn(
-        &self,
-        _: NewDsn,
-        _: Option<NewSuppression>,
-    ) -> DomainResult<IngestOutcome> {
+    async fn ingest_dsn(&self, _: NewDsn, _: IngestEffect) -> DomainResult<IngestOutcome> {
         Err(DomainError::internal("not used"))
     }
 }
@@ -49,12 +51,16 @@ fn bounce(id: &str, recipient: &str, response: &str) -> serde_json::Value {
     json!({ "type": "Bounce", "id": id, "recipient": recipient, "response": response })
 }
 
+fn settings(s: GlobalSettings) -> Arc<SettingsProvider> {
+    Arc::new(SettingsProvider::new(Arc::new(FakeSettings::new(s))))
+}
+
 const UNKNOWN_USER: &str = "550 5.1.1 user unknown";
 
 #[tokio::test]
 async fn persists_idempotently_on_kumo_id() {
     let repo = Arc::new(FakeRepo::default());
-    let ing = LogIngestor::new(repo.clone(), IngestSettings::default());
+    let ing = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
     let rec = json!({ "type": "Delivery", "id": "dup-1", "recipient": "a@b.c" });
     assert!(ing.ingest(&rec).await.unwrap().inserted);
     assert!(!ing.ingest(&rec).await.unwrap().inserted, "redelivery");
@@ -63,7 +69,7 @@ async fn persists_idempotently_on_kumo_id() {
 #[tokio::test]
 async fn a_rejection_for_the_recipients_fault_suppresses_once() {
     let repo = Arc::new(FakeRepo::default());
-    let ing = LogIngestor::new(repo.clone(), IngestSettings::default());
+    let ing = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
     let rec = bounce("b-1", "dead@bad.example", UNKNOWN_USER);
 
     assert!(ing.ingest(&rec).await.unwrap().suppressed);
@@ -82,7 +88,7 @@ async fn a_rejection_for_the_recipients_fault_suppresses_once() {
 #[tokio::test]
 async fn other_rejections_are_recorded_but_do_not_suppress() {
     let repo = Arc::new(FakeRepo::default());
-    let ing = LogIngestor::new(repo.clone(), IngestSettings::default());
+    let ing = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
     for (i, response) in [
         "550 5.7.1 blocked using zen.spamhaus.org",
         "552 5.2.2 mailbox full",
@@ -107,11 +113,11 @@ async fn other_rejections_are_recorded_but_do_not_suppress() {
 #[tokio::test]
 async fn auto_suppress_can_be_disabled() {
     let repo = Arc::new(FakeRepo::default());
-    let settings = IngestSettings {
+    let off = settings(GlobalSettings {
         auto_suppress_hard_bounces: false,
-        suppression_ttl_secs: None,
-    };
-    let ing = LogIngestor::new(repo.clone(), settings);
+        ..Default::default()
+    });
+    let ing = LogIngestor::new(repo.clone(), off);
     let out = ing
         .ingest(&bounce("b-3", "x@y.z", UNKNOWN_USER))
         .await
@@ -122,7 +128,10 @@ async fn auto_suppress_can_be_disabled() {
 
 #[tokio::test]
 async fn a_record_without_an_id_is_a_permanent_error() {
-    let ing = LogIngestor::new(Arc::new(FakeRepo::default()), IngestSettings::default());
+    let ing = LogIngestor::new(
+        Arc::new(FakeRepo::default()),
+        settings(GlobalSettings::default()),
+    );
     let err = ing
         .ingest(&json!({ "type": "Delivery" }))
         .await
@@ -135,7 +144,7 @@ async fn a_record_without_an_id_is_a_permanent_error() {
 #[tokio::test]
 async fn redis_direct_record_ingests_identically_to_http_path() {
     let repo = Arc::new(FakeRepo::default());
-    let ing = LogIngestor::new(repo.clone(), IngestSettings::default());
+    let ing = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
     let record_field = r#"{"type":"Bounce","id":"xport-1","recipient":"gone@dead.example","response":{"code":550,"enhanced_code":{"class":5,"subject":1,"detail":1},"content":"no such user"}}"#;
     let value: serde_json::Value = serde_json::from_str(record_field).unwrap();
     let out = ing.ingest(&value).await.unwrap();

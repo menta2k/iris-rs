@@ -30,5 +30,7 @@ mod outbound;
 mod security_leak;
 #[path = "contract/self_test.rs"]
 mod self_test;
+#[path = "contract/settings.rs"]
+mod settings;
 #[path = "contract/users.rs"]
 mod users;

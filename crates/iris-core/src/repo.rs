@@ -450,7 +450,7 @@ pub struct NewDkimDomain {
 }
 
 /// A suppression request (manual or automatic).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewSuppression {
     pub address: String,
     pub mailclass: String,
@@ -474,12 +474,28 @@ pub struct NewDsn {
     pub raw: String,
 }
 
+/// What an event means for its recipient, if it is new.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum IngestEffect {
+    #[default]
+    None,
+    /// Suppress at once.
+    Suppress(NewSuppression),
+    /// Count a soft bounce and suppress when `threshold` is reached.
+    SoftBounce {
+        threshold: u32,
+        suppression: NewSuppression,
+    },
+    /// Forget the soft bounces of this address.
+    Delivered { address: String },
+}
+
 /// What ingesting one event changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IngestOutcome {
     /// False when the event had been stored before; then nothing changed.
     pub inserted: bool,
-    /// The requested suppression is in force.
+    /// The event put a suppression in force.
     pub suppressed: bool,
 }
 
@@ -490,13 +506,9 @@ pub trait IngestRepository: Send + Sync {
     async fn ingest_mail(
         &self,
         record: NewMailRecord,
-        suppression: Option<NewSuppression>,
+        effect: IngestEffect,
     ) -> DomainResult<IngestOutcome>;
-    async fn ingest_dsn(
-        &self,
-        dsn: NewDsn,
-        suppression: Option<NewSuppression>,
-    ) -> DomainResult<IngestOutcome>;
+    async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome>;
 }
 
 /// Keeps the fast suppression lookup equal to the durable list (spec 009 D2).

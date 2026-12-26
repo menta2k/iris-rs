@@ -4,6 +4,7 @@
 
 pub mod bounce_fault;
 pub mod deliverability;
+mod domain_name;
 pub mod egress;
 pub mod entity;
 pub mod error;
@@ -14,12 +15,13 @@ pub mod permission;
 pub mod repo;
 pub mod snapshot;
 
-pub use bounce_fault::{bounce_fault, dsn_failure_text, BounceFault};
+pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
 pub use deliverability::{
     classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,
     parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport,
     VERP_DEFAULT_HMAC_LEN,
 };
+pub use domain_name::is_valid_domain;
 pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{
     AcmeCertificate, AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain,
@@ -30,7 +32,7 @@ pub use entity::{
     VmtaGroupMember, WarmupSchedule, WorkerError,
 };
 pub use error::{DomainError, DomainResult, ErrorKind};
-pub use logrecord::{is_hard_bounce, parse_record};
+pub use logrecord::{is_delivery, is_expiration, is_hard_bounce, parse_record};
 pub use model::{Email, Page, Pagination};
 pub use notify::{Notifier, StubNotifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
@@ -38,7 +40,7 @@ pub use repo::{
     AcmeRepository, AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository,
     ClassificationRepository, ConfigStateRepository, DashboardRepository, DashboardSummary,
     DkimRepository, DmarcRepository, EventProcessorRepository, FeedbackRepository,
-    GlobalSettingsRepository, InboundRepository, IngestOutcome, IngestRepository,
+    GlobalSettingsRepository, InboundRepository, IngestEffect, IngestOutcome, IngestRepository,
     InjectionRepository, MailRecordFilter, MailRecordRepository, MonitorRepository,
     MonitoringRepository, NewAuditEntry, NewAutomationRule, NewBlueprint, NewDkimDomain, NewDsn,
     NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord, NewMonitoringAccount,

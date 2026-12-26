@@ -3,10 +3,11 @@
 //! migration 0023.
 
 use async_trait::async_trait;
-use iris_core::repo::{IngestOutcome, IngestRepository, NewDsn, NewMailRecord, NewSuppression};
+use chrono::{DateTime, Utc};
+use iris_core::repo::{IngestEffect, IngestOutcome, IngestRepository, NewDsn, NewMailRecord};
 use iris_core::DomainResult;
 use iris_redis::SuppressionCache;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::mail::insert_mail;
 use super::map_sqlx;
@@ -25,17 +26,28 @@ impl PgIngestRepository {
         Self { pool, cache }
     }
 
-    /// Add the suppression of a newly stored event and commit.
+    /// Add what a newly stored event means for its recipient, and commit.
     async fn finish(
         &self,
         mut tx: Transaction<'_, Postgres>,
         inserted: bool,
-        suppression: &NewSuppression,
+        occurred_at: DateTime<Utc>,
+        effect: IngestEffect,
     ) -> DomainResult<IngestOutcome> {
-        let entry = if inserted {
-            Some(store(&mut tx, suppression).await?)
-        } else {
-            None
+        let entry = match effect {
+            _ if !inserted => None,
+            IngestEffect::Suppress(new) => Some(store(&mut tx, &new).await?),
+            IngestEffect::SoftBounce {
+                threshold,
+                suppression,
+            } => {
+                if count_soft_bounce(&mut tx, &suppression.address, occurred_at, threshold).await? {
+                    Some(store(&mut tx, &suppression).await?)
+                } else {
+                    None
+                }
+            }
+            IngestEffect::None | IngestEffect::Delivered { .. } => None,
         };
         tx.commit().await.map_err(map_sqlx)?;
         if let Some(entry) = &entry {
@@ -46,6 +58,37 @@ impl PgIngestRepository {
             suppressed: entry.is_some(),
         })
     }
+}
+
+/// Count one soft bounce. True when that reaches the threshold; the count then
+/// starts over. Soft bounces older than 30 days are forgotten.
+async fn count_soft_bounce(
+    conn: &mut PgConnection,
+    address: &str,
+    occurred_at: DateTime<Utc>,
+    threshold: u32,
+) -> DomainResult<bool> {
+    let count: i32 = sqlx::query_scalar(
+        "INSERT INTO soft_bounce_counters AS c (address, last_at) VALUES (lower($1), $2)
+         ON CONFLICT (address) DO UPDATE SET last_at = greatest(c.last_at, EXCLUDED.last_at),
+             count = CASE WHEN c.last_at < EXCLUDED.last_at - interval '30 days' THEN 1
+                          ELSE c.count + 1 END
+         RETURNING count",
+    )
+    .bind(address)
+    .bind(occurred_at)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_sqlx)?;
+    let reached = u32::try_from(count).is_ok_and(|c| c >= threshold);
+    if reached {
+        sqlx::query("DELETE FROM soft_bounce_counters WHERE address = lower($1)")
+            .bind(address)
+            .execute(conn)
+            .await
+            .map_err(map_sqlx)?;
+    }
+    Ok(reached)
 }
 
 async fn insert_dsn<'e>(db: impl sqlx::PgExecutor<'e>, dsn: &NewDsn) -> DomainResult<bool> {
@@ -65,40 +108,37 @@ async fn insert_dsn<'e>(db: impl sqlx::PgExecutor<'e>, dsn: &NewDsn) -> DomainRe
     Ok(done.rows_affected() > 0)
 }
 
+/// Whether the effect needs a transaction of its own statements.
+fn is_single_statement(effect: &IngestEffect) -> bool {
+    matches!(effect, IngestEffect::None | IngestEffect::Delivered { .. })
+}
+
 #[async_trait]
 impl IngestRepository for PgIngestRepository {
     async fn ingest_mail(
         &self,
         record: NewMailRecord,
-        suppression: Option<NewSuppression>,
+        effect: IngestEffect,
     ) -> DomainResult<IngestOutcome> {
-        // Most events suppress nobody and need only one statement.
-        let Some(suppression) = suppression else {
-            let inserted = insert_mail(&self.pool, &record).await?;
+        if is_single_statement(&effect) {
+            let delivered = match &effect {
+                IngestEffect::Delivered { address } => Some(address.as_str()),
+                _ => None,
+            };
+            let inserted = insert_mail(&self.pool, &record, delivered).await?;
             return Ok(IngestOutcome {
                 inserted,
                 suppressed: false,
             });
-        };
+        }
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        let inserted = insert_mail(&mut *tx, &record).await?;
-        self.finish(tx, inserted, &suppression).await
+        let inserted = insert_mail(&mut *tx, &record, None).await?;
+        self.finish(tx, inserted, record.occurred_at, effect).await
     }
 
-    async fn ingest_dsn(
-        &self,
-        dsn: NewDsn,
-        suppression: Option<NewSuppression>,
-    ) -> DomainResult<IngestOutcome> {
-        let Some(suppression) = suppression else {
-            let inserted = insert_dsn(&self.pool, &dsn).await?;
-            return Ok(IngestOutcome {
-                inserted,
-                suppressed: false,
-            });
-        };
+    async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
         let inserted = insert_dsn(&mut *tx, &dsn).await?;
-        self.finish(tx, inserted, &suppression).await
+        self.finish(tx, inserted, Utc::now(), effect).await
     }
 }

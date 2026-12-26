@@ -8,18 +8,23 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iris_core::{
-    DomainError, DomainResult, IngestOutcome, IngestRepository, NewDsn, NewMailRecord,
-    NewSuppression,
+    DomainError, DomainResult, IngestEffect, IngestOutcome, IngestRepository, NewDsn, NewMailRecord,
 };
 use iris_db::PgIngestRepository;
 use iris_redis::{IrisConn, RedisHandle, StreamProducer};
-use iris_testkit::{base_database_url, test_redis_url, unique, RedisProxy, TestDb};
+use iris_testkit::{base_database_url, test_redis_url, unique, FakeSettings, RedisProxy, TestDb};
 use iris_workers::{
-    DsnIngestor, DsnWorker, IngestSettings, LogIngestor, LogStreamWorker, StreamSource, Supervisor,
-    TracingSink,
+    DsnIngestor, DsnWorker, LogIngestor, LogStreamWorker, SettingsProvider, StreamSource,
+    Supervisor, TracingSink,
 };
 use redis::AsyncCommands;
 use tokio::task::JoinHandle;
+
+fn settings() -> Arc<SettingsProvider> {
+    Arc::new(SettingsProvider::new(Arc::new(FakeSettings::new(
+        Default::default(),
+    ))))
+}
 
 /// Recipient of records that always fail, for a reason not known as permanent.
 const POISON: &str = "poison@example.com";
@@ -41,22 +46,14 @@ impl Switchable {
 
 #[async_trait]
 impl IngestRepository for Switchable {
-    async fn ingest_mail(
-        &self,
-        r: NewMailRecord,
-        s: Option<NewSuppression>,
-    ) -> DomainResult<IngestOutcome> {
+    async fn ingest_mail(&self, r: NewMailRecord, s: IngestEffect) -> DomainResult<IngestOutcome> {
         self.check()?;
         if r.recipient.as_deref() == Some(POISON) {
             return Err(DomainError::dependency("unexpected"));
         }
         self.repo.ingest_mail(r, s).await
     }
-    async fn ingest_dsn(
-        &self,
-        d: NewDsn,
-        s: Option<NewSuppression>,
-    ) -> DomainResult<IngestOutcome> {
+    async fn ingest_dsn(&self, d: NewDsn, s: IngestEffect) -> DomainResult<IngestOutcome> {
         self.check()?;
         self.repo.ingest_dsn(d, s).await
     }
@@ -109,12 +106,12 @@ impl Env {
     }
 
     fn start_log_worker(&self) -> JoinHandle<()> {
-        let ingestor = LogIngestor::new(self.repo.clone(), IngestSettings::default());
+        let ingestor = LogIngestor::new(self.repo.clone(), settings());
         Self::supervisor().spawn(Arc::new(LogStreamWorker::new(self.source(), ingestor)))
     }
 
     fn start_dsn_worker(&self) -> JoinHandle<()> {
-        let ingestor = DsnIngestor::new(self.repo.clone(), true);
+        let ingestor = DsnIngestor::new(self.repo.clone(), settings());
         Self::supervisor().spawn(Arc::new(DsnWorker::new(self.source(), ingestor)))
     }
 
@@ -243,7 +240,13 @@ async fn a_dsn_is_retried_after_a_temporary_failure_and_stored_once() {
         stream_id: Some(ids[0].clone()),
         ..Default::default()
     };
-    assert!(!env.repo.ingest_dsn(again, None).await.unwrap().inserted);
+    assert!(
+        !env.repo
+            .ingest_dsn(again, IngestEffect::None)
+            .await
+            .unwrap()
+            .inserted
+    );
     worker.abort();
 }
 

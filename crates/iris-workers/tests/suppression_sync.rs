@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iris_core::{
-    IngestRepository, NewMailRecord, NewSuppression, SuppressionProjection, SuppressionRepository,
+    IngestEffect, IngestRepository, NewMailRecord, NewSuppression, SuppressionProjection,
+    SuppressionRepository,
 };
 use iris_db::{PgIngestRepository, PgSuppressionRepository, PgSuppressionSync};
 use iris_redis::{IrisConn, RedisHandle, SuppressionCache};
@@ -120,7 +121,10 @@ async fn a_bounce_during_a_redis_outage_is_enforced_afterwards() {
     let addr = "outage@example.com";
     let out = env
         .ingest
-        .ingest_mail(bounce(addr), Some(entry(addr, "log", "", None)))
+        .ingest_mail(
+            bounce(addr),
+            IngestEffect::Suppress(entry(addr, "log", "", None)),
+        )
         .await
         .expect("a Redis outage must not fail the ingest");
     assert!(out.suppressed);
@@ -157,7 +161,10 @@ async fn a_healthy_ingest_blocks_the_address_immediately() {
     };
     let addr = "now@example.com";
     env.ingest
-        .ingest_mail(bounce(addr), Some(entry(addr, "log", "", None)))
+        .ingest_mail(
+            bounce(addr),
+            IngestEffect::Suppress(entry(addr, "log", "", None)),
+        )
         .await
         .unwrap();
     assert!(env.blocked(addr).await, "without waiting for the worker");
@@ -172,7 +179,10 @@ async fn a_bounced_address_is_blocked_in_the_spelling_that_was_used() {
     };
     let addr = "Dead@Example.com";
     env.ingest
-        .ingest_mail(bounce(addr), Some(entry(addr, "log", "", None)))
+        .ingest_mail(
+            bounce(addr),
+            IngestEffect::Suppress(entry(addr, "log", "", None)),
+        )
         .await
         .unwrap();
     assert!(env.blocked(addr).await && env.blocked("dead@example.com").await);

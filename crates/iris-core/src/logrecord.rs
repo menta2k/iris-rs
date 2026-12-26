@@ -125,6 +125,18 @@ fn parse_at(v: &Value, key: &str) -> Option<DateTime<Utc>> {
     }
 }
 
+/// Whether a message was given up after its time in the queue ran out.
+#[must_use]
+pub fn is_expiration(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("expiration")
+}
+
+/// Whether a record is a successful delivery.
+#[must_use]
+pub fn is_delivery(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("delivery")
+}
+
 /// Whether a record is a permanent failure. Whether it also suppresses depends
 /// on its cause, see [`crate::bounce_fault()`]. KumoMTA uses `Bounce` for permanent and `TransientFailure`
 /// for temporary failures.

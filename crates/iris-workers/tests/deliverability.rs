@@ -12,7 +12,7 @@ use iris_core::{
     DmarcRepository, DomainError, DomainResult, FeedbackRepository, NewSuppression,
     SuppressionRepository,
 };
-use iris_workers::{DmarcIngestor, FblIngestor};
+use iris_workers::{DmarcIngestor, FblIngestor, SettingsProvider};
 use uuid::Uuid;
 
 // ---- fakes ----
@@ -116,6 +116,34 @@ async fn dmarc_worker_parses_gzip_aggregate() {
     assert_eq!(stored[0].records[0].count, 3);
 }
 
+fn settings(fbl_require_verification: bool) -> Arc<SettingsProvider> {
+    let current = iris_core::entity::GlobalSettings {
+        fbl_require_verification,
+        ..Default::default()
+    };
+    let store = iris_testkit::FakeSettings::new(current);
+    Arc::new(SettingsProvider::new(Arc::new(store)))
+}
+
+/// A complaint whose domain has no feedback loop comes from nobody we know.
+#[tokio::test]
+async fn unknown_complaint_sources_follow_the_global_setting() {
+    for (required, suppressed) in [(true, false), (false, true)] {
+        let fb = Arc::new(FakeFeedback {
+            loops: vec![],
+            reports: Mutex::new(vec![]),
+        });
+        let sup = Arc::new(FakeSuppressions::default());
+        let out = FblIngestor::new(fb.clone(), sup, settings(required))
+            .ingest("Feedback-Type: abuse\nOriginal-Rcpt-To: a@example.com\n")
+            .await
+            .unwrap();
+        assert_eq!(out.suppressed, suppressed, "required: {required}");
+        assert_eq!(out.withheld_unverified, !suppressed);
+        assert_eq!(fb.reports.lock().unwrap().len(), 1, "always recorded");
+    }
+}
+
 #[tokio::test]
 async fn fbl_suppresses_only_when_verified() {
     // Gated-and-verified loop → suppress.
@@ -130,7 +158,7 @@ async fn fbl_suppresses_only_when_verified() {
         reports: Mutex::new(vec![]),
     });
     let sup = Arc::new(FakeSuppressions::default());
-    let ing = FblIngestor::new(fb.clone(), sup.clone());
+    let ing = FblIngestor::new(fb.clone(), sup.clone(), settings(true));
     let out = ing
         .ingest("Feedback-Type: abuse\nOriginal-Rcpt-To: a@example.com\n")
         .await
@@ -150,7 +178,7 @@ async fn fbl_suppresses_only_when_verified() {
         reports: Mutex::new(vec![]),
     });
     let sup2 = Arc::new(FakeSuppressions::default());
-    let ing2 = FblIngestor::new(fb2.clone(), sup2.clone());
+    let ing2 = FblIngestor::new(fb2.clone(), sup2.clone(), settings(true));
     let out2 = ing2
         .ingest("Feedback-Type: abuse\nOriginal-Rcpt-To: b@example.com\n")
         .await

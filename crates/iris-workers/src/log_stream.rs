@@ -8,31 +8,17 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use iris_core::entity::GlobalSettings;
 use iris_core::{
-    bounce_fault, is_hard_bounce, parse_record, BounceFault, DomainError, DomainResult,
-    IngestOutcome, IngestRepository, NewMailRecord, NewSuppression,
+    bounce_fault, is_delivery, is_expiration, is_hard_bounce, parse_record, BounceFault,
+    DomainError, DomainResult, IngestEffect, IngestOutcome, IngestRepository, NewMailRecord,
 };
 use iris_redis::StreamMessage;
 use serde_json::Value;
 
+use crate::settings::{failure_effect, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, StreamSource};
 use crate::{Worker, WorkerContext};
-
-/// Settings that steer auto-suppression (resolved from global settings).
-#[derive(Debug, Clone)]
-pub struct IngestSettings {
-    pub auto_suppress_hard_bounces: bool,
-    pub suppression_ttl_secs: Option<u64>,
-}
-
-impl Default for IngestSettings {
-    fn default() -> Self {
-        Self {
-            auto_suppress_hard_bounces: true,
-            suppression_ttl_secs: None,
-        }
-    }
-}
 
 /// A fire-and-forget sink for live mail-record events (wired to the SSE topic in
 /// `bin/iris`). Kept trait-shaped so `iris-workers` stays decoupled from axum.
@@ -45,21 +31,19 @@ pub trait MailEventSink: Send + Sync {
 #[derive(Clone)]
 pub struct LogIngestor {
     repo: Arc<dyn IngestRepository>,
-    settings: IngestSettings,
+    settings: Arc<SettingsProvider>,
     events: Option<Arc<dyn MailEventSink>>,
 }
 
 impl std::fmt::Debug for LogIngestor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LogIngestor")
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
+        f.debug_struct("LogIngestor").finish_non_exhaustive()
     }
 }
 
 impl LogIngestor {
     #[must_use]
-    pub fn new(repo: Arc<dyn IngestRepository>, settings: IngestSettings) -> Self {
+    pub fn new(repo: Arc<dyn IngestRepository>, settings: Arc<SettingsProvider>) -> Self {
         Self {
             repo,
             settings,
@@ -81,7 +65,7 @@ impl LogIngestor {
     /// propagates storage errors.
     pub async fn ingest(&self, value: &Value) -> DomainResult<IngestOutcome> {
         let rec = parse_record(value)?;
-        let suppression = self.suppression_for(&rec);
+        let effect = effect_of(&rec, &*self.settings.current().await?);
         let event = serde_json::json!({
             "topic": "mail",
             "kumo_id": rec.kumo_id,
@@ -91,7 +75,7 @@ impl LogIngestor {
         })
         .to_string();
 
-        let outcome = self.repo.ingest_mail(rec, suppression).await?;
+        let outcome = self.repo.ingest_mail(rec, effect).await?;
         if outcome.inserted {
             if let Some(sink) = &self.events {
                 sink.publish(event);
@@ -99,30 +83,32 @@ impl LogIngestor {
         }
         Ok(outcome)
     }
+}
 
-    /// The suppression this record calls for: only when the recipient's address
-    /// itself was permanently rejected (spec 009 FR-018).
-    fn suppression_for(&self, rec: &NewMailRecord) -> Option<NewSuppression> {
-        if !self.settings.auto_suppress_hard_bounces || !is_hard_bounce(&rec.kind) {
-            return None;
-        }
-        let cause = [&rec.response, &rec.diagnostic]
-            .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        if bounce_fault(&cause) != BounceFault::Recipient {
-            return None;
-        }
-        Some(NewSuppression {
-            address: rec.recipient.clone()?,
-            mailclass: String::new(),
-            reason: "hard-bounce".into(),
-            source: "log".into(),
-            ttl_secs: self.settings.suppression_ttl_secs,
-        })
+/// What this record means for its recipient (spec 009 FR-018).
+fn effect_of(rec: &NewMailRecord, settings: &GlobalSettings) -> IngestEffect {
+    let Some(address) = rec.recipient.clone() else {
+        return IngestEffect::None;
+    };
+    if is_delivery(&rec.kind) {
+        return IngestEffect::Delivered { address };
     }
+    let expired = is_expiration(&rec.kind);
+    if !expired && !is_hard_bounce(&rec.kind) {
+        return IngestEffect::None;
+    }
+    let cause = [&rec.response, &rec.diagnostic]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let fault = match bounce_fault(&cause) {
+        // Waiting in vain is no proof that the address is bad.
+        BounceFault::Recipient if expired => BounceFault::Unclear,
+        fault => fault,
+    };
+    failure_effect(settings, fault, address, "hard-bounce".into(), "log")
 }
 
 #[async_trait]

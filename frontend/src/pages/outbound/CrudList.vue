@@ -153,7 +153,11 @@ async function runHeaderAction(): Promise<void> {
 }
 const canEdit = computed(() => Boolean(spec.value.editable) && canWrite.value)
 const canDelete = computed(() => Boolean(spec.value.deletable) && canWrite.value)
-const canAct = computed(() => canEdit.value || canDelete.value)
+const canRunRowAction = computed(() => {
+  const action = spec.value.rowAction
+  return action !== undefined && auth.can(action.permission)
+})
+const canAct = computed(() => canEdit.value || canDelete.value || canRunRowAction.value)
 const singular = computed(
   () => spec.value.singular ?? spec.value.title.replace(/s$/, '').toLowerCase(),
 )
@@ -269,6 +273,21 @@ async function removeRow(row: Row): Promise<void> {
   error.value = ''
   try {
     await deleteResource(spec.value.path, rid)
+    await refresh()
+  } catch (e: unknown) {
+    error.value = messageOf(e)
+  }
+}
+
+async function runRowAction(row: Row): Promise<void> {
+  const action = spec.value.rowAction
+  const rid = String(row.id ?? '')
+  if (!action || !rid || !window.confirm(action.confirm)) return
+  error.value = ''
+  try {
+    await apiFetch(`${spec.value.path}/${encodeURIComponent(rid)}/${action.suffix}`, {
+      method: 'POST',
+    })
     await refresh()
   } catch (e: unknown) {
     error.value = messageOf(e)
@@ -546,6 +565,14 @@ watch(
                 @click="openEdit(row)"
               >
                 Edit
+              </button>
+              <button
+                v-if="canRunRowAction && !row[spec.rowAction!.doneKey]"
+                type="button"
+                class="btn-ghost small"
+                @click="runRowAction(row)"
+              >
+                {{ spec.rowAction!.label }}
               </button>
               <button
                 v-if="canDelete"

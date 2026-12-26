@@ -14,6 +14,7 @@ pub mod monitoring;
 pub mod periodic;
 pub mod rspamd;
 pub mod service_control;
+pub mod settings;
 pub mod stream_loop;
 pub mod supervisor;
 pub mod suppression_sync;
@@ -29,11 +30,12 @@ pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;
 pub use fbl::{FblIngestor, FblOutcome};
 pub use iris_core::SecretMaterializer;
-pub use log_stream::{IngestSettings, LogIngestor, LogStreamWorker, MailEventSink};
+pub use log_stream::{LogIngestor, LogStreamWorker, MailEventSink};
 pub use monitoring::{MonitoringReconciler, MonitoringWorker};
 pub use periodic::{PeriodicWorker, RetentionRunner};
 pub use rspamd::{RspamdIngestor, RspamdWorker};
 pub use service_control::{ServiceControlWorker, ServiceController};
+pub use settings::SettingsProvider;
 pub use stream_loop::StreamSource;
 pub use supervisor::{
     Supervisor, TracingSink, Worker, WorkerContext, WorkerErrorSink, WorkerRegistry,

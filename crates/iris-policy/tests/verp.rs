@@ -20,6 +20,7 @@ fn verp_snapshot() -> ConfigSnapshot {
                     bounce_domain: "bounce.kumo.cars.bg".into(),
                 }],
                 hmac_len: 16,
+                ..Default::default()
             },
             ..Default::default()
         },

@@ -44,20 +44,28 @@ fn row_to_record(r: &sqlx::postgres::PgRow) -> MailRecord {
 }
 
 /// Insert unless a record with the same `kumo_id` exists, also when two nodes do
-/// it at the same time.
+/// it at the same time. A new record also clears the earlier soft bounces of `delivered`;
+/// one statement, because this is the path of almost every event.
 pub(super) async fn insert_mail<'e>(
     db: impl sqlx::PgExecutor<'e>,
     rec: &NewMailRecord,
+    delivered: Option<&str>,
 ) -> DomainResult<bool> {
     // Dedup on kumo_id across the window (not just an exact-timestamp match),
     // so a redelivered record never creates a second row.
-    let res = sqlx::query(
-        "INSERT INTO mail_records
+    let inserted: bool = sqlx::query_scalar(
+        "WITH added AS (
+         INSERT INTO mail_records
             (occurred_at, kumo_id, type, recipient, sender, from_header, domain,
              mailclass, classification, egress_source, diagnostic, response, next_attempt,
              size_bytes)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
-         WHERE mail_record_is_new($2)",
+         WHERE mail_record_is_new($2)
+         RETURNING 1),
+         cleared AS (
+         DELETE FROM soft_bounce_counters
+         WHERE address = lower($15) AND last_at <= $1 AND EXISTS (SELECT 1 FROM added))
+         SELECT EXISTS (SELECT 1 FROM added)",
     )
     .bind(rec.occurred_at)
     .bind(&rec.kumo_id)
@@ -73,16 +81,17 @@ pub(super) async fn insert_mail<'e>(
     .bind(&rec.response)
     .bind(rec.next_attempt)
     .bind(rec.size_bytes)
-    .execute(db)
+    .bind(delivered)
+    .fetch_one(db)
     .await
     .map_err(map_sqlx)?;
-    Ok(res.rows_affected() > 0)
+    Ok(inserted)
 }
 
 #[async_trait]
 impl MailRecordRepository for PgMailRepository {
     async fn insert(&self, rec: NewMailRecord) -> DomainResult<bool> {
-        insert_mail(&self.pool, &rec).await
+        insert_mail(&self.pool, &rec, None).await
     }
 
     async fn list(

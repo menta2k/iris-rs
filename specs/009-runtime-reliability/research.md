@@ -68,6 +68,8 @@ Findings are from the code at `38ba633`.
 
 **Decision**: count `Expiration` log records and every final failure that D11 calls unclear. A `Delivery` clears the count. Counts live in `soft_bounce_counters` and change in the ingest transaction.
 
+Of the bounce messages, only final failures count (`Action: failed`, or a class-5 `Status` when there is no `Action`): return addresses also receive delay notices and auto-replies. A message that bounces after it was accepted has a `Delivery` first, which clears the count, so such bounces rarely reach the threshold. A delivery clears only failures that happened before it, whatever order the events are processed in.
+
 **Alternative**: forward `TransientFailure`: rejected, since it changes the default policy, multiplies stream volume and would take the id before the final outcome.
 
 ## D10. Worker status

@@ -134,6 +134,16 @@ pub fn dsn_failure_text(raw: &str) -> String {
         .join(" ")
 }
 
+/// Whether a bounce message reports a final failure. Return addresses also
+/// receive delay notices, delivery receipts and auto-replies.
+#[must_use]
+pub fn dsn_is_final_failure(raw: &str) -> bool {
+    match header_value(raw, "action:") {
+        Some(action) => action.eq_ignore_ascii_case("failed"),
+        None => header_value(raw, "status:").is_some_and(|s| s.starts_with('5')),
+    }
+}
+
 /// The first header called `name` (lowercase, with colon), folded lines joined.
 fn header_value(raw: &str, name: &str) -> Option<String> {
     let mut lines = raw

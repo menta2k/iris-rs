@@ -252,6 +252,9 @@ local IRIS_VERP_HMAC_LEN = {{ global.verp.hmac_len if global.verp.hmac_len >= 8 
 local IRIS_BOUNCE_BY_FROM = {}
 local IRIS_BOUNCE_DOMAINS = {}
 if IRIS_BOUNCE_DEFAULT ~= '' then IRIS_BOUNCE_DOMAINS[IRIS_BOUNCE_DEFAULT] = true end
+{% for d in global.verp.accepted_domains %}
+IRIS_BOUNCE_DOMAINS['{{ d }}'] = true
+{% endfor %}
 {% for m in global.verp.domain_map %}
 IRIS_BOUNCE_BY_FROM['{{ m.from_domain }}'] = '{{ m.bounce_domain }}'
 IRIS_BOUNCE_DOMAINS['{{ m.bounce_domain }}'] = true

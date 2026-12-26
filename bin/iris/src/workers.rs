@@ -7,7 +7,7 @@ use iris_core::IngestRepository;
 use iris_db::PgSuppressionSync;
 use iris_redis::SuppressionCache;
 use iris_workers::{
-    DsnIngestor, DsnWorker, IngestSettings, LogIngestor, LogStreamWorker, MailEventSink,
+    DsnIngestor, DsnWorker, LogIngestor, LogStreamWorker, MailEventSink, SettingsProvider,
     StreamSource, Supervisor, SuppressionSyncWorker,
 };
 
@@ -51,10 +51,11 @@ pub fn spawn_log_stream(
     cfg: &Config,
     supervisor: &Supervisor,
     repo: Arc<dyn IngestRepository>,
+    settings: Arc<SettingsProvider>,
     events: tokio::sync::broadcast::Sender<String>,
 ) {
     let sink: Arc<dyn MailEventSink> = Arc::new(SseMailSink { events });
-    let ingestor = LogIngestor::new(repo, IngestSettings::default()).with_events(sink);
+    let ingestor = LogIngestor::new(repo, settings).with_events(sink);
     supervisor.spawn(Arc::new(LogStreamWorker::new(
         source(cfg, MAIL_STREAM),
         ingestor,
@@ -65,8 +66,13 @@ pub fn spawn_log_stream(
 /// return-path does not verify against the secret is recorded but never
 /// suppresses (SC-002); with VERP disabled, the legacy recipient-embedded decode
 /// is used.
-pub fn spawn_dsn(cfg: &Config, supervisor: &Supervisor, repo: Arc<dyn IngestRepository>) {
-    let mut ingestor = DsnIngestor::new(repo, true);
+pub fn spawn_dsn(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    repo: Arc<dyn IngestRepository>,
+    settings: Arc<SettingsProvider>,
+) {
+    let mut ingestor = DsnIngestor::new(repo, settings);
     // The VERP authenticator key is operator-set (FR-008): iris reads it from its
     // own environment to VERIFY incoming bounce return-paths — the same key kumod
     // reads from `IRIS_VERP_SECRET` to GENERATE them. It is never stored in config

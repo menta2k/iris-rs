@@ -1,12 +1,14 @@
 //! FBL (feedback-loop) ingestion with a provenance-verification gate
-//! (spec FR-026). An ARF complaint only auto-suppresses when its loop is either
-//! not gated or has been verified; otherwise it is captured but not acted on.
+//! (spec FR-026). An ARF complaint only auto-suppresses when its loop has been
+//! verified, or when neither the loop nor the global settings ask for that; otherwise it is captured but not acted on.
 
 use std::sync::Arc;
 
 use iris_core::{
     parse_arf, DomainResult, FeedbackRepository, NewSuppression, SuppressionRepository,
 };
+
+use crate::settings::{suppression_ttl, SettingsProvider};
 
 /// Outcome of ingesting one ARF report.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -22,6 +24,7 @@ pub struct FblOutcome {
 pub struct FblIngestor {
     feedback: Arc<dyn FeedbackRepository>,
     suppressions: Arc<dyn SuppressionRepository>,
+    settings: Arc<SettingsProvider>,
 }
 
 impl std::fmt::Debug for FblIngestor {
@@ -35,10 +38,12 @@ impl FblIngestor {
     pub fn new(
         feedback: Arc<dyn FeedbackRepository>,
         suppressions: Arc<dyn SuppressionRepository>,
+        settings: Arc<SettingsProvider>,
     ) -> Self {
         Self {
             feedback,
             suppressions,
+            settings,
         }
     }
 
@@ -57,7 +62,14 @@ impl FblIngestor {
             .unwrap_or("");
         let loops = self.feedback.list_loops().await?;
         let gate = loops.iter().find(|l| l.domain == domain);
-        let verified = gate.is_none_or(|l| !l.require_verification || l.verified);
+        // The global setting asks for a verified loop whatever the loop says, so a
+        // complaint from an unknown source counts as unverified too.
+        let settings = self.settings.current().await?;
+        let verified = if settings.fbl_require_verification {
+            gate.is_some_and(|l| l.verified)
+        } else {
+            gate.is_none_or(|l| !l.require_verification || l.verified)
+        };
 
         self.feedback
             .record_report(
@@ -81,7 +93,7 @@ impl FblIngestor {
                         mailclass: String::new(),
                         reason: "fbl-complaint".into(),
                         source: "fbl".into(),
-                        ttl_secs: None,
+                        ttl_secs: suppression_ttl(&settings),
                     })
                     .await?;
                 outcome.suppressed = true;

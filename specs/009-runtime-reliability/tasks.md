@@ -65,14 +65,14 @@ description: "Task list for 009-runtime-reliability"
 
 **Goal**: saved settings drive the workers. **Independent test**: quickstart step 4.
 
-- [ ] T028 [P] [US3] Failing tests in `crates/iris-workers/tests/settings.rs`: change visible within 10s; last good value on failure; workers wait before the first read; auto-suppress off; TTL and TTL 0; soft-bounce threshold, reset on delivery and 30-day window; unverified complaint withheld
-- [ ] T029 [P] [US3] Failing contract tests in `crates/iris-api/tests/contract/settings.rs`: range checks, `applies` map, audit entry
-- [ ] T030 [P] [US3] Tests in `crates/iris-policy/tests/`: a set bounce domain is rendered when VERP is on; empty or VERP off is byte-identical (FR-011, FR-017)
-- [ ] T031 [US3] Implement `SettingsProvider` in `crates/iris-workers/src/settings.rs` and use it in `log_stream.rs`, `dsn.rs` and `fbl.rs` (FR-010)
-- [ ] T032 [US3] Count soft bounces in `crates/iris-db/src/repo/ingest.rs` per data-model.md `SoftBounceCounter.address`, `SoftBounceCounter.count` and `SoftBounceCounter.last_at`
-- [ ] T033 [US3] Validate data-model.md `GlobalSettings.suppression_ttl_secs`, `GlobalSettings.soft_bounce_threshold` and `GlobalSettings.bounce_domain`, audit changes and return `applies` in `crates/iris-api/src/handlers/operations.rs` (FR-013)
-- [ ] T034 [US3] Pass the bounce domain into `crates/iris-policy/src/apply.rs` `global()` (FR-011)
-- [ ] T035 [US3] Show when each setting applies in `frontend/src/pages/operations/Operations.vue`, with a test in `frontend/tests/` (FR-012)
+- [X] T028 [P] [US3] Failing tests in `crates/iris-workers/tests/settings.rs`: change visible within 10s; last good value on failure; workers wait before the first read; auto-suppress off; TTL and TTL 0; soft-bounce threshold, reset on delivery and 30-day window; unverified complaint withheld
+- [X] T029 [P] [US3] Failing contract tests in `crates/iris-api/tests/contract/settings.rs`: range checks, `applies` map, audit entry
+- [X] T030 [P] [US3] Tests in `crates/iris-policy/tests/`: a set bounce domain is rendered when VERP is on; empty or VERP off is byte-identical (FR-011, FR-017)
+- [X] T031 [US3] Implement `SettingsProvider` in `crates/iris-workers/src/settings.rs` and use it in `log_stream.rs`, `dsn.rs` and `fbl.rs` (FR-010)
+- [X] T032 [US3] Count soft bounces in `crates/iris-db/src/repo/ingest.rs` per data-model.md `SoftBounceCounter.address`, `SoftBounceCounter.count` and `SoftBounceCounter.last_at`
+- [X] T033 [US3] Validate data-model.md `GlobalSettings.suppression_ttl_secs`, `GlobalSettings.soft_bounce_threshold` and `GlobalSettings.bounce_domain`, audit changes and return `applies` in `crates/iris-api/src/handlers/operations.rs` (FR-013)
+- [X] T034 [US3] Pass the bounce domain into `crates/iris-policy/src/apply.rs` `global()` (FR-011)
+- [X] T035 [US3] Show when each setting applies in `frontend/src/pages/operations/Operations.vue`, with a test in `frontend/tests/` (FR-012)
 
 ## Phase 6: User Story 4 - Worker health (P2)
 

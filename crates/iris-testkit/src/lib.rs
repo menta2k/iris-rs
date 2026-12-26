@@ -6,8 +6,10 @@
 //! and fall back to the dev docker-compose defaults.
 
 mod proxy;
+mod settings;
 
 pub use proxy::RedisProxy;
+pub use settings::FakeSettings;
 
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Executor, PgPool};

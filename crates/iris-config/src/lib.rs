@@ -170,6 +170,7 @@ impl VerpConfig {
                     bounce_domain: m.bounce_domain.to_lowercase(),
                 })
                 .collect(),
+            accepted_domains: Vec::new(),
             hmac_len: self.hmac_len,
         }
     }

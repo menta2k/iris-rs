@@ -234,6 +234,13 @@ pub async fn list_dsn(
     })))
 }
 
+/// The global settings as they are now; nothing is cached between requests.
+fn live_settings(svc: &crate::state::Services) -> std::sync::Arc<iris_workers::SettingsProvider> {
+    std::sync::Arc::new(iris_workers::SettingsProvider::new(
+        svc.global_settings.clone(),
+    ))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct DsnIngestBody {
     #[serde(default)]
@@ -254,7 +261,7 @@ pub async fn ingest_dsn(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     let svc = s.services()?;
-    let ingestor = iris_workers::DsnIngestor::new(svc.ingest.clone(), true);
+    let ingestor = iris_workers::DsnIngestor::new(svc.ingest.clone(), live_settings(svc));
     let outcome = ingestor.ingest(b.verp.as_deref(), &b.raw, None).await?;
     Ok(Json(json!({
         "recipient": outcome.recipient,
@@ -363,7 +370,11 @@ pub async fn ingest_feedback_report(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     let svc = s.services()?;
-    let ingestor = iris_workers::FblIngestor::new(svc.feedback.clone(), svc.suppressions.clone());
+    let ingestor = iris_workers::FblIngestor::new(
+        svc.feedback.clone(),
+        svc.suppressions.clone(),
+        live_settings(svc),
+    );
     let outcome = ingestor.ingest(&body).await?;
     Ok(Json(json!({
         "original_rcpt": outcome.original_rcpt,

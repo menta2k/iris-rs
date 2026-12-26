@@ -30,6 +30,7 @@ fn loaded_snapshot() -> ConfigSnapshot {
                     bounce_domain: "bounce.shop.example.com".into(),
                 }],
                 hmac_len: 16,
+                ..Default::default()
             },
             ..Default::default()
         },

@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use iris_core::{
-    bounce_fault, classify_bounce, decode_verp, dsn_failure_text, parse_final_recipient,
-    verify_verp_return_path, BounceFault, DomainResult, IngestRepository, NewDsn, NewSuppression,
+    bounce_fault, classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure,
+    parse_final_recipient, verify_verp_return_path, DomainResult, IngestEffect, IngestRepository,
+    NewDsn,
 };
 use iris_redis::StreamMessage;
 
+use crate::settings::{failure_effect, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, StreamSource};
 use crate::{Worker, WorkerContext};
 
@@ -26,7 +28,7 @@ pub struct DsnOutcome {
 #[derive(Clone)]
 pub struct DsnIngestor {
     repo: Arc<dyn IngestRepository>,
-    auto_suppress: bool,
+    settings: Arc<SettingsProvider>,
     /// When set (spec 004 US1), the return-path is an HMAC VERP address: it is
     /// verified before the bounce can suppress anyone (a forged return-path never
     /// correlates — SC-002), and the failed recipient is recovered from the DSN
@@ -38,18 +40,16 @@ pub struct DsnIngestor {
 
 impl std::fmt::Debug for DsnIngestor {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DsnIngestor")
-            .field("auto_suppress", &self.auto_suppress)
-            .finish_non_exhaustive()
+        f.debug_struct("DsnIngestor").finish_non_exhaustive()
     }
 }
 
 impl DsnIngestor {
     #[must_use]
-    pub fn new(repo: Arc<dyn IngestRepository>, auto_suppress: bool) -> Self {
+    pub fn new(repo: Arc<dyn IngestRepository>, settings: Arc<SettingsProvider>) -> Self {
         Self {
             repo,
-            auto_suppress,
+            settings,
             verp_secret: None,
             verp_hmac_len: iris_core::VERP_DEFAULT_HMAC_LEN,
         }
@@ -104,20 +104,17 @@ impl DsnIngestor {
         let (recipient, authentic) = self.recover_recipient(verp, raw);
         let classification = classify_bounce(raw).to_string();
 
-        // Only the recipient's own fault suppresses (spec 009 FR-018).
-        let suppresses = authentic
-            && self.auto_suppress
-            && bounce_fault(&dsn_failure_text(raw)) == BounceFault::Recipient;
-        let suppression = recipient
-            .clone()
-            .filter(|_| suppresses)
-            .map(|address| NewSuppression {
-                address,
-                mailclass: String::new(),
-                reason: format!("dsn:{classification}"),
-                source: "dsn".into(),
-                ttl_secs: None,
-            });
+        let settings = self.settings.current().await?;
+        let effect = match &recipient {
+            Some(address) if authentic && dsn_is_final_failure(raw) => failure_effect(
+                &settings,
+                bounce_fault(&dsn_failure_text(raw)),
+                address.clone(),
+                format!("dsn:{classification}"),
+                "dsn",
+            ),
+            _ => IngestEffect::None,
+        };
         let dsn = NewDsn {
             stream_id: stream_id.map(str::to_string),
             verp: verp.map(str::to_string),
@@ -125,7 +122,7 @@ impl DsnIngestor {
             classification: classification.clone(),
             raw: raw.to_string(),
         };
-        let outcome = self.repo.ingest_dsn(dsn, suppression).await?;
+        let outcome = self.repo.ingest_dsn(dsn, effect).await?;
         Ok(DsnOutcome {
             recipient,
             classification,

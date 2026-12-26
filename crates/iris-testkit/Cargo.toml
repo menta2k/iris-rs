@@ -11,4 +11,5 @@ iris-core = { workspace = true }
 iris-db = { workspace = true }
 sqlx = { workspace = true }
 tokio = { workspace = true }
+async-trait = "0.1"
 uuid = { workspace = true }

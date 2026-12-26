@@ -9,9 +9,12 @@ source "$(dirname "$0")/lib.sh"
 COMPLAINANT="angry-user@subscriber.test"
 echo "M3: ingest an ARF complaint naming $COMPLAINANT; expect a report + suppression"
 
-# A verified (non-gated) loop for the complainant's domain so suppression fires.
-curl -fsS -X POST "$IRIS/api/v1/feedback-loops" -H 'Content-Type: application/json' \
-  -d '{"domain":"subscriber.test","endpoint":"fbl@fbl.test","require_verification":false}' >/dev/null
+# A verified loop for the complainant's domain: by default the global settings
+# let only verified loops suppress (spec 009).
+LOOP=$(curl -fsS -X POST "$IRIS/api/v1/feedback-loops" -H 'Content-Type: application/json' \
+  -d '{"domain":"subscriber.test","endpoint":"fbl@fbl.test","require_verification":true}' |
+  python3 -c 'import sys,json; d=json.load(sys.stdin); print(d.get("id") or d["data"]["id"])')
+curl -fsS -X POST "$IRIS/api/v1/feedback-loops/$LOOP/verify" >/dev/null
 
 # RFC 5965 multipart/report with a message/feedback-report part.
 ARF=$(cat <<EOF

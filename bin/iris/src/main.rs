@@ -24,7 +24,7 @@ use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
-use iris_workers::{ConfigReconciler, DbErrorSink, Supervisor};
+use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, Supervisor};
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
@@ -169,6 +169,7 @@ async fn main() -> anyhow::Result<()> {
             .with_admin_url(cfg.kumomta.base_url.clone()),
         )
     };
+    let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let mut policy_service = PolicyService::new(
         outbound.clone(),
         config_state.clone(),
@@ -200,6 +201,7 @@ async fn main() -> anyhow::Result<()> {
     // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
     // config renders no VERP policy.
     .with_verp(cfg.verp.to_resolved())
+    .with_global_settings(global_settings.clone())
     // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
     .with_egress_tuning(
         cfg.throughput.cluster_throttles && cfg.cluster.enabled,
@@ -250,7 +252,6 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!(policy_path = %cfg.kumomta.config_path, "kumod applied-policy not found — apply config to generate it");
     }
 
-    let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));
     let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
     let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
@@ -318,6 +319,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // API.
+    let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
     let services = Services {
         auth,
         users,
@@ -370,8 +372,14 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // They connect when they run and keep retrying, so they are always started.
-    workers::spawn_log_stream(&cfg, &supervisor, ingest.clone(), state.events.clone());
-    workers::spawn_dsn(&cfg, &supervisor, ingest);
+    workers::spawn_log_stream(
+        &cfg,
+        &supervisor,
+        ingest.clone(),
+        worker_settings.clone(),
+        state.events.clone(),
+    );
+    workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
 
     // Config-propagation reconcile worker (spec 003 US1). Cluster-only: with

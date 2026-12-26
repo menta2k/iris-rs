@@ -5,9 +5,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use iris_db::PgIngestRepository;
+use iris_db::{PgGlobalSettingsRepository, PgIngestRepository};
 use iris_testkit::TestDb;
-use iris_workers::{IngestSettings, LogIngestor};
+use iris_workers::{LogIngestor, SettingsProvider};
 use serde_json::json;
 
 const RECORDS: usize = 10_000;
@@ -18,7 +18,9 @@ async fn ingest_ten_thousand_records() {
     let db = TestDb::new().await;
     let ingestor = LogIngestor::new(
         Arc::new(PgIngestRepository::new(db.pool().clone(), None)),
-        IngestSettings::default(),
+        Arc::new(SettingsProvider::new(Arc::new(
+            PgGlobalSettingsRepository::new(db.pool().clone()),
+        ))),
     );
     let started = Instant::now();
     for i in 0..RECORDS {
