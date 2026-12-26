@@ -16,6 +16,7 @@ fn vmta(name: &str, ip: &str, proxy: Option<&str>) -> Vmta {
         tls_mode: "Opportunistic".into(),
         egress_identity: None,
         proxy_server: proxy.map(Into::into),
+        owner_node: None,
         enabled: true,
     }
 }

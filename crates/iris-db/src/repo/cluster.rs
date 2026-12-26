@@ -137,42 +137,19 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         Ok(())
     }
 
-    async fn set_listeners(
+    async fn set_proxy_endpoint(
         &self,
         node_id: &str,
-        listeners: &[iris_core::entity::Listener],
+        proxy_endpoint: Option<&str>,
     ) -> DomainResult<()> {
-        // Operator intent (spec 008): overwrite the authoritative listener set.
-        // Never touches liveness/adopted — the node re-renders on its next
-        // reconcile, which owns status.
-        let json = serde_json::to_string(listeners).unwrap_or_else(|_| "[]".into());
-        sqlx::query("UPDATE cluster_nodes SET listeners = $2::jsonb WHERE node_id = $1")
+        // Operator intent (spec 008): the node's kumo-proxy address. Never touches
+        // liveness/adopted.
+        sqlx::query("UPDATE cluster_nodes SET proxy_endpoint = $2 WHERE node_id = $1")
             .bind(node_id)
-            .bind(&json)
+            .bind(proxy_endpoint)
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
-        Ok(())
-    }
-
-    async fn set_egress(
-        &self,
-        node_id: &str,
-        owned_egress_ips: &[String],
-        proxy_endpoint: Option<&str>,
-    ) -> DomainResult<()> {
-        // Operator intent (spec 008): overwrite the authoritative egress identity.
-        let owned = serde_json::to_string(owned_egress_ips).unwrap_or_else(|_| "[]".into());
-        sqlx::query(
-            "UPDATE cluster_nodes
-             SET owned_egress_ips = $2::jsonb, proxy_endpoint = $3 WHERE node_id = $1",
-        )
-        .bind(node_id)
-        .bind(&owned)
-        .bind(proxy_endpoint)
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
         Ok(())
     }
 

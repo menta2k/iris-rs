@@ -17,6 +17,7 @@ fn rendered_policy_is_valid_lua() {
             tls_mode: "Opportunistic".into(),
             egress_identity: None,
             proxy_server: None,
+            owner_node: None,
             enabled: true,
         }],
         ..Default::default()

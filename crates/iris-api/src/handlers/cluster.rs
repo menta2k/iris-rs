@@ -140,6 +140,7 @@ impl ListenerSpec {
             require_auth: self.require_auth,
             max_message_size: self.max_message_size,
             allowed_from_domains: self.allowed_from_domains,
+            node_id: None,
             enabled: self.enabled,
         }
     }
@@ -147,22 +148,22 @@ impl ListenerSpec {
 
 // ===========================================================================
 // Spec 008: operator-managed per-node cluster identity (listeners + egress).
-// The `cluster_nodes` registry is authoritative; config seeds it once. These
-// endpoints let an operator view/edit a node's listeners + egress identity, and
-// the target node re-renders on its next reconcile (no restart). Writes are
-// leader-only (parity with config apply / register_node) and audited.
+// Per-node listeners and egress IP ownership are NOT node facts — they live in
+// the shared catalog (`Listener.node_id`) and on VMTAs (`Vmta.owner_node`), each
+// edited on its own page. The only per-node fact left here is the kumo-proxy
+// endpoint. These endpoints expose the node list (for the scope/owner dropdowns)
+// and let an operator set a node's proxy endpoint. Writes are leader-only
+// (parity with config apply / register_node) and audited.
 // ===========================================================================
 
-/// Shared `cluster:read` JSON view of a node's identity (no secret material —
-/// `tls_key_path` is a path only). `Listener` is `Serialize`, so the listener
-/// array is emitted by serde directly.
+/// `cluster:read` JSON view of a node (spec 008). No secret material; carries the
+/// node's liveness + its kumo-proxy endpoint. Listeners and egress ownership are
+/// surfaced on the Listeners and VMTAs pages, not here.
 fn node_identity_json(n: &iris_core::entity::ClusterNode) -> Value {
     json!({
         "node_id": n.node_id,
         "status": n.status,
         "hostname": n.hostname,
-        "listeners": n.listeners,
-        "owned_egress_ips": n.owned_egress_ips,
         "proxy_endpoint": n.proxy_endpoint,
     })
 }
@@ -181,113 +182,6 @@ fn require_leader(svc: &crate::state::Services) -> Result<(), ApiError> {
             "this node is not the cluster leader; make cluster-identity changes on the leader node{hint}"
         ))
         .into());
-    }
-    Ok(())
-}
-
-/// Validate an operator-supplied listener set for one node (spec 008, boundary
-/// validation FR-008): known kind, bindable IP, port in range, required EHLO
-/// hostname, TLS cert+key when TLS is on, no relay hosts on inbound-mx,
-/// submission-only allowed-From domains, and unique `bind:port` within the node.
-pub(crate) fn validate_node_listeners(
-    listeners: &[Listener],
-) -> Result<(), iris_core::DomainError> {
-    use iris_core::DomainError as E;
-    let mut seen: std::collections::HashSet<(String, i32)> = std::collections::HashSet::new();
-    for l in listeners {
-        let name = l.name.trim();
-        if name.is_empty() || name.len() > 64 {
-            return Err(E::validation(
-                "listener name is required and must be at most 64 characters",
-            ));
-        }
-        if l.kind != "inbound-mx" && l.kind != "submission" {
-            return Err(E::validation("kind must be 'inbound-mx' or 'submission'"));
-        }
-        if l.bind.trim().parse::<std::net::IpAddr>().is_err() {
-            return Err(E::validation("bind must be a valid IP address"));
-        }
-        if !(1..=65535).contains(&l.port) {
-            return Err(E::validation("port must be between 1 and 65535"));
-        }
-        let hostname = l.hostname.trim();
-        if hostname.is_empty() || hostname.len() > 253 {
-            return Err(E::validation(
-                "hostname (EHLO) is required and must be at most 253 characters",
-            ));
-        }
-        if l.tls_enabled && (l.tls_cert_path.trim().is_empty() || l.tls_key_path.trim().is_empty())
-        {
-            return Err(E::validation(
-                "tls_cert_path and tls_key_path are required when TLS is enabled",
-            ));
-        }
-        if l.max_message_size < 0 {
-            return Err(E::validation("max_message_size must not be negative"));
-        }
-        if l.kind == "inbound-mx" && l.relay_allowlist.iter().any(|h| !h.trim().is_empty()) {
-            return Err(E::validation(
-                "an inbound-mx listener must not list relay hosts (it relays only for loopback)",
-            ));
-        }
-        let has_allowed = l.allowed_from_domains.iter().any(|d| !d.trim().is_empty());
-        if l.kind != "submission" && has_allowed {
-            return Err(E::validation(
-                "allowed_from_domains is only valid on a submission listener",
-            ));
-        }
-        for d in &l.allowed_from_domains {
-            if !crate::handlers::outbound::is_valid_domain(d) {
-                return Err(E::validation(
-                    "each allowed_from_domains entry must be a valid domain",
-                ));
-            }
-        }
-        if !seen.insert((l.bind.trim().to_string(), l.port)) {
-            return Err(E::validation(format!(
-                "duplicate listener bind {}:{} on this node",
-                l.bind.trim(),
-                l.port
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Validate an operator-supplied egress identity (spec 008, FR-008): every owned
-/// IP parses as an IP address and the proxy endpoint (when set) is `host:port`
-/// with a port in range. Ownership-conflict detection is done against the
-/// registry in the handler (FR-009).
-pub(crate) fn validate_node_egress(
-    owned_egress_ips: &[String],
-    proxy_endpoint: Option<&str>,
-) -> Result<(), iris_core::DomainError> {
-    use iris_core::DomainError as E;
-    for ip in owned_egress_ips {
-        if ip.trim().parse::<std::net::IpAddr>().is_err() {
-            return Err(E::validation(format!(
-                "owned egress IP '{ip}' is not a valid IP address"
-            )));
-        }
-    }
-    if let Some(p) = proxy_endpoint {
-        let p = p.trim();
-        if !p.is_empty() {
-            let (host, port) = p
-                .rsplit_once(':')
-                .ok_or_else(|| E::validation("proxy_endpoint must be 'host:port'"))?;
-            if host.is_empty() {
-                return Err(E::validation("proxy_endpoint host must not be empty"));
-            }
-            match port.parse::<u16>() {
-                Ok(n) if n >= 1 => {}
-                _ => {
-                    return Err(E::validation(
-                        "proxy_endpoint port must be between 1 and 65535",
-                    ))
-                }
-            }
-        }
     }
     Ok(())
 }
@@ -332,75 +226,20 @@ pub async fn get_node_identity(
     Ok(Json(json!({ "data": node_identity_json(&node) })))
 }
 
-/// Body for `PUT /cluster/nodes/{node_id}/listeners`.
+/// Body for `PUT /cluster/nodes/{node_id}/proxy`.
 #[derive(Debug, Deserialize)]
-pub struct SetListenersRequest {
-    #[serde(default)]
-    pub listeners: Vec<ListenerSpec>,
-}
-
-/// `PUT /cluster/nodes/{node_id}/listeners` — replace the node's listener set
-/// (spec 008 US1, `cluster:write`, leader-only). Preserves listener ids by name.
-pub async fn set_node_listeners(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(node_id): Path<String>,
-    Json(req): Json<SetListenersRequest>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::ClusterWrite)?;
-    let svc = s.services()?;
-    let Some(registry) = &svc.node_registry else {
-        return Err(iris_core::DomainError::conflict(
-            "clustering is not enabled on this node; node identity is unavailable",
-        )
-        .into());
-    };
-    require_leader(svc)?;
-    let existing = registry
-        .get(&node_id)
-        .await?
-        .ok_or_else(|| iris_core::DomainError::not_found(format!("node '{node_id}' not found")))?;
-
-    // Build the new set, preserving existing listener ids by name.
-    let listeners: Vec<Listener> = req
-        .listeners
-        .into_iter()
-        .map(|spec| {
-            let mut l = spec.into_listener();
-            if let Some(e) = existing.listeners.iter().find(|e| e.name == l.name) {
-                l.id = e.id;
-            }
-            l
-        })
-        .collect();
-    validate_node_listeners(&listeners)?;
-
-    registry.set_listeners(&node_id, &listeners).await?;
-    audit(svc, &u, "cluster_node.listeners", &node_id).await;
-    let updated = registry
-        .get(&node_id)
-        .await?
-        .ok_or_else(|| iris_core::DomainError::not_found(format!("node '{node_id}' not found")))?;
-    Ok(Json(json!({ "data": node_identity_json(&updated) })))
-}
-
-/// Body for `PUT /cluster/nodes/{node_id}/egress`.
-#[derive(Debug, Deserialize)]
-pub struct SetEgressRequest {
-    #[serde(default)]
-    pub owned_egress_ips: Vec<String>,
+pub struct SetProxyRequest {
     #[serde(default)]
     pub proxy_endpoint: Option<String>,
 }
 
-/// `PUT /cluster/nodes/{node_id}/egress` — set the node's owned egress IPs +
-/// proxy endpoint (spec 008 US2, `cluster:write`, leader-only). Rejects an IP
-/// already owned by another node (FR-009).
-pub async fn set_node_egress(
+/// `PUT /cluster/nodes/{node_id}/proxy` — set the node's kumo-proxy endpoint
+/// (spec 008, `cluster:write`, leader-only). `host:port`, or empty to clear.
+pub async fn set_node_proxy(
     State(s): State<AppState>,
     u: AuthUser,
     Path(node_id): Path<String>,
-    Json(req): Json<SetEgressRequest>,
+    Json(req): Json<SetProxyRequest>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::ClusterWrite)?;
     let svc = s.services()?;
@@ -421,22 +260,29 @@ pub async fn set_node_egress(
         .as_deref()
         .map(str::trim)
         .filter(|p| !p.is_empty());
-    validate_node_egress(&req.owned_egress_ips, proxy)?;
-
-    // Global egress-IP uniqueness (FR-009): reject an IP another node owns.
-    for ip in &req.owned_egress_ips {
-        if let Some(owner) = registry.owner_of_ip(ip, &node_id).await? {
-            return Err(iris_core::DomainError::conflict(format!(
-                "egress IP {ip} is already owned by node {owner}"
-            ))
+    if let Some(p) = proxy {
+        let (host, port) = p.rsplit_once(':').ok_or_else(|| {
+            iris_core::DomainError::validation("proxy_endpoint must be 'host:port'")
+        })?;
+        if host.is_empty() {
+            return Err(iris_core::DomainError::validation(
+                "proxy_endpoint host must not be empty",
+            )
             .into());
+        }
+        match port.parse::<u16>() {
+            Ok(n) if n >= 1 => {}
+            _ => {
+                return Err(iris_core::DomainError::validation(
+                    "proxy_endpoint port must be between 1 and 65535",
+                )
+                .into())
+            }
         }
     }
 
-    registry
-        .set_egress(&node_id, &req.owned_egress_ips, proxy)
-        .await?;
-    audit(svc, &u, "cluster_node.egress", &node_id).await;
+    registry.set_proxy_endpoint(&node_id, proxy).await?;
+    audit(svc, &u, "cluster_node.proxy", &node_id).await;
     let updated = registry
         .get(&node_id)
         .await?
@@ -512,7 +358,7 @@ pub async fn cluster_status(
                         "node_id": n.node_id,
                         "status": n.status,
                         "hostname": n.hostname,
-                        "owned_egress_ips": n.owned_egress_ips,
+                        "proxy_endpoint": n.proxy_endpoint,
                         "adopted_epoch": n.adopted_epoch,
                         "adopted_checksum": n.adopted_checksum,
                         "policy_format_supported": n.policy_format_supported,
@@ -775,103 +621,5 @@ mod tests {
             derive_config_state(&node("conflict", 5, 1), 5, 1),
             "conflict"
         );
-    }
-
-    // ---- Spec 008: per-node identity boundary validation ----
-
-    fn listener(name: &str, kind: &str, bind: &str, port: i32) -> Listener {
-        Listener {
-            id: Uuid::new_v4(),
-            name: name.into(),
-            kind: kind.into(),
-            bind: bind.into(),
-            port,
-            hostname: "mx.example.com".into(),
-            relay_allowlist: vec![],
-            tls_enabled: false,
-            tls_cert_path: String::new(),
-            tls_key_path: String::new(),
-            require_auth: false,
-            max_message_size: 0,
-            allowed_from_domains: vec![],
-            enabled: true,
-        }
-    }
-
-    #[test]
-    fn valid_listener_set_passes() {
-        let ls = vec![
-            listener("mx", "inbound-mx", "185.0.113.1", 25),
-            listener("submit", "submission", "10.0.0.1", 587),
-        ];
-        assert!(validate_node_listeners(&ls).is_ok());
-    }
-
-    #[test]
-    fn listener_bad_bind_ip_rejected() {
-        let ls = vec![listener("mx", "inbound-mx", "not-an-ip", 25)];
-        assert!(validate_node_listeners(&ls).is_err());
-    }
-
-    #[test]
-    fn listener_bad_port_rejected() {
-        let ls = vec![listener("mx", "inbound-mx", "10.0.0.1", 70000)];
-        assert!(validate_node_listeners(&ls).is_err());
-    }
-
-    #[test]
-    fn listener_unknown_kind_rejected() {
-        let ls = vec![listener("x", "relay", "10.0.0.1", 25)];
-        assert!(validate_node_listeners(&ls).is_err());
-    }
-
-    #[test]
-    fn listener_empty_name_rejected() {
-        let ls = vec![listener("", "inbound-mx", "10.0.0.1", 25)];
-        assert!(validate_node_listeners(&ls).is_err());
-    }
-
-    #[test]
-    fn listener_duplicate_bind_port_rejected() {
-        let ls = vec![
-            listener("a", "inbound-mx", "10.0.0.1", 25),
-            listener("b", "inbound-mx", "10.0.0.1", 25),
-        ];
-        assert!(validate_node_listeners(&ls).is_err());
-    }
-
-    #[test]
-    fn listener_tls_requires_cert_and_key() {
-        let mut l = listener("submit", "submission", "10.0.0.1", 587);
-        l.tls_enabled = true;
-        assert!(validate_node_listeners(std::slice::from_ref(&l)).is_err());
-        l.tls_cert_path = "/etc/iris/tls/x.crt".into();
-        l.tls_key_path = "/etc/iris/tls/x.key".into();
-        assert!(validate_node_listeners(&[l]).is_ok());
-    }
-
-    #[test]
-    fn listener_allowed_from_only_on_submission() {
-        let mut l = listener("mx", "inbound-mx", "10.0.0.1", 25);
-        l.allowed_from_domains = vec!["example.com".into()];
-        assert!(validate_node_listeners(&[l]).is_err());
-    }
-
-    #[test]
-    fn egress_valid_passes() {
-        assert!(validate_node_egress(&["185.0.113.9".into()], Some("10.0.0.2:5000")).is_ok());
-        assert!(validate_node_egress(&[], None).is_ok());
-    }
-
-    #[test]
-    fn egress_bad_ip_rejected() {
-        assert!(validate_node_egress(&["nope".into()], None).is_err());
-    }
-
-    #[test]
-    fn egress_bad_proxy_rejected() {
-        assert!(validate_node_egress(&[], Some("no-port")).is_err());
-        assert!(validate_node_egress(&[], Some("10.0.0.2:0")).is_err());
-        assert!(validate_node_egress(&[], Some(":5000")).is_err());
     }
 }

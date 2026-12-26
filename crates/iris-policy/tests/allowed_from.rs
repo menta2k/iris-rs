@@ -25,6 +25,7 @@ fn listener(name: &str, kind: &str, bind: &str, port: i32, allowed: &[&str]) -> 
         require_auth: kind == "submission",
         max_message_size: 0,
         allowed_from_domains: allowed.iter().map(|s| (*s).to_string()).collect(),
+        node_id: None,
         enabled: true,
     }
 }

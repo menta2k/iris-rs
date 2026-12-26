@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
+import { useAuthStore } from '../../stores/auth'
 
 interface ClusterNode {
   node_id: string
@@ -13,7 +14,7 @@ interface ConfigNode {
   node_id: string
   status: string
   hostname: string
-  owned_egress_ips: string[]
+  proxy_endpoint: string | null
   adopted_epoch: number
   adopted_checksum: string
   policy_format_supported: number
@@ -61,10 +62,46 @@ interface BufferBacklog {
 const status = ref<ClusterStatus | null>(null)
 const buffer = ref<BufferBacklog | null>(null)
 const error = ref('')
+const auth = useAuthStore()
+
+// Inline kumo-proxy endpoint editing (spec 008). The proxy endpoint is the only
+// per-node fact edited here; listeners and egress IP ownership live on the
+// Listeners and VMTAs pages.
+const editingProxy = ref<string | null>(null)
+const proxyDraft = ref('')
+const proxySaving = ref(false)
 
 function messageOf(e: unknown): string {
   if (e instanceof ApiError) return e.message
   return e instanceof Error ? e.message : 'Unexpected error'
+}
+
+function startEditProxy(n: ConfigNode): void {
+  editingProxy.value = n.node_id
+  proxyDraft.value = n.proxy_endpoint ?? ''
+}
+
+function cancelEditProxy(): void {
+  editingProxy.value = null
+  proxyDraft.value = ''
+}
+
+async function saveProxy(nodeId: string): Promise<void> {
+  proxySaving.value = true
+  error.value = ''
+  try {
+    await apiFetch(`/cluster/nodes/${encodeURIComponent(nodeId)}/proxy`, {
+      method: 'PUT',
+      body: { proxy_endpoint: proxyDraft.value.trim() },
+    })
+    editingProxy.value = null
+    proxyDraft.value = ''
+    await load()
+  } catch (e: unknown) {
+    error.value = messageOf(e)
+  } finally {
+    proxySaving.value = false
+  }
 }
 
 async function load(): Promise<void> {
@@ -165,7 +202,7 @@ onMounted(load)
               <tr>
                 <th>Node</th>
                 <th>Hostname</th>
-                <th>Owned egress IPs</th>
+                <th>Proxy endpoint</th>
                 <th>Config state</th>
                 <th>Adopted epoch</th>
                 <th>Checksum</th>
@@ -176,7 +213,31 @@ onMounted(load)
               <tr v-for="n in status.config_nodes" :key="n.node_id">
                 <td class="mono">{{ n.node_id }}</td>
                 <td class="mono">{{ n.hostname || '—' }}</td>
-                <td class="mono">{{ n.owned_egress_ips && n.owned_egress_ips.length ? n.owned_egress_ips.join(', ') : '—' }}</td>
+                <td class="proxy-cell">
+                  <template v-if="editingProxy === n.node_id">
+                    <input
+                      v-model="proxyDraft"
+                      class="proxy-input mono"
+                      type="text"
+                      placeholder="host:port"
+                      aria-label="Proxy endpoint"
+                      @keyup.enter="saveProxy(n.node_id)"
+                      @keyup.esc="cancelEditProxy"
+                    />
+                    <button class="link" :disabled="proxySaving" @click="saveProxy(n.node_id)">Save</button>
+                    <button class="link" :disabled="proxySaving" @click="cancelEditProxy">Cancel</button>
+                  </template>
+                  <template v-else>
+                    <span class="mono">{{ n.proxy_endpoint || '—' }}</span>
+                    <button
+                      v-if="auth.can('cluster:write')"
+                      class="link"
+                      @click="startEditProxy(n)"
+                    >
+                      Edit
+                    </button>
+                  </template>
+                </td>
                 <td><span :class="['badge', configBadge(n.config_state)]">{{ n.config_state }}</span></td>
                 <td class="mono">{{ n.adopted_epoch }}</td>
                 <td class="mono">{{ n.adopted_checksum ? n.adopted_checksum.slice(0, 12) : '—' }}</td>
@@ -247,5 +308,30 @@ onMounted(load)
   color: var(--color-ink-soft);
   font-size: 0.875rem;
   margin: 0.25rem 0 0.9rem;
+}
+.proxy-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.proxy-input {
+  min-width: 10rem;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.3rem;
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+.link {
+  background: none;
+  border: none;
+  color: var(--color-accent);
+  cursor: pointer;
+  font-size: 0.8125rem;
+  padding: 0;
+}
+.link:disabled {
+  color: var(--color-ink-soft);
+  cursor: default;
 }
 </style>

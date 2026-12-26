@@ -45,10 +45,6 @@ const routes: RouteRecordRaw[] = [
   { path: '/operations/mail-logs', component: () => import('../pages/operations/MailLogs.vue') },
   { path: '/operations/worker-errors', component: () => import('../pages/operations/WorkerErrors.vue') },
   { path: '/operations/cluster', component: () => import('../pages/operations/ClusterHealth.vue') },
-  {
-    path: '/operations/cluster-identity',
-    component: () => import('../pages/operations/ClusterNodeIdentity.vue'),
-  },
   // US4 deliverability (generic CRUD views + bespoke pages)
   { path: '/domain-safety/dkim', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'dkim' } },
   { path: '/domain-safety/suppressions', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'suppressions' } },

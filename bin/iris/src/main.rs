@@ -608,6 +608,7 @@ fn build_node_registration(cfg: &Config, node_id: &str) -> iris_core::NodeRegist
             require_auth: l.require_auth,
             max_message_size: l.max_message_size,
             allowed_from_domains: l.allowed_from_domains.clone(),
+            node_id: None,
             enabled: l.enabled,
         })
         .collect();

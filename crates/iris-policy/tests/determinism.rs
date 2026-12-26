@@ -14,6 +14,7 @@ fn vmta(name: &str) -> Vmta {
         tls_mode: "Opportunistic".into(),
         egress_identity: None,
         proxy_server: None,
+        owner_node: None,
         enabled: true,
     }
 }
@@ -107,6 +108,7 @@ fn init_checksum_isolates_listener_changes() {
             require_auth: false,
             max_message_size: 0,
             allowed_from_domains: vec![],
+            node_id: None,
             enabled: true,
         }],
         ..Default::default()

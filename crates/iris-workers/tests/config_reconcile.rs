@@ -100,17 +100,9 @@ impl NodeRegistryRepository for FakeRegistry {
         }
         Ok(())
     }
-    async fn set_listeners(&self, id: &str, listeners: &[Listener]) -> DomainResult<()> {
+    async fn set_proxy_endpoint(&self, id: &str, proxy: Option<&str>) -> DomainResult<()> {
         let mut g = self.nodes.lock().unwrap();
         if let Some(n) = g.iter_mut().find(|n| n.node_id == id) {
-            n.listeners = listeners.to_vec();
-        }
-        Ok(())
-    }
-    async fn set_egress(&self, id: &str, ips: &[String], proxy: Option<&str>) -> DomainResult<()> {
-        let mut g = self.nodes.lock().unwrap();
-        if let Some(n) = g.iter_mut().find(|n| n.node_id == id) {
-            n.owned_egress_ips = ips.to_vec();
             n.proxy_endpoint = proxy.map(str::to_string);
         }
         Ok(())
@@ -163,6 +155,7 @@ fn node(node_id: &str) -> ClusterNode {
             require_auth: false,
             max_message_size: 0,
             allowed_from_domains: vec![],
+            node_id: None,
             enabled: true,
         }],
         hostname: "mta1.example.com".into(),

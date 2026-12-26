@@ -67,6 +67,11 @@ pub struct Listener {
     /// compared lowercase; normalized (trim/lowercase/dedupe/sort) at snapshot time.
     #[serde(default)]
     pub allowed_from_domains: Vec<String>,
+    /// Spec 008 (per-node scope): `None` = shared/all-nodes (rendered on every
+    /// node); `Some(node_id)` = rendered only on that cluster node, in addition
+    /// to the all-nodes listeners. Empty/None keeps the pre-feature behavior.
+    #[serde(default)]
+    pub node_id: Option<String>,
     pub enabled: bool,
 }
 
@@ -84,6 +89,13 @@ pub struct Vmta {
     /// (`host:port`), binding `ip_address` on the proxy host rather than locally.
     /// This is how the cluster distributes/shares egress IPs across nodes.
     pub proxy_server: Option<String>,
+    /// Spec 008 (per-node scope): the cluster node that physically owns/binds
+    /// this egress IP. `None` = unmanaged (unchanged behavior). When set, the
+    /// owner binds the IP directly and every other node reaches it through the
+    /// owner's kumo-proxy — so `proxy_server` is derived per node at render time
+    /// rather than configured by hand. Replaces the registry `owned_egress_ips`.
+    #[serde(default)]
+    pub owner_node: Option<String>,
     pub enabled: bool,
 }
 

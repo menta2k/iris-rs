@@ -30,6 +30,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             require_auth: false,
             max_message_size: 0,
             allowed_from_domains: vec![],
+            node_id: None,
             enabled: true,
         })
         .collect();
@@ -47,6 +48,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             } else {
                 None
             },
+            owner_node: None,
             enabled: true,
         })
         .collect();
