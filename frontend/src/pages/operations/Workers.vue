@@ -100,7 +100,13 @@ onUnmounted(() => clearInterval(timer))
               <td :title="w.heartbeat_at">{{ ago(w.heartbeat_at) }}</td>
               <td :title="w.last_success_at ?? ''">{{ ago(w.last_success_at) }}</td>
               <td>{{ w.restarts }}</td>
-              <td>{{ w.last_error ?? '—' }}</td>
+              <td>
+                <template v-if="!w.last_error">—</template>
+                <span v-else-if="stateOf(w) === 'running'" class="recovered">
+                  Recovered from: {{ w.last_error }}
+                </span>
+                <template v-else>{{ w.last_error }}</template>
+              </td>
             </tr>
             <tr v-if="processing.workers.length === 0">
               <td colspan="7" class="empty">No worker has reported yet.</td>
@@ -184,6 +190,9 @@ h3 {
   font-size: 0.75rem;
   color: var(--color-ink-soft);
   white-space: nowrap;
+}
+.recovered {
+  color: var(--color-ink-soft);
 }
 .empty {
   color: var(--color-ink-soft);

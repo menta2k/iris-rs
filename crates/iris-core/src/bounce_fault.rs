@@ -144,14 +144,30 @@ pub fn dsn_is_final_failure(raw: &str) -> bool {
     }
 }
 
+/// Longest header value that is looked at. The sender of a bounce message is not
+/// trusted, and real values are far shorter.
+const MAX_HEADER_BYTES: usize = 4_096;
+
 /// The first header called `name` (lowercase, with colon), folded lines joined.
 fn header_value(raw: &str, name: &str) -> Option<String> {
-    let mut lines = raw
-        .lines()
-        .skip_while(|l| !l.to_ascii_lowercase().starts_with(name));
-    let first = lines.next()?.get(name.len()..)?.trim().to_string();
-    let value = lines
-        .take_while(|l| l.starts_with([' ', '\t']) && !l.trim().is_empty())
-        .fold(first, |value, l| format!("{value} {}", l.trim()));
+    let mut lines = raw.lines().skip_while(|l| {
+        !l.get(..name.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(name))
+    });
+    let mut value = lines.next()?.get(name.len()..)?.trim().to_string();
+    for line in lines.take_while(|l| l.starts_with([' ', '\t']) && !l.trim().is_empty()) {
+        if value.len() >= MAX_HEADER_BYTES {
+            break;
+        }
+        value.push(' ');
+        value.push_str(line.trim());
+    }
+    let end = value
+        .char_indices()
+        .map(|(at, c)| at + c.len_utf8())
+        .take_while(|&end| end <= MAX_HEADER_BYTES)
+        .last()
+        .unwrap_or(0);
+    value.truncate(end);
     Some(value)
 }

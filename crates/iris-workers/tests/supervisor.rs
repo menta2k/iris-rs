@@ -202,3 +202,32 @@ async fn registry_follows_the_worker_through_its_states() {
     assert_eq!(status().state, WorkerState::Stopped);
     handle.await.unwrap();
 }
+
+/// Takes five minutes for the first round, like a big import.
+struct SlowSync;
+#[async_trait]
+impl iris_core::SuppressionProjection for SlowSync {
+    async fn sync_pending(&self) -> DomainResult<u64> {
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        Ok(1)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_sync_round_keeps_beating() {
+    let sup = Supervisor::new(Arc::new(iris_workers::TracingSink), Duration::from_secs(1));
+    sup.spawn(Arc::new(iris_workers::SuppressionSyncWorker::new(
+        Arc::new(SlowSync),
+    )));
+    let heartbeat = || sup.registry().snapshot()[0].heartbeat_at;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut last = heartbeat();
+    for _ in 0..4 {
+        // The wall clock is real; make sure it moves between two beats.
+        std::thread::sleep(Duration::from_millis(5));
+        tokio::time::sleep(Duration::from_secs(50)).await;
+        assert!(heartbeat() > last);
+        last = heartbeat();
+    }
+    assert!(sup.registry().snapshot()[0].last_success_at.is_none());
+}

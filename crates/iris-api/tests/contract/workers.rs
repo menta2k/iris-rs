@@ -161,3 +161,16 @@ async fn the_permission_is_required() {
     let (status, _) = h.request("GET", URI, Some(&t), None).await;
     assert_eq!(status, 403);
 }
+
+#[tokio::test]
+async fn the_endpoints_are_documented() {
+    let doc =
+        serde_json::to_value(<iris_api::routes::ApiDoc as utoipa::OpenApi>::openapi()).unwrap();
+    for (path, method) in [
+        (URI, "get"),
+        ("/api/v1/global-settings", "get"),
+        ("/api/v1/global-settings", "put"),
+    ] {
+        assert!(doc["paths"][path][method].is_object(), "{method} {path}");
+    }
+}

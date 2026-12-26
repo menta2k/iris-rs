@@ -167,3 +167,21 @@ async fn only_final_failures_count_as_soft_bounces() {
         assert_eq!(soft, *counts, "{raw}");
     }
 }
+
+/// The sender of a bounce message is not trusted.
+#[tokio::test]
+async fn hostile_messages_are_handled_quickly() {
+    let folded = " x\n".repeat(1_000_000);
+    let raw = format!("Action: failed\nStatus: 5.1.1\n{folded}\nNUL: \0\n");
+    let started = std::time::Instant::now();
+    let repo = Arc::new(FakeRepo::default());
+    let out = DsnIngestor::new(repo.clone(), settings(GlobalSettings::default()))
+        .ingest(Some(LEGACY_VERP), &raw, None)
+        .await
+        .unwrap();
+    assert!(out.suppressed);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(iris_core::dsn_failure_text(&raw).len() < 10_000);
+    let stored = repo.stored.lock().unwrap();
+    assert!(!stored[0].0.raw.contains('\0'), "Postgres refuses NUL");
+}

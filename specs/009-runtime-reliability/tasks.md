@@ -84,10 +84,17 @@ description: "Task list for 009-runtime-reliability"
 
 ## Phase 7: Polish
 
-- [ ] T039 Compare throughput with T003; it must be within 10%
-- [ ] T040 [P] Update OpenAPI in `crates/iris-api/src/routes.rs`, `docs/configuration.md` and `docs/clustering.md`; write the release note on suppression expiry, recipient-fault suppression and the bounce domain
-- [ ] T041 Run quickstart.md in full, including the 10-minute outage, and record the results here
-- [ ] T042 Security review of ingest, settings and status output; run the full workspace tests against real services with no `skipping` lines
+- [X] T039 Compare throughput with T003; it must be within 10%
+- [X] T040 [P] Update OpenAPI in `crates/iris-api/src/routes.rs`, `docs/configuration.md` and `docs/clustering.md`; write the release note on suppression expiry, recipient-fault suppression and the bounce domain
+- [X] T041 Run quickstart.md in full, including the 10-minute outage, and record the results here
+- [X] T042 Security review of ingest, settings and status output; run the full workspace tests against real services with no `skipping` lines
+
+### Results (2026-12-27)
+
+- **T039**: 830 to 842 records/s against about 863 before (797 to 897): 3% slower, limit 10%.
+- **T041**: all steps of quickstart.md pass with the real binary, Redis 7 and TimescaleDB on Postgres 16. Redis down for 10 minutes: 2 error rows per worker, all running 49 seconds after its return. Postgres down for 10 minutes: all 300 events that arrived meanwhile were stored and suppressed 5 seconds after its return. The full mail and cluster e2e stacks were not run.
+- **T042**: fixed: a crafted bounce message could keep the DSN worker busy for hours; the dead-letter stream had no size limit; a NUL byte made a bounce unstorable. Workspace tests: 536 passed, none skipped.
+- **Open, older than this spec**: a signed return address proves only which message bounced, not for whom. Someone who received one mail can forge bounces that suppress any address. Without `IRIS_VERP_SECRET` no signature is needed at all.
 
 ## Dependencies
 

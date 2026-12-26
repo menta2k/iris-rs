@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use iris_core::DomainError;
 use redis::streams::{
-    StreamAutoClaimReply, StreamInfoGroupsReply, StreamRangeReply, StreamReadOptions,
+    StreamAutoClaimReply, StreamInfoGroupsReply, StreamMaxlen, StreamRangeReply, StreamReadOptions,
     StreamReadReply,
 };
 use redis::AsyncCommands;
@@ -132,6 +132,10 @@ pub async fn stats(conn: &IrisConn, stream: &str, group: &str) -> Result<StreamS
         dead_lettered,
     })
 }
+
+/// About how many set-aside entries are kept, oldest dropped first. They share
+/// the memory of the live streams.
+const MAX_DEAD_LETTERS: usize = 10_000;
 
 fn dead_letter_key(stream: &str) -> String {
     format!("{stream}.deadletter")
@@ -311,7 +315,9 @@ impl Consumer {
             .collect();
         fields.push(("_dead_reason", reason));
         fields.push(("_orig_id", msg.id.as_str()));
-        conn.xadd(&dlq, "*", &fields).await.map_err(map_err)
+        conn.xadd_maxlen(&dlq, StreamMaxlen::Approx(MAX_DEAD_LETTERS), "*", &fields)
+            .await
+            .map_err(map_err)
     }
 
     /// Reclaim entries pending (unacked) longer than `min_idle_ms` from any

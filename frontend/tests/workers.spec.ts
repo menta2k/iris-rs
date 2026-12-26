@@ -72,6 +72,7 @@ describe('Workers page', () => {
       workers: [
         { ...worker, state: 'waiting', last_error: 'redis: refused', restarts: 4 },
         { ...worker, node_id: 'n2', stalled: true },
+        { ...worker, node_id: 'n3', last_error: 'old' },
       ],
     })
     await vi.advanceTimersByTimeAsync(10_000)
@@ -82,6 +83,7 @@ describe('Workers page', () => {
     expect(rows[0]).toContain('redis: refused')
     expect(rows[1]).toContain('stalled')
     expect(rows[1]).not.toContain('running')
+    expect(rows[2]).toContain('Recovered from: old')
     expect(wrapper.text()).toContain('The event store cannot be read: redis: refused')
     wrapper.unmount()
   })

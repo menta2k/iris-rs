@@ -37,6 +37,12 @@ pub(crate) async fn healthy(svc: &Services) -> DomainResult<bool> {
     Ok(Processing::load(svc).await?.healthy())
 }
 
+/// Workers of every node, and what is waiting for them.
+#[utoipa::path(get, path = "/api/v1/workers", responses(
+    (status = 200, description = "`workers`, `streams`, `streams_error` and `healthy`; also when \
+        the event store is unreachable, with the reason in `streams_error`"),
+    (status = 403, description = "`worker-logs:read` is missing"),
+))]
 pub async fn list(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::WorkerLogsRead)?;
     let p = Processing::load(s.services()?).await?;

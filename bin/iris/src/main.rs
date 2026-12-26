@@ -390,7 +390,7 @@ async fn main() -> anyhow::Result<()> {
     workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
     let publisher = status_publisher.clone();
-    tokio::spawn(async move { publisher.run().await });
+    let publishing = tokio::spawn(async move { publisher.run().await });
 
     // Config-propagation reconcile worker (spec 003 US1). Cluster-only: with
     // clustering disabled the leader applies inline and there is nothing to
@@ -499,6 +499,9 @@ async fn main() -> anyhow::Result<()> {
         served = axum_serve(listener, app) => served?,
         () = shutdown_signal() => {
             tracing::info!("shutting down");
+            // It must not overwrite the final state.
+            publishing.abort();
+            let _ = publishing.await;
             // Otherwise the other nodes report these workers as stalled.
             if let Err(e) = status_publisher.publish_stopped().await {
                 tracing::warn!("could not record the shutdown: {e}");

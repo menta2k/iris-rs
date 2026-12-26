@@ -95,6 +95,11 @@ pub async fn restart_service(
 
 // ---- Global settings ----
 
+#[utoipa::path(get, path = "/api/v1/global-settings", responses(
+    (status = 200, description = "The settings, and in `applies` whether a change is `live` \
+        (within 10 seconds) or needs Apply config (`apply`)"),
+    (status = 403, description = "`settings:read` is missing"),
+))]
 pub async fn get_global_settings(
     State(s): State<AppState>,
     u: AuthUser,
@@ -160,6 +165,13 @@ impl SettingsBody {
     }
 }
 
+#[utoipa::path(put, path = "/api/v1/global-settings", request_body(
+    content = Object, content_type = "application/json", description = "All settings, as in `data` of GET",
+), responses(
+    (status = 200, description = "The stored settings, as for GET"),
+    (status = 400, description = "A value is outside its limits"),
+    (status = 403, description = "`settings:write` is missing"),
+))]
 pub async fn update_global_settings(
     State(s): State<AppState>,
     u: AuthUser,

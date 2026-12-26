@@ -101,6 +101,8 @@ impl DsnIngestor {
         raw: &str,
         stream_id: Option<&str>,
     ) -> DomainResult<DsnOutcome> {
+        // Postgres cannot store NUL, and a bounce with one is still a bounce.
+        let raw = &raw.replace('\0', "");
         let (recipient, authentic) = self.recover_recipient(verp, raw);
         let classification = classify_bounce(raw).to_string();
 

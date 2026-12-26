@@ -222,7 +222,7 @@ function rblCheck(): Promise<void> {
         <div data-setting="bounce_domain">
           <label>Bounce domain <input v-model="settings.bounce_domain" type="text" /></label>
           <p class="hint">
-            Used in signed return addresses (VERP), if those are enabled. Empty keeps the domain from
+            Used in signed return addresses (VERP), if those are enabled. All mail to this domain is treated as bounces, so use one for nothing else. Empty keeps the domain from
             the configuration file. {{ appliesText('bounce_domain') }}
           </p>
         </div>
