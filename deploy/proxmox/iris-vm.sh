@@ -43,6 +43,7 @@ RAW_URL="https://raw.githubusercontent.com/menta2k/iris-rs/${IRIS_REF:-HEAD}/dep
 IMG="ubuntu-24.04-minimal-cloudimg-amd64.img"
 IMG_URL="https://cloud-images.ubuntu.com/minimal/releases/noble/release"
 CACHE_DIR="/var/lib/vz/template/cache"
+DEFAULT_IRIS_VERSION="0.1.0"
 DRY_RUN=no
 WORK=
 CREATED_VMIDS=()
@@ -184,10 +185,10 @@ ask_settings() {
 		ask DB_DATA_GB "Data disk in GB on the datastore node (holds Postgres, Valkey\nand iris state; 0 = none, keep on the system disk):" 80 '[0-9]{1,5}'
 		[[ $MODE == cluster ]] &&
 			ask DATA_GB "Data disk in GB on each APP node (iris state only; 0 = none):" 20 '[0-9]{1,5}' || DATA_GB=0
-		ask IRIS_VERSION "iris release to install (the .deb version):" 0.1.0 '[0-9]+\.[0-9]+\.[0-9]+'
+		ask IRIS_VERSION "iris release to install (the .deb version):" "$DEFAULT_IRIS_VERSION" '[0-9]+\.[0-9]+\.[0-9]+'
 	else
 		: "${VMID:=$(pvesh get /cluster/nextid)}" "${VM_NAME:=iris}" "${VM_USER:=ops}" "${CORES:=2}"
-		: "${MEMORY:=4096}" "${SYSTEM_GB:=20}" "${DB_DATA_GB:=80}" "${IRIS_VERSION:=0.1.0}"
+		: "${MEMORY:=4096}" "${SYSTEM_GB:=20}" "${DB_DATA_GB:=80}" "${IRIS_VERSION:=$DEFAULT_IRIS_VERSION}"
 		[[ $MODE == cluster ]] && : "${DATA_GB:=20}" || DATA_GB=0
 	fi
 }
@@ -526,7 +527,7 @@ main() {
 
 	yesno "IRIS VM" "\nThis creates Ubuntu 24.04 VM(s) running the iris-rs KumoMTA control\nplane: the REST API / web UI, Postgres/TimescaleDB and Redis.\n\nA cluster adds a private network between the nodes for Raft and for the\nshared database on node 1. A public interface per node is optional.\n\nContinue?" || die "cancelled"
 	if [[ -z ${ADVANCED:-} && ${UNATTENDED:-0} != 1 ]]; then
-		yesno "SETTINGS" "\nUse default hardware settings?\n\n2 cores, 4 GB memory, 20 + 40 GB disks, iris $IRIS_VERSION.\nYou choose topology and networks in either case." \
+		yesno "SETTINGS" "\nUse default hardware settings?\n\n2 cores, 4 GB memory, 20 GB system + 80 GB data disk, iris $DEFAULT_IRIS_VERSION.\nYou choose topology and networks in either case." \
 			--yes-button Default --no-button Advanced && ADVANCED=no || ADVANCED=yes
 	fi
 	ask_settings
