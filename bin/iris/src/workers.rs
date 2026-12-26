@@ -41,6 +41,16 @@ fn consumer_name(cfg: &Config) -> String {
     }
 }
 
+/// The name this node's workers are listed under.
+pub fn status_node_id(cfg: &Config) -> String {
+    let node_id = cfg.cluster.node_id.trim();
+    if cfg.cluster.enabled && !node_id.is_empty() {
+        node_id.to_string()
+    } else {
+        "local".to_string()
+    }
+}
+
 /// Each source has its own connection because its reads block.
 fn source(cfg: &Config, stream: &str) -> StreamSource {
     StreamSource::new(redis::handle(cfg), stream, STREAM_GROUP, consumer_name(cfg))

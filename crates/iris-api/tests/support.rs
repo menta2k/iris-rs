@@ -49,7 +49,10 @@ pub struct Harness {
     pub db: TestDb,
     pub app: Router,
     pub auth: Arc<AuthService>,
+    streams: Arc<std::sync::Mutex<StreamsResult>>,
 }
+
+type StreamsResult = iris_core::DomainResult<Vec<iris_api::StreamStatus>>;
 
 impl Harness {
     /// Build the harness with the default single-node (permanent-leader) shim,
@@ -145,6 +148,7 @@ impl Harness {
         let notifier = Arc::new(iris_core::StubNotifier::new());
         let injection = Arc::new(PgInjectionRepository::new(pool.clone()));
 
+        let streams = Arc::new(std::sync::Mutex::new(Ok(Vec::new())));
         let services = Services {
             auth: auth.clone(),
             users,
@@ -155,6 +159,7 @@ impl Harness {
             mail,
             ingest,
             worker_errors,
+            worker_status: Arc::new(iris_db::PgWorkerStatusRepository::new(pool.clone())),
             dkim,
             suppressions,
             tls,
@@ -178,7 +183,7 @@ impl Harness {
             injection,
             leadership,
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
-            buffer_probe: std::sync::Arc::new(NoopBufferProbe),
+            buffer_probe: std::sync::Arc::new(FakeBufferProbe(streams.clone())),
             // Cluster-mode harness (`with_registry`) runs the clustered apply path
             // (apply-as-publish) with a populated registry; the default harness
             // mirrors production single-node (FR-028 parity): clustering off, no
@@ -198,7 +203,31 @@ impl Harness {
             false,
             services,
         ));
-        Some(Self { db, app, auth })
+        Some(Self {
+            db,
+            app,
+            auth,
+            streams,
+        })
+    }
+
+    /// What reading the event streams returns from now on.
+    pub fn set_streams(&self, streams: StreamsResult) {
+        *self.streams.lock().unwrap() = streams;
+    }
+
+    /// A session of a new user with only `role`. Needs an owner to exist.
+    pub async fn token_for_role(&self, role: &str) -> String {
+        let owner = self.owner_token().await;
+        let email = format!("{role}@example.com");
+        let user =
+            serde_json::json!({ "email": email, "password": OWNER_PASSWORD, "roles": [role] });
+        self.request("POST", "/api/v1/users", Some(&owner), Some(user))
+            .await;
+        match self.auth.login(&email, OWNER_PASSWORD).await.unwrap() {
+            iris_auth::LoginResult::Complete { token } => token,
+            iris_auth::LoginResult::MfaRequired { .. } => unreachable!(),
+        }
     }
 
     /// Run a raw SQL statement against the test schema (seed helper).
@@ -260,11 +289,14 @@ impl Harness {
     }
 }
 
-/// No-op event-buffer probe for the single-node test harness.
-struct NoopBufferProbe;
+/// An event buffer without events, whose streams a test can set.
+struct FakeBufferProbe(Arc<std::sync::Mutex<StreamsResult>>);
 
 #[async_trait::async_trait]
-impl iris_api::BufferProbe for NoopBufferProbe {
+impl iris_api::BufferProbe for FakeBufferProbe {
+    async fn streams(&self) -> StreamsResult {
+        self.0.lock().unwrap().clone()
+    }
     async fn status(&self) -> iris_api::BufferStatus {
         iris_api::BufferStatus {
             pending_count: 0,

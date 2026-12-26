@@ -18,13 +18,13 @@ use iris_db::{
     PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
     PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository,
     PgRetentionRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
-    PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+    PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
-use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, Supervisor};
+use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, StatusPublisher, Supervisor};
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
@@ -318,6 +318,13 @@ async fn main() -> anyhow::Result<()> {
         Duration::from_secs(1),
     );
 
+    let worker_status = Arc::new(PgWorkerStatusRepository::new(pool.clone()));
+    let status_publisher = StatusPublisher::new(
+        worker_status.clone(),
+        supervisor.registry(),
+        workers::status_node_id(&cfg),
+    );
+
     // API.
     let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
     let services = Services {
@@ -330,6 +337,7 @@ async fn main() -> anyhow::Result<()> {
         mail,
         ingest: ingest.clone(),
         worker_errors,
+        worker_status,
         dkim,
         suppressions,
         tls,
@@ -381,6 +389,8 @@ async fn main() -> anyhow::Result<()> {
     );
     workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
+    let publisher = status_publisher.clone();
+    tokio::spawn(async move { publisher.run().await });
 
     // Config-propagation reconcile worker (spec 003 US1). Cluster-only: with
     // clustering disabled the leader applies inline and there is nothing to
@@ -485,8 +495,40 @@ async fn main() -> anyhow::Result<()> {
     let addr = normalize_addr(&cfg.server.http.addr);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("HTTP listening on {addr}");
-    axum_serve(listener, app).await?;
+    tokio::select! {
+        served = axum_serve(listener, app) => served?,
+        () = shutdown_signal() => {
+            tracing::info!("shutting down");
+            // Otherwise the other nodes report these workers as stalled.
+            if let Err(e) = status_publisher.publish_stopped().await {
+                tracing::warn!("could not record the shutdown: {e}");
+            }
+        }
+    }
     Ok(())
+}
+
+/// Resolves when the process is asked to stop (Ctrl-C or SIGTERM).
+async fn shutdown_signal() {
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut s) => drop(s.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }
 
 async fn axum_serve(listener: tokio::net::TcpListener, app: axum::Router) -> std::io::Result<()> {

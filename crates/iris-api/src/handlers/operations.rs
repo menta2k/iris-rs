@@ -28,8 +28,15 @@ pub async fn dashboard_summary(
     u: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DashboardRead)?;
-    let summary = s.services()?.dashboard.summary().await?;
-    Ok(Json(json!({ "data": summary })))
+    let svc = s.services()?;
+    let summary = svc.dashboard.summary().await?;
+    Ok(Json(json!({ "data": {
+        "total_messages": summary.total_messages,
+        "bounces": summary.bounces,
+        "suppressions": summary.suppressions,
+        "probes": summary.probes,
+        "workers_healthy": super::workers::healthy(svc).await?,
+    } })))
 }
 
 /// Rich aggregate statistics for the dashboard charts (delivery rates, per-VMTA

@@ -78,9 +78,9 @@ description: "Task list for 009-runtime-reliability"
 
 **Goal**: one page answers "is processing healthy?". **Independent test**: stop Redis and watch the page.
 
-- [ ] T036 [P] [US4] Failing tests: repository in `crates/iris-db/tests/worker_status.rs`; contract for `GET /workers`, dashboard flag and metrics in `crates/iris-api/tests/contract/workers.rs`, including stalled, Redis down and 403
-- [ ] T037 [US4] Implement `crates/iris-db/src/repo/worker_status.rs` with data-model.md `WorkerStatus.node_id`, `WorkerStatus.worker`, `WorkerStatus.heartbeat_at`, `WorkerStatus.started_at`, `WorkerStatus.last_success_at` and the limit on `WorkerStatus.last_error`; publish every 10s from the supervisor; add lag to `crates/iris-redis/src/streams.rs`; add `crates/iris-api/src/handlers/workers.rs`, dashboard flag and metrics (FR-014, FR-015)
-- [ ] T038 [US4] Turn `frontend/src/pages/operations/WorkerErrors.vue` into a Workers page (status, streams, errors) and add the warning to `frontend/src/pages/Dashboard.vue`, with tests in `frontend/tests/`
+- [X] T036 [P] [US4] Failing tests: repository in `crates/iris-db/tests/worker_status.rs`; contract for `GET /workers`, dashboard flag and metrics in `crates/iris-api/tests/contract/workers.rs`, including stalled, Redis down and 403
+- [X] T037 [US4] Implement `crates/iris-db/src/repo/worker_status.rs` with data-model.md `WorkerStatus.node_id`, `WorkerStatus.worker`, `WorkerStatus.heartbeat_at`, `WorkerStatus.started_at`, `WorkerStatus.last_success_at` and the limit on `WorkerStatus.last_error`; publish every 10s from the supervisor; add lag to `crates/iris-redis/src/streams.rs`; add `crates/iris-api/src/handlers/workers.rs`, dashboard flag and metrics (FR-014, FR-015)
+- [X] T038 [US4] Turn `frontend/src/pages/operations/WorkerErrors.vue` into a Workers page (now `Workers.vue`) (status, streams, errors) and add the warning to `frontend/src/pages/Dashboard.vue`, with tests in `frontend/tests/`
 
 ## Phase 7: Polish
 

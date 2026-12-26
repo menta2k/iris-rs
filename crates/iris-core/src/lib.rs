@@ -14,6 +14,7 @@ pub mod notify;
 pub mod permission;
 pub mod repo;
 pub mod snapshot;
+pub mod worker_status;
 
 pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
 pub use deliverability::{
@@ -55,3 +56,4 @@ pub use snapshot::{
     LogTransport, NodeIdentity, RenderedPolicy, ResolvedGlobalSettings, ScanEnrichment,
     SecretMaterializer, ShapingSettings, TlsPolicyEntry, VerpSettings, CURRENT_POLICY_FORMAT,
 };
+pub use worker_status::{WorkerStatus, WorkerStatusRepository, MAX_WORKER_ERROR_CHARS};

@@ -15,6 +15,7 @@ mod suppression;
 mod suppression_sync;
 mod user;
 mod worker_error;
+mod worker_status;
 
 pub use audit::PgAuditRepository;
 pub use cluster::PgNodeRegistryRepository;
@@ -38,6 +39,7 @@ pub use suppression::PgSuppressionRepository;
 pub use suppression_sync::PgSuppressionSync;
 pub use user::PgUserRepository;
 pub use worker_error::PgWorkerErrorRepository;
+pub use worker_status::PgWorkerStatusRepository;
 
 use iris_core::DomainError;
 

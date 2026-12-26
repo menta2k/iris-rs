@@ -494,7 +494,7 @@ pub async fn metrics(State(s): State<AppState>, u: AuthUser) -> Result<String, A
     let st = svc.leadership.state();
     let buf = svc.buffer_probe.status().await;
     let b = |x: bool| u8::from(x);
-    Ok(format!(
+    let own = format!(
         "# HELP iris_cluster_term Current Raft term.\n\
          # TYPE iris_cluster_term gauge\n\
          iris_cluster_term {term}\n\
@@ -523,7 +523,8 @@ pub async fn metrics(State(s): State<AppState>, u: AuthUser) -> Result<String, A
         pending = buf.pending_count,
         age = buf.oldest_pending_age_seconds.unwrap_or(0),
         pg = b(buf.postgres_reachable),
-    ))
+    );
+    Ok(own + &super::workers::metrics(svc).await)
 }
 
 #[cfg(test)]

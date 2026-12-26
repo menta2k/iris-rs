@@ -73,7 +73,7 @@ const allGroups: NavGroup[] = [
       { label: 'Bounce Rules', to: '/operations/bounce-rules', permission: 'suppression:read' },
       { label: 'Feedback', to: '/operations/feedback-reports', permission: 'mail:read' },
       { label: 'DMARC Reports', to: '/operations/dmarc', permission: 'mail:read' },
-      { label: 'Worker Errors', to: '/operations/worker-errors', permission: 'worker-logs:read' },
+      { label: 'Workers', to: '/operations/workers', permission: 'worker-logs:read' },
     ],
   },
   {

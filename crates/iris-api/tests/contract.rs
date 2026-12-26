@@ -34,3 +34,5 @@ mod self_test;
 mod settings;
 #[path = "contract/users.rs"]
 mod users;
+#[path = "contract/workers.rs"]
+mod workers;

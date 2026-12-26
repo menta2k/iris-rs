@@ -19,10 +19,25 @@ pub struct BufferStatus {
     pub postgres_reachable: bool,
 }
 
+/// How much work an event stream holds (spec 009 FR-015).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StreamStatus {
+    pub stream: String,
+    /// Events nobody has read yet; `None` if the server cannot tell.
+    pub waiting: Option<u64>,
+    /// Events read but not stored yet.
+    pub unacknowledged: u64,
+    pub oldest_age_secs: Option<u64>,
+    /// Events set aside because they can never be stored.
+    pub dead_lettered: u64,
+}
+
 /// Probes the durable event buffer + Postgres liveness.
 #[async_trait]
 pub trait BufferProbe: Send + Sync {
     async fn status(&self) -> BufferStatus;
+    /// Every ingest stream, or why they cannot be read. Must not hang.
+    async fn streams(&self) -> iris_core::DomainResult<Vec<StreamStatus>>;
 }
 
 /// Announces a newly-published config epoch to the cluster (spec 003 US1, FR-004)

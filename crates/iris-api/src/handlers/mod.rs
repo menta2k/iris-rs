@@ -14,3 +14,4 @@ pub mod operations;
 pub mod outbound;
 pub mod self_test;
 pub mod users;
+pub mod workers;

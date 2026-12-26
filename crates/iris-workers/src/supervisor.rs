@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use iris_core::DomainResult;
+use iris_core::{DomainResult, MAX_WORKER_ERROR_CHARS};
 use rand::Rng;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -20,8 +20,6 @@ const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const HEALTHY_AFTER: Duration = Duration::from_secs(60);
 /// An unchanged error is recorded again only after this long (FR-016).
 const REPEAT_ERROR_AFTER: Duration = Duration::from_secs(300);
-/// Longest error text kept in the registry.
-const MAX_ERROR_CHARS: usize = 500;
 
 /// A supervised background task. `run` is long-running; returning `Ok(())` means
 /// a graceful stop (no restart), `Err` or a panic triggers a restart.
@@ -251,7 +249,7 @@ impl Supervisor {
                     tracing::info!(worker = %name, "worker stopped gracefully");
                     break;
                 }
-                Ok(Err(e)) => e.to_string(),
+                Ok(Err(e)) => without_credentials(&e.to_string()),
                 Err(e) if e.is_panic() => "worker panicked".to_string(),
                 // Task cancelled (runtime shutdown).
                 Err(_) => break,
@@ -266,7 +264,7 @@ impl Supervisor {
                 state: WorkerState::Waiting,
                 heartbeat_at: Utc::now(),
                 restarts: s.restarts + 1,
-                last_error: Some(error.chars().take(MAX_ERROR_CHARS).collect()),
+                last_error: Some(error.chars().take(MAX_WORKER_ERROR_CHARS).collect()),
                 ..s
             });
             if throttle.should_record(&error) {
@@ -286,6 +284,18 @@ impl Supervisor {
             ..s
         });
     }
+}
+
+/// `error` with the user name and password of any URL in it blanked out: errors
+/// are shown to everyone who may see the workers.
+fn without_credentials(error: &str) -> String {
+    let hide = |word: &str| match (word.find("://"), word.rfind('@')) {
+        (Some(start), Some(at)) if start + 3 <= at => {
+            format!("{}***{}", &word[..start + 3], &word[at..])
+        }
+        _ => word.to_string(),
+    };
+    error.split(' ').map(hide).collect::<Vec<_>>().join(" ")
 }
 
 /// The pause before retry number `failures`: doubling, capped, and shortened by

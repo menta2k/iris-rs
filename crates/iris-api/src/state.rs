@@ -10,6 +10,7 @@ use iris_core::{
     InjectionRepository, MailRecordRepository, MonitorRepository, MonitoringRepository, Notifier,
     OutboundRepository, RetentionRepository, RoleRepository, RspamdRepository,
     SuppressionRepository, TlsPolicyRepository, UserRepository, WorkerErrorRepository,
+    WorkerStatusRepository,
 };
 use iris_policy::PolicyService;
 use tokio::sync::broadcast;
@@ -28,6 +29,8 @@ pub struct Services {
     /// Stores an event together with the suppression it causes (spec 009).
     pub ingest: Arc<dyn IngestRepository>,
     pub worker_errors: Arc<dyn WorkerErrorRepository>,
+    /// Status of the workers of every node (spec 009).
+    pub worker_status: Arc<dyn WorkerStatusRepository>,
     pub dkim: Arc<dyn DkimRepository>,
     pub suppressions: Arc<dyn SuppressionRepository>,
     pub tls: Arc<dyn TlsPolicyRepository>,

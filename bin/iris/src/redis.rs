@@ -1,7 +1,10 @@
 //! Everything in the binary that talks to Redis/Valkey: connection settings and
 //! the small adapters the API needs.
 
+use std::time::Duration;
+
 use iris_config::Config;
+use iris_core::{DomainError, DomainResult};
 use iris_redis::RedisHandle;
 
 /// The stream KumoMTA log records arrive on.
@@ -65,6 +68,27 @@ pub struct ClusterBufferProbe {
 
 #[async_trait::async_trait]
 impl iris_api::BufferProbe for ClusterBufferProbe {
+    async fn streams(&self) -> DomainResult<Vec<iris_api::StreamStatus>> {
+        let read = async {
+            let conn = self.redis.get().await?;
+            let mut found = Vec::with_capacity(STREAMS.len());
+            for stream in STREAMS {
+                let s = iris_redis::streams::stats(&conn, stream, STREAM_GROUP).await?;
+                found.push(iris_api::StreamStatus {
+                    stream: stream.to_string(),
+                    waiting: s.waiting,
+                    unacknowledged: s.unacknowledged,
+                    oldest_age_secs: s.oldest_age_secs,
+                    dead_lettered: s.dead_lettered,
+                });
+            }
+            Ok(found)
+        };
+        tokio::time::timeout(STREAMS_TIMEOUT, read)
+            .await
+            .unwrap_or_else(|_| Err(DomainError::dependency("redis: timed out")))
+    }
+
     async fn status(&self) -> iris_api::BufferStatus {
         let postgres_reachable = sqlx::query("SELECT 1").execute(&self.pool).await.is_ok();
         let backlog = match self.redis.get().await {
@@ -81,6 +105,11 @@ impl iris_api::BufferProbe for ClusterBufferProbe {
     }
 }
 
+/// The streams Iris reads.
+const STREAMS: [&str; 2] = [MAIL_STREAM, DSN_STREAM];
+/// Longest wait for the state of the streams.
+const STREAMS_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Valkey-backed config-kick publisher (003 US1). Best-effort: a publish failure
 /// is logged and swallowed, since the periodic reconcile is the backstop.
 #[derive(Debug)]
@@ -94,7 +123,7 @@ impl iris_api::ConfigKicker for RedisConfigKicker {
         let published = match self.redis.get().await {
             Ok(mut conn) => iris_redis::publish_config_kick(&mut conn, epoch)
                 .await
-                .map_err(|e| iris_core::DomainError::dependency(e.to_string())),
+                .map_err(|e| DomainError::dependency(e.to_string())),
             Err(e) => Err(e),
         };
         if let Err(e) = published {

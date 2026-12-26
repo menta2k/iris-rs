@@ -50,6 +50,40 @@ export async function listMail(
   return apiFetch(`/mail-records${queryString(filter)}`)
 }
 
+export interface WorkerStatus {
+  node_id: string
+  worker: string
+  state: string
+  /** Silent for over a minute without having stopped. */
+  stalled: boolean
+  heartbeat_at: string
+  last_success_at: string | null
+  restarts: number
+  last_error: string | null
+  started_at: string
+}
+
+export interface StreamStatus {
+  stream: string
+  /** null when the server cannot tell. */
+  waiting: number | null
+  unacknowledged: number
+  oldest_age_secs: number | null
+  dead_lettered: number
+}
+
+export interface Processing {
+  workers: WorkerStatus[]
+  streams: StreamStatus[]
+  /** Why the streams cannot be read; then `streams` is empty. */
+  streams_error: string | null
+  healthy: boolean
+}
+
+export async function getProcessing(): Promise<{ data: Processing }> {
+  return apiFetch('/workers')
+}
+
 export interface WorkerError {
   id: string
   worker: string

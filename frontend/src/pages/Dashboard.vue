@@ -10,6 +10,7 @@ interface Summary {
   bounces: number
   suppressions: number
   probes: number
+  workers_healthy: boolean
 }
 
 interface ClusterNode {
@@ -80,7 +81,7 @@ const configDrift = computed(
   () => totalConfigNodes.value > 0 && inSyncNodes.value < totalConfigNodes.value,
 )
 
-const tiles: { key: keyof Summary; label: string; glyph: string; tone: string }[] = [
+const tiles: { key: Exclude<keyof Summary, 'workers_healthy'>; label: string; glyph: string; tone: string }[] = [
   { key: 'total_messages', label: 'Messages', glyph: '✉', tone: 'primary' },
   { key: 'bounces', label: 'Bounces', glyph: '↩', tone: 'danger' },
   { key: 'suppressions', label: 'Suppressions', glyph: '⊘', tone: 'warn' },
@@ -119,6 +120,11 @@ const shortcuts = computed(() =>
     />
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <p v-if="summary && !summary.workers_healthy" class="worker-warning" role="alert">
+      Background processing has a problem. New deliveries, bounces and suppressions may be missing.
+      <router-link v-if="auth.can('worker-logs:read')" to="/operations/workers">Open Workers</router-link>
+    </p>
 
     <div v-if="summary" class="tiles">
       <div v-for="t in tiles" :key="t.key" class="tile card">
@@ -198,6 +204,13 @@ const shortcuts = computed(() =>
 </template>
 
 <style scoped>
+.worker-warning {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: rgba(255, 159, 67, 0.16);
+  color: var(--color-warn);
+}
 /* Vuexy KPI tiles: label + headline number, with a tonal icon avatar. */
 .tiles {
   display: grid;
