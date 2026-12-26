@@ -5,6 +5,10 @@
 //! Base connections come from env (`IRIS_TEST_DATABASE_URL`, `IRIS_TEST_REDIS_URL`)
 //! and fall back to the dev docker-compose defaults.
 
+mod proxy;
+
+pub use proxy::RedisProxy;
+
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Executor, PgPool};
 use uuid::Uuid;

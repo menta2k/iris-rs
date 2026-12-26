@@ -106,6 +106,7 @@ bash tests/e2e-cluster/smoke.sh v1         # kill the Postgres node, injection k
 bash tests/e2e-cluster/v2_buffer_sync.sh   # buffer-and-sync, exactly once
 bash tests/e2e-cluster/v3_leader_failover.sh
 bash tests/e2e-cluster/v4_valkey_failover.sh
+bash tests/e2e-cluster/v6_suppression_import.sh  # spec 009: imports from every primary (own containers)
 bash tests/e2e-cluster/v5_config_propagation.sh  # spec 003: propagation, egress, DKIM, rolling restart, PG-outage refusal
 ```
 

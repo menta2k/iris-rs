@@ -49,7 +49,8 @@ async fn periodic_worker_names_and_runs_one_tick() {
     assert_eq!(ret.name(), "retention");
 
     // run() loops forever; let it execute at least one tick + sleep, then cancel.
-    let handle = tokio::spawn(async move { ret.run().await });
+    let handle =
+        tokio::spawn(async move { ret.run(&iris_workers::WorkerContext::detached()).await });
     tokio::time::sleep(Duration::from_millis(20)).await;
     handle.abort();
     assert!(handle.await.unwrap_err().is_cancelled());

@@ -53,7 +53,7 @@ pub async fn run(cfg: &Config, json: bool) -> i32 {
         Err(_) => Err(iris_core::DomainError::dependency("connect timed out")),
     };
     let pool = pool_res.as_ref().ok();
-    let redis = match tokio::time::timeout(CONNECT_TIMEOUT, crate::redis_connect(cfg)).await {
+    let redis = match tokio::time::timeout(CONNECT_TIMEOUT, crate::redis::handle(cfg).get()).await {
         Ok(Ok(c)) => Some(c),
         _ => None,
     };

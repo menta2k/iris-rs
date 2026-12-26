@@ -10,7 +10,7 @@ use chrono::{Duration as ChronoDuration, Utc};
 use iris_acme::CertificateManager;
 use iris_core::{AcmeRepository, DomainResult};
 
-use crate::Worker;
+use crate::{Worker, WorkerContext};
 
 /// Renews certificates expiring within the configured window.
 pub struct AcmeRenewer {
@@ -94,8 +94,9 @@ impl Worker for AcmeRenewerWorker {
     fn name(&self) -> String {
         "acme-renewer".to_string()
     }
-    async fn run(&self) -> DomainResult<()> {
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
         loop {
+            ctx.beat();
             match self.renewer.renew_due().await {
                 Ok(n) if n > 0 => tracing::info!("renewed {n} certificate(s)"),
                 Ok(_) => {}

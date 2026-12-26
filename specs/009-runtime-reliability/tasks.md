@@ -14,17 +14,17 @@ description: "Task list for 009-runtime-reliability"
 
 ## Phase 1: Setup
 
-- [ ] T001 Create migration `crates/iris-db/migrations/0023_runtime_reliability.sql` with the new tables and `DsnMessage.stream_id` from `data-model.md`, including the constraints of data-model.md `WorkerStatus.state`, `WorkerStatus.restarts`, `SoftBounceCounter.count` and `SuppressionImport.id`
-- [ ] T002 [P] Extend `crates/iris-db/tests/migrations.rs` to check 0023 on an empty and a populated database
-- [ ] T003 [P] Record baseline ingest throughput (10,000 records) with an ignored test in `crates/iris-workers/tests/ingest_throughput.rs`
+- [X] T001 Create migration `crates/iris-db/migrations/0023_runtime_reliability.sql` with the new tables and `DsnMessage.stream_id` from `data-model.md`, including the constraints of data-model.md `WorkerStatus.state`, `WorkerStatus.restarts`, `SoftBounceCounter.count` and `SuppressionImport.id`
+- [X] T002 [P] Extend `crates/iris-db/tests/migrations.rs` to check 0023 on an empty and a populated database
+- [X] T003 [P] Record baseline ingest throughput (10,000 records) with an ignored test in `crates/iris-workers/tests/ingest_throughput.rs`
 
 ## Phase 2: Foundational (blocks all stories)
 
-- [ ] T004 [P] Failing tests in `crates/iris-redis/tests/handle.rs`: handle created while Redis is down connects later; shared clones; single and cluster configuration
-- [ ] T005 Implement `RedisHandle` in `crates/iris-redis/src/handle.rs`
-- [ ] T006 [P] Failing tests in `crates/iris-workers/tests/supervisor.rs`: backoff grows to 30s and resets after 60s healthy (paused tokio time); state transitions of data-model.md `WorkerStatus.state`; repeated identical errors are recorded once, then every 5 minutes
-- [ ] T007 Move the supervisor from `crates/iris-workers/src/lib.rs` to `crates/iris-workers/src/supervisor.rs`; add backoff, `WorkerRegistry`, `beat()` and error throttling (FR-007, FR-016)
-- [ ] T008 Move worker wiring from `bin/iris/src/main.rs` to `bin/iris/src/workers.rs` with no behavior change
+- [X] T004 [P] Failing tests in `crates/iris-redis/tests/handle.rs`: handle created while Redis is down connects later; shared clones; single and cluster configuration
+- [X] T005 Implement `RedisHandle` in `crates/iris-redis/src/handle.rs`
+- [X] T006 [P] Failing tests in `crates/iris-workers/tests/supervisor.rs`: backoff grows to 30s and resets after 60s healthy (paused tokio time); state transitions of data-model.md `WorkerStatus.state`; repeated identical errors are recorded once, then every 5 minutes
+- [X] T007 Move the supervisor from `crates/iris-workers/src/lib.rs` to `crates/iris-workers/src/supervisor.rs`; add backoff, `WorkerRegistry`, `beat()` and error throttling (FR-007, FR-016)
+- [X] T008 Move worker wiring from `bin/iris/src/main.rs` to `bin/iris/src/workers.rs` with no behavior change
 
 **Checkpoint**: existing tests pass; no user-visible change.
 
@@ -34,17 +34,17 @@ description: "Task list for 009-runtime-reliability"
 
 **Independent test**: quickstart steps 2, 3, 5 and 7.
 
-- [ ] T009 [P] [US1] Failing repository tests in `crates/iris-db/tests/ingest.rs`: mail record and suppression commit together; a forced failure leaves neither; a duplicate changes nothing; two concurrent inserts give one row
-- [ ] T010 [P] [US1] Failing tests in `crates/iris-db/tests/suppression.rs` for precedence (data-model.md `Suppression.source`, `Suppression.expires_at`), address handling (data-model.md `Suppression.address`) and marker versions (data-model.md `SuppressionCacheSync.version`)
-- [ ] T011 [P] [US1] Failing tests in `crates/iris-workers/tests/suppression_sync.rs`: Redis down then up; flushed Redis is reseeded; delete while down; two mail classes with one deleted; remaining TTL is kept; no key is deleted before the import completes
-- [ ] T012 [P] [US1] Failing tests in `crates/iris-core/tests/deliverability.rs` for `bounce_fault` with real responses from Gmail, Microsoft, Yahoo and Postfix: each code group in research D11, no code, conflicting phrases, and a DSN whose body mentions other codes (FR-018)
-- [ ] T013 [US1] Move suppression code from `crates/iris-db/src/repo/deliverability.rs` to `crates/iris-db/src/repo/suppression.rs`; apply the write rules of data-model.md `Suppression.source`, `Suppression.expires_at` and `Suppression.address`; mark data-model.md `SuppressionCacheSync.address` in the same transaction on create and delete (FR-002, FR-005)
-- [ ] T014 [US1] Add the ingest transaction with advisory lock in `crates/iris-db/src/repo/ingest.rs` and its trait in `crates/iris-core/src/repo.rs` (FR-001, FR-006)
-- [ ] T015 [US1] Implement `bounce_fault` in `crates/iris-core/src/deliverability.rs` and use it in `crates/iris-workers/src/log_stream.rs` and `crates/iris-workers/src/dsn.rs` in place of `is_hard_bounce` and `classification_suppresses` (FR-018)
-- [ ] T016 [US1] Use the T014 transaction in `crates/iris-workers/src/log_stream.rs`; replace `Suppressor` with a cache write after commit
-- [ ] T017 [US1] Implement the sync worker with sentinel reseed in `crates/iris-workers/src/suppression_sync.rs`, clearing markers by data-model.md `SuppressionCacheSync.version` (FR-003)
-- [ ] T018 [US1] Implement the import of Redis-only suppressions, scanning every primary, tracked by data-model.md `SuppressionImport.completed_at`, in `crates/iris-workers/src/suppression_sync.rs`; repeat once after 24 hours (FR-004)
-- [ ] T019 [US1] Test the import against cluster-mode Valkey in `tests/e2e-cluster/v6_suppression_import.sh`
+- [X] T009 [P] [US1] Failing repository tests in `crates/iris-db/tests/ingest.rs`: mail record and suppression commit together; a forced failure leaves neither; a duplicate changes nothing; two concurrent inserts give one row
+- [X] T010 [P] [US1] Failing tests in `crates/iris-db/tests/suppression.rs` for precedence (data-model.md `Suppression.source`, `Suppression.expires_at`), address handling (data-model.md `Suppression.address`) and marker versions (data-model.md `SuppressionCacheSync.version`)
+- [X] T011 [P] [US1] Failing tests in `crates/iris-workers/tests/suppression_sync.rs`: Redis down then up; flushed Redis is reseeded; delete while down; two mail classes with one deleted; remaining TTL is kept; no key is deleted before the import completes
+- [X] T012 [P] [US1] Failing tests in `crates/iris-core/tests/deliverability.rs` for `bounce_fault` with real responses from Gmail, Microsoft, Yahoo and Postfix: each code group in research D11, no code, conflicting phrases, and a DSN whose body mentions other codes (FR-018)
+- [X] T013 [US1] Move suppression code from `crates/iris-db/src/repo/deliverability.rs` to `crates/iris-db/src/repo/suppression.rs`; apply the write rules of data-model.md `Suppression.source`, `Suppression.expires_at` and `Suppression.address`; mark data-model.md `SuppressionCacheSync.address` in the same transaction on create and delete (FR-002, FR-005)
+- [X] T014 [US1] Add the ingest transaction with advisory lock in `crates/iris-db/src/repo/ingest.rs` and its trait in `crates/iris-core/src/repo.rs` (FR-001, FR-006)
+- [X] T015 [US1] Implement `bounce_fault` in `crates/iris-core/src/deliverability.rs` and use it in `crates/iris-workers/src/log_stream.rs` and `crates/iris-workers/src/dsn.rs` in place of `is_hard_bounce` and `classification_suppresses` (FR-018)
+- [X] T016 [US1] Use the T014 transaction in `crates/iris-workers/src/log_stream.rs`; replace `Suppressor` with a cache write after commit
+- [X] T017 [US1] Implement the sync worker with sentinel reseed in `crates/iris-workers/src/suppression_sync.rs`, clearing markers by data-model.md `SuppressionCacheSync.version` (FR-003)
+- [X] T018 [US1] Implement the import of Redis-only suppressions, scanning every primary, tracked by data-model.md `SuppressionImport.completed_at`, in `crates/iris-workers/src/suppression_sync.rs`; repeat once after 24 hours (FR-004)
+- [X] T019 [US1] Test the import against cluster-mode Valkey in `tests/e2e-cluster/v6_suppression_import.sh`
 
 **Checkpoint**: MVP. Bounces are durable and visible.
 
@@ -52,14 +52,14 @@ description: "Task list for 009-runtime-reliability"
 
 **Goal**: workers survive any start order. **Independent test**: quickstart step 1.
 
-- [ ] T020 [P] [US2] Failing tests in `crates/iris-workers/tests/worker_recovery.rs`: Redis absent at spawn then started; Redis restarted mid-run; Postgres down then up; no event lost
-- [ ] T021 [P] [US2] Failing tests in `crates/iris-redis/tests/streams.rs`: a new group reads earlier events; an existing group keeps its position
-- [ ] T022 [P] [US2] Failing tests in `crates/iris-workers/tests/ingestors.rs`: DSN retried after a temporary failure gives one row; a record without an id is dead-lettered; a failed dead-letter write leaves the entry pending
-- [ ] T023 [US2] Create new groups at `0` in `crates/iris-redis/src/streams.rs` (FR-009)
-- [ ] T024 [US2] Connect inside `run()` for the log and DSN workers; always spawn them in `bin/iris/src/workers.rs` (FR-007)
-- [ ] T025 [US2] Add reclaim and duplicate detection by data-model.md `DsnMessage.stream_id` to `crates/iris-workers/src/dsn.rs`, writing the DSN and suppression through the T014 transaction (FR-006, FR-008)
-- [ ] T026 [US2] Separate permanent from temporary errors in `crates/iris-workers/src/log_stream.rs` and `dsn.rs`; stop ignoring reclaim errors (FR-008)
-- [ ] T027 [US2] Use `RedisHandle` for the injection auth cache, config kicker, buffer probe and suppression cache in `bin/iris/src/main.rs`; default the consumer name to the node id in cluster mode
+- [X] T020 [P] [US2] Failing tests in `crates/iris-workers/tests/worker_recovery.rs`: Redis absent at spawn then started; Redis restarted mid-run; Postgres down then up; no event lost
+- [X] T021 [P] [US2] Failing tests in `crates/iris-redis/tests/streams.rs`: a new group reads earlier events; an existing group keeps its position
+- [X] T022 [P] [US2] Failing tests in `crates/iris-workers/tests/ingestors.rs`: DSN retried after a temporary failure gives one row; a record without an id is dead-lettered; a failed dead-letter write leaves the entry pending
+- [X] T023 [US2] Create new groups at `0` in `crates/iris-redis/src/streams.rs` (FR-009)
+- [X] T024 [US2] Connect inside `run()` for the log and DSN workers; always spawn them in `bin/iris/src/workers.rs` (FR-007)
+- [X] T025 [US2] Add reclaim and duplicate detection by data-model.md `DsnMessage.stream_id` to `crates/iris-workers/src/dsn.rs`, writing the DSN and suppression through the T014 transaction (FR-006, FR-008)
+- [X] T026 [US2] Separate permanent from temporary errors in `crates/iris-workers/src/log_stream.rs` and `dsn.rs`; stop ignoring reclaim errors (FR-008)
+- [X] T027 [US2] Use `RedisHandle` for the injection auth cache, config kicker, buffer probe and suppression cache in `bin/iris/src/main.rs`; default the consumer name to the node id in cluster mode
 
 ## Phase 5: User Story 3 - Settings take effect (P2)
 

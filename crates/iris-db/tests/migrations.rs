@@ -123,3 +123,55 @@ async fn migration_0012_config_propagation() {
     .unwrap();
     assert!(granted, "operator should have cluster:write");
 }
+
+/// Spec 009 (0023): the reliability tables exist with their constraints, and
+/// applying it to a database that already holds data keeps that data.
+#[tokio::test]
+async fn migration_0023_runtime_reliability() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let pool = db.pool();
+
+    // Rebuild the pre-0023 shape, add data, then run the migration text again.
+    for sql in [
+        "DROP TABLE worker_status, soft_bounce_counters, suppression_import, suppression_cache_sync",
+        "DROP SEQUENCE suppression_cache_sync_version_seq",
+        "DROP INDEX suppression_address_lower_idx, dsn_stream_id_idx",
+        "ALTER TABLE dsn_messages DROP COLUMN stream_id",
+        "INSERT INTO suppression_entries (address, reason) VALUES ('Old@Example.com', 'manual')",
+        "INSERT INTO dsn_messages (recipient, raw) VALUES ('old@example.com', 'x')",
+        include_str!("../migrations/0023_runtime_reliability.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(pool).await.unwrap();
+    }
+
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM suppression_entries) + (SELECT count(*) FROM dsn_messages WHERE stream_id IS NULL)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 2, "existing rows survive");
+    let import_open: bool =
+        sqlx::query_scalar("SELECT completed_at IS NULL FROM suppression_import WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(import_open, "the import starts out incomplete");
+
+    for bad in [
+        "INSERT INTO suppression_import (id) VALUES (2)",
+        "INSERT INTO soft_bounce_counters (address, count) VALUES ('a@b.c', 0)",
+        "INSERT INTO worker_status (node_id, worker, state, heartbeat_at, started_at) VALUES ('n','w','bogus',now(),now())",
+        "INSERT INTO worker_status (node_id, worker, state, heartbeat_at, started_at, restarts) VALUES ('n','w','running',now(),now(),-1)",
+        "INSERT INTO worker_status (node_id, worker, state, heartbeat_at, started_at, last_error) VALUES ('n','w','running',now(),now(),repeat('x',501))",
+    ] {
+        assert!(
+            sqlx::query(bad).execute(pool).await.is_err(),
+            "constraint should reject: {bad}"
+        );
+    }
+}

@@ -2,6 +2,7 @@
 //! vocabulary, value types, repository traits, and the `ConfigSnapshot`.
 //! Transport- and storage-agnostic by design (constitution Principle VI).
 
+pub mod bounce_fault;
 pub mod deliverability;
 pub mod egress;
 pub mod entity;
@@ -13,10 +14,11 @@ pub mod permission;
 pub mod repo;
 pub mod snapshot;
 
+pub use bounce_fault::{bounce_fault, dsn_failure_text, BounceFault};
 pub use deliverability::{
-    classification_suppresses, classify_bounce, decode_verp, decompress_report,
-    encode_verp_return_path, parse_arf, parse_dmarc_xml, parse_final_recipient,
-    verify_verp_return_path, ArfReport, VERP_DEFAULT_HMAC_LEN,
+    classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,
+    parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport,
+    VERP_DEFAULT_HMAC_LEN,
 };
 pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{
@@ -36,14 +38,15 @@ pub use repo::{
     AcmeRepository, AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository,
     ClassificationRepository, ConfigStateRepository, DashboardRepository, DashboardSummary,
     DkimRepository, DmarcRepository, EventProcessorRepository, FeedbackRepository,
-    GlobalSettingsRepository, InboundRepository, InjectionRepository, MailRecordFilter,
-    MailRecordRepository, MonitorRepository, MonitoringRepository, NewAuditEntry,
-    NewAutomationRule, NewBlueprint, NewDkimDomain, NewInboundRoute, NewInjectionCredential,
-    NewListener, NewMailRecord, NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser,
-    NewVmta, NewVmtaGroup, NewWarmupSchedule, NodeRegistryRepository, OutboundRepository,
-    PublishedConfig, RetentionRepository, RoleRecord, RoleRepository, RspamdRepository,
-    SuppressionRepository, Suppressor, TlsPolicyRepository, UserCredentials, UserRecord,
-    UserRepository, UserUpdate, WorkerErrorRepository,
+    GlobalSettingsRepository, InboundRepository, IngestOutcome, IngestRepository,
+    InjectionRepository, MailRecordFilter, MailRecordRepository, MonitorRepository,
+    MonitoringRepository, NewAuditEntry, NewAutomationRule, NewBlueprint, NewDkimDomain, NewDsn,
+    NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord, NewMonitoringAccount,
+    NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup, NewWarmupSchedule,
+    NodeRegistryRepository, OutboundRepository, PublishedConfig, RetentionRepository, RoleRecord,
+    RoleRepository, RspamdRepository, SuppressionProjection, SuppressionRepository,
+    TlsPolicyRepository, UserCredentials, UserRecord, UserRepository, UserUpdate,
+    WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
 };
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,

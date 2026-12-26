@@ -9,7 +9,7 @@ use base64::Engine as _;
 use iris_core::{decompress_report, parse_dmarc_xml, DmarcRepository, DomainError, DomainResult};
 use iris_redis::Consumer;
 
-use crate::Worker;
+use crate::{Worker, WorkerContext};
 
 /// Parses + persists a single DMARC aggregate report.
 #[derive(Clone)]
@@ -77,8 +77,9 @@ impl Worker for DmarcWorker {
     fn name(&self) -> String {
         "dmarc".to_string()
     }
-    async fn run(&self) -> DomainResult<()> {
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
         loop {
+            ctx.beat();
             let batch = self.consumer.read(16, 5_000).await?;
             // Ack-gating (US2 / research D2): ack only on success; a transient
             // failure (e.g. Postgres down) stays pending for redelivery.

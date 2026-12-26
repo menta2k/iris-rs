@@ -6,9 +6,9 @@ Migration `0023_runtime_reliability.sql`. Additive only, so old nodes keep worki
 
 No new columns. Write rules for automatic sources (`log`, `dsn`, `soft-bounce`, `fbl`):
 
-- `Suppression.source`: `manual` rows are never changed by an automatic source.
+- `Suppression.source`: active `manual` rows are never changed by an automatic source. An expired row blocks nobody, so it is replaced whoever made it.
 - `Suppression.expires_at`: the later expiry wins; NULL (never) beats any date.
-- `Suppression.address`: stored lowercase and trimmed by automatic sources. Lookup today uses the exact address kumod passes, so the sync worker writes both the stored and lowercase forms.
+- `Suppression.address`: stored trimmed, in the spelling it was given. The SMTP-time lookup uses the exact address kumod passes, so the sync worker writes both the stored and lowercase forms.
 
 ## SuppressionCacheSync (`suppression_cache_sync`, new)
 
@@ -26,6 +26,7 @@ Lifecycle: marked with the change → applied to Redis → deleted if `version` 
 |---|---|---|
 | `id` | integer | primary key, always 1 |
 | `completed_at` | timestamptz | NULL until every Redis primary was scanned |
+| `repeated_at` | timestamptz | set by the second scan, at least 24 hours after `completed_at`; never repeated again |
 
 ## SoftBounceCounter (`soft_bounce_counters`, new)
 

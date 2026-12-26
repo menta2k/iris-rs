@@ -10,7 +10,7 @@ use iris_mta::{MtaAdapter, MtaCommand};
 use iris_redis::Consumer;
 use serde_json::Value;
 
-use crate::Worker;
+use crate::{Worker, WorkerContext};
 
 /// Parses a command envelope, executes it, and writes an audit entry.
 pub struct ServiceController {
@@ -104,8 +104,9 @@ impl Worker for ServiceControlWorker {
     fn name(&self) -> String {
         "service-control".to_string()
     }
-    async fn run(&self) -> DomainResult<()> {
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
         loop {
+            ctx.beat();
             let batch = self.consumer.read(32, 5_000).await?;
             let mut done = Vec::with_capacity(batch.len());
             for msg in batch {

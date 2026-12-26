@@ -13,7 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use iris_core::{DomainResult, RetentionRepository};
 
-use crate::Worker;
+use crate::{Worker, WorkerContext};
 
 /// Plans the TimescaleDB retention statements for the configured policies.
 /// Pure + deterministic so the mapping from policy → SQL is unit-testable.
@@ -107,8 +107,9 @@ impl Worker for PeriodicWorker {
     fn name(&self) -> String {
         self.name.clone()
     }
-    async fn run(&self) -> DomainResult<()> {
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
         loop {
+            ctx.beat();
             if let Err(e) = (self.tick)().await {
                 tracing::warn!(worker = %self.name, "tick failed: {e}");
             }

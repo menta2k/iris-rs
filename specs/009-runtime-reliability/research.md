@@ -16,7 +16,7 @@ Findings are from the code at `38ba633`.
 
 **Rationale**: Storing "address is dirty" rather than an operation makes replay, reordering and concurrent nodes harmless. It also fixes two existing faults: deleting one mail-class entry removes the key while another entry is still active, and a failed cache delete is ignored, so the address stays blocked.
 
-**Data loss**: a sentinel key `iris:suppression:seeded` is written after a full seed. If it is missing, all active entries are marked dirty.
+**Data loss**: a sentinel key `iris:suppression:seeded` is written after a full seed. If it is missing, all active entries are marked dirty. The key expires after an hour, so the whole list is rewritten hourly: this repairs partial losses that the key cannot show, such as one cluster primary restarting empty.
 
 **Latency**: the ingest path also tries the cache write directly after commit, so the worker is only the backstop.
 
@@ -88,7 +88,9 @@ Findings are from the code at `38ba633`.
 - `Sender`: 5.7.x, 5.1.7, 5.1.8, and any code with a blocklist or spam phrase.
 - `Unclear`: everything else, including 5.2.2 (mailbox full).
 
-Without a code, or with a generic 5.0.0 or 5.5.0, known phrases decide ("user unknown", "no such user", "blocked", "spam"). If both kinds match, the result is `Unclear`.
+Without a code, or with a generic 5.0.0, 5.5.0 or 5.4.4, known phrases decide ("user unknown", "no such user", "host or domain name not found", "blocked", "spam"). If both kinds match, the result is `Unclear`. Email addresses are ignored when looking for phrases, and four-part numbers (IP addresses) are never read as codes.
+
+KumoMTA reports the enhanced code in its own field, `response.enhanced_code`, and removes it from the text. Iris dropped that field; it is now kept in the stored response ("550 5.1.1 user unknown"), otherwise the code would never be seen.
 
 For DSNs only the `Status` and `Diagnostic-Code` fields are read, not the body.
 

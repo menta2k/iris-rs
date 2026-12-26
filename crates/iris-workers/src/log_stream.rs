@@ -1,6 +1,6 @@
 //! The `log-stream` worker (spec FR-038/FR-039, SC-006): consume KumoMTA log
-//! records from a Redis stream, persist them idempotently (dedupe on
-//! `kumo_id`), and auto-suppress recipients of hard bounces per global settings.
+//! records from a Redis stream, store each one once, and suppress recipients
+//! whose address was rejected as bad.
 //!
 //! The ingestion step is factored into [`LogIngestor`] — a pure, dependency-
 //! injected unit that is unit-testable without Redis or a database.
@@ -8,11 +8,15 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use iris_core::{is_hard_bounce, parse_record, DomainResult, MailRecordRepository, Suppressor};
-use iris_redis::Consumer;
+use iris_core::{
+    bounce_fault, is_hard_bounce, parse_record, BounceFault, DomainError, DomainResult,
+    IngestOutcome, IngestRepository, NewMailRecord, NewSuppression,
+};
+use iris_redis::StreamMessage;
 use serde_json::Value;
 
-use crate::Worker;
+use crate::stream_loop::{consume, EntryHandler, StreamSource};
+use crate::{Worker, WorkerContext};
 
 /// Settings that steer auto-suppression (resolved from global settings).
 #[derive(Debug, Clone)]
@@ -30,15 +34,6 @@ impl Default for IngestSettings {
     }
 }
 
-/// Outcome of ingesting one record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Ingested {
-    /// A new row was written (false means it was a duplicate).
-    pub inserted: bool,
-    /// A suppression entry was created for a hard bounce.
-    pub suppressed: bool,
-}
-
 /// A fire-and-forget sink for live mail-record events (wired to the SSE topic in
 /// `bin/iris`). Kept trait-shaped so `iris-workers` stays decoupled from axum.
 pub trait MailEventSink: Send + Sync {
@@ -49,8 +44,7 @@ pub trait MailEventSink: Send + Sync {
 /// Parses + persists + auto-suppresses a single log record.
 #[derive(Clone)]
 pub struct LogIngestor {
-    records: Arc<dyn MailRecordRepository>,
-    suppressor: Arc<dyn Suppressor>,
+    repo: Arc<dyn IngestRepository>,
     settings: IngestSettings,
     events: Option<Arc<dyn MailEventSink>>,
 }
@@ -65,14 +59,9 @@ impl std::fmt::Debug for LogIngestor {
 
 impl LogIngestor {
     #[must_use]
-    pub fn new(
-        records: Arc<dyn MailRecordRepository>,
-        suppressor: Arc<dyn Suppressor>,
-        settings: IngestSettings,
-    ) -> Self {
+    pub fn new(repo: Arc<dyn IngestRepository>, settings: IngestSettings) -> Self {
         Self {
-            records,
-            suppressor,
+            repo,
             settings,
             events: None,
         }
@@ -88,11 +77,11 @@ impl LogIngestor {
     /// Ingest one already-parsed JSON log record.
     ///
     /// # Errors
-    /// Propagates parse/persist/suppress errors.
-    pub async fn ingest(&self, value: &Value) -> DomainResult<Ingested> {
+    /// Validation error for a record that can never be stored; otherwise
+    /// propagates storage errors.
+    pub async fn ingest(&self, value: &Value) -> DomainResult<IngestOutcome> {
         let rec = parse_record(value)?;
-        let hard_bounce = is_hard_bounce(&rec.kind);
-        let recipient = rec.recipient.clone();
+        let suppression = self.suppression_for(&rec);
         let event = serde_json::json!({
             "topic": "mail",
             "kumo_id": rec.kumo_id,
@@ -102,47 +91,65 @@ impl LogIngestor {
         })
         .to_string();
 
-        let inserted = self.records.insert(rec).await?;
-        if inserted {
+        let outcome = self.repo.ingest_mail(rec, suppression).await?;
+        if outcome.inserted {
             if let Some(sink) = &self.events {
                 sink.publish(event);
             }
         }
+        Ok(outcome)
+    }
 
-        // Only suppress once (on first insert) to keep redelivery idempotent.
-        let mut suppressed = false;
-        if inserted && hard_bounce && self.settings.auto_suppress_hard_bounces {
-            if let Some(address) = recipient {
-                self.suppressor
-                    .suppress(&address, "hard-bounce", self.settings.suppression_ttl_secs)
-                    .await?;
-                suppressed = true;
-            }
+    /// The suppression this record calls for: only when the recipient's address
+    /// itself was permanently rejected (spec 009 FR-018).
+    fn suppression_for(&self, rec: &NewMailRecord) -> Option<NewSuppression> {
+        if !self.settings.auto_suppress_hard_bounces || !is_hard_bounce(&rec.kind) {
+            return None;
         }
-        Ok(Ingested {
-            inserted,
-            suppressed,
+        let cause = [&rec.response, &rec.diagnostic]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if bounce_fault(&cause) != BounceFault::Recipient {
+            return None;
+        }
+        Some(NewSuppression {
+            address: rec.recipient.clone()?,
+            mailclass: String::new(),
+            reason: "hard-bounce".into(),
+            source: "log".into(),
+            ttl_secs: self.settings.suppression_ttl_secs,
         })
     }
 }
 
-/// The supervised worker: reads the stream in a loop and ingests each entry.
-/// Each record is carried in the entry's `record` field as a JSON string.
-pub struct LogStreamWorker {
-    consumer: Consumer,
-    ingestor: LogIngestor,
+#[async_trait]
+impl EntryHandler for LogIngestor {
+    /// The record is a JSON string in the entry's `record` field.
+    async fn handle(&self, entry: &StreamMessage) -> DomainResult<()> {
+        let raw = entry
+            .fields
+            .get("record")
+            .ok_or_else(|| DomainError::validation("log entry has no record field"))?;
+        let value = serde_json::from_str::<Value>(raw)
+            .map_err(|e| DomainError::validation(format!("bad log json: {e}")))?;
+        self.ingest(&value).await.map(|_| ())
+    }
 }
 
-impl std::fmt::Debug for LogStreamWorker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LogStreamWorker").finish_non_exhaustive()
-    }
+/// The supervised worker: reads the stream and ingests each entry.
+#[derive(Debug)]
+pub struct LogStreamWorker {
+    source: StreamSource,
+    ingestor: LogIngestor,
 }
 
 impl LogStreamWorker {
     #[must_use]
-    pub fn new(consumer: Consumer, ingestor: LogIngestor) -> Self {
-        Self { consumer, ingestor }
+    pub fn new(source: StreamSource, ingestor: LogIngestor) -> Self {
+        Self { source, ingestor }
     }
 }
 
@@ -152,52 +159,7 @@ impl Worker for LogStreamWorker {
         "log-stream".to_string()
     }
 
-    async fn run(&self) -> DomainResult<()> {
-        loop {
-            // First reclaim any work abandoned by a crashed consumer, then read.
-            let mut batch = self.consumer.reclaim(30_000, 64).await.unwrap_or_default();
-            batch.extend(self.consumer.read(64, 5_000).await?);
-
-            // Ack-gating (spec 002-cluster-ha US2 / research D2): ACK an entry
-            // only once it is durably persisted (or is unpersistable "poison").
-            // A transient failure — e.g. Postgres unreachable — leaves the entry
-            // pending in the consumer group so it is redelivered and retried
-            // after recovery. The clustered Valkey is therefore the durable
-            // buffer, and redelivery is safe because persistence dedups on
-            // `kumo_id`. Nothing is lost during a database outage.
-            let mut done = Vec::with_capacity(batch.len());
-            for msg in batch {
-                match msg.fields.get("record") {
-                    Some(raw) => match serde_json::from_str::<Value>(raw) {
-                        Ok(value) => match self.ingestor.ingest(&value).await {
-                            Ok(_) => done.push(msg.id), // persisted ⇒ safe to ack
-                            Err(e) => {
-                                // Transient (e.g. DB down): do NOT ack — keep it
-                                // buffered for redelivery.
-                                tracing::warn!(id = %msg.id, "log ingest failed, leaving pending for retry: {e}");
-                            }
-                        },
-                        // Malformed JSON can never succeed — dead-letter it for
-                        // inspection, then ack so it does not wedge the stream.
-                        Err(e) => {
-                            if let Err(dl) = self
-                                .consumer
-                                .dead_letter(&msg, &format!("bad log json: {e}"))
-                                .await
-                            {
-                                tracing::warn!(id = %msg.id, "dead-letter write failed: {dl}");
-                            }
-                            tracing::warn!(id = %msg.id, "bad log json, dead-lettered + acked: {e}");
-                            done.push(msg.id);
-                        }
-                    },
-                    // No `record` field ⇒ nothing to persist; ack it.
-                    None => done.push(msg.id),
-                }
-            }
-            if !done.is_empty() {
-                self.consumer.ack(&done).await?;
-            }
-        }
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
+        consume(&self.source, &self.ingestor, ctx).await
     }
 }

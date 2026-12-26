@@ -8,7 +8,7 @@ use iris_core::{DomainError, DomainResult, RspamdRepository};
 use iris_redis::Consumer;
 use serde_json::Value;
 
-use crate::Worker;
+use crate::{Worker, WorkerContext};
 
 /// Parses + persists a single rspamd verdict.
 #[derive(Clone)]
@@ -76,8 +76,9 @@ impl Worker for RspamdWorker {
     fn name(&self) -> String {
         "rspamd-ingest".to_string()
     }
-    async fn run(&self) -> DomainResult<()> {
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
         loop {
+            ctx.beat();
             let batch = self.consumer.read(64, 5_000).await?;
             // Ack-gating (US2 / research D2): ack on success or on unparseable
             // "poison"; a transient failure (e.g. Postgres down) stays pending.

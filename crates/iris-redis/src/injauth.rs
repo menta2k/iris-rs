@@ -13,7 +13,7 @@ use iris_core::DomainError;
 use uuid::Uuid;
 
 use crate::cache::Cache;
-use crate::conn::IrisConn;
+use crate::handle::RedisHandle;
 
 /// Cache entries carry a long TTL so they outlast a realistic Postgres outage
 /// yet cannot authenticate a since-revoked credential forever if an explicit
@@ -29,9 +29,9 @@ pub struct RedisInjectionAuthCache {
 
 impl RedisInjectionAuthCache {
     #[must_use]
-    pub fn new(conn: IrisConn) -> Self {
+    pub fn new(redis: impl Into<RedisHandle>) -> Self {
         Self {
-            cache: Cache::new(conn, "injauth"),
+            cache: Cache::new(redis, "injauth"),
         }
     }
 }

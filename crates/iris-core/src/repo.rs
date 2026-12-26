@@ -433,19 +433,6 @@ pub trait WorkerErrorRepository: Send + Sync {
     async fn list(&self, page: Pagination) -> DomainResult<Page<WorkerError>>;
 }
 
-/// Auto-suppression sink (US3 hard-bounce handling; the durable list lands in
-/// US4). The log-stream worker calls this when a hard bounce arrives.
-#[async_trait]
-pub trait Suppressor: Send + Sync {
-    /// Suppress `address` for `reason`, with an optional TTL in seconds.
-    async fn suppress(
-        &self,
-        address: &str,
-        reason: &str,
-        ttl_secs: Option<u64>,
-    ) -> DomainResult<()>;
-}
-
 // ---- US4: deliverability repositories ----
 
 use crate::entity::{
@@ -470,6 +457,54 @@ pub struct NewSuppression {
     pub reason: String,
     pub source: String,
     pub ttl_secs: Option<u64>,
+}
+
+/// The `source` of a suppression an operator made by hand. Every other source is
+/// automatic and never overrides an active manual entry (spec 009 FR-005).
+pub const SUPPRESSION_SOURCE_MANUAL: &str = "manual";
+
+/// A received delivery-status notification, ready to store.
+#[derive(Debug, Clone, Default)]
+pub struct NewDsn {
+    /// The stream entry it came from; a repeated id is stored once.
+    pub stream_id: Option<String>,
+    pub verp: Option<String>,
+    pub recipient: Option<String>,
+    pub classification: String,
+    pub raw: String,
+}
+
+/// What ingesting one event changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IngestOutcome {
+    /// False when the event had been stored before; then nothing changed.
+    pub inserted: bool,
+    /// The requested suppression is in force.
+    pub suppressed: bool,
+}
+
+/// Stores an event together with its consequences, all or nothing (spec 009
+/// FR-001), and exactly once however often it is delivered (FR-006).
+#[async_trait]
+pub trait IngestRepository: Send + Sync {
+    async fn ingest_mail(
+        &self,
+        record: NewMailRecord,
+        suppression: Option<NewSuppression>,
+    ) -> DomainResult<IngestOutcome>;
+    async fn ingest_dsn(
+        &self,
+        dsn: NewDsn,
+        suppression: Option<NewSuppression>,
+    ) -> DomainResult<IngestOutcome>;
+}
+
+/// Keeps the fast suppression lookup equal to the durable list (spec 009 D2).
+#[async_trait]
+pub trait SuppressionProjection: Send + Sync {
+    /// Import, reseed and apply whatever is outstanding. Returns the number of
+    /// addresses brought up to date.
+    async fn sync_pending(&self) -> DomainResult<u64>;
 }
 
 /// DKIM domain persistence + signing-key retrieval.
@@ -515,14 +550,6 @@ pub trait BounceRuleRepository: Send + Sync {
     async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule>;
     async fn reset_defaults(&self) -> DomainResult<usize>;
     async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>>;
-    async fn record_dsn(
-        &self,
-        verp: Option<&str>,
-        recipient: Option<&str>,
-        classification: Option<&str>,
-        diagnostic: Option<&str>,
-        raw: &str,
-    ) -> DomainResult<()>;
 }
 
 /// Feedback-loop + ARF report persistence.

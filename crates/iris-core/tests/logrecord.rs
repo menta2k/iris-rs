@@ -78,3 +78,27 @@ fn record_without_id_is_rejected() {
     let v = json!({ "type": "Delivery", "recipient": "a@b.c" });
     assert!(parse_record(&v).is_err());
 }
+
+/// KumoMTA strips the enhanced status code out of `content` and reports it on
+/// its own; without it the cause of a bounce is lost (spec 009 D11).
+#[test]
+fn enhanced_status_code_is_kept_in_the_response() {
+    let mut v = json!({
+        "type": "Bounce", "id": "e-1", "recipient": "a@b.c",
+        "response": {
+            "code": 550, "content": "user unknown",
+            "enhanced_code": { "class": 5, "subject": 1, "detail": 1 }
+        }
+    });
+    let r = parse_record(&v).unwrap();
+    assert_eq!(r.response.as_deref(), Some("550 5.1.1 user unknown"));
+
+    v["response"]["content"] = json!("5.1.1 user unknown");
+    let r = parse_record(&v).unwrap();
+    assert_eq!(r.response.as_deref(), Some("550 5.1.1 user unknown"));
+
+    v["response"]["enhanced_code"] = json!(null);
+    v["response"]["content"] = json!("user unknown");
+    let r = parse_record(&v).unwrap();
+    assert_eq!(r.response.as_deref(), Some("550 user unknown"));
+}

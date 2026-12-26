@@ -21,11 +21,14 @@ tracing = { workspace = true }
 async-trait = "0.1"
 serde_json = { workspace = true }
 base64 = "0.22"
+rand = { workspace = true }
 chrono = { workspace = true }
 
 [dev-dependencies]
+iris-db = { workspace = true }
+sqlx = { workspace = true }
 flate2 = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 serde_json = { workspace = true }
 base64 = "0.22"
 chrono = { workspace = true }

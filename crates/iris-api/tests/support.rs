@@ -106,6 +106,7 @@ impl Harness {
         let outbound = Arc::new(PgOutboundRepository::new(pool.clone()));
         let config_state = Arc::new(PgConfigStateRepository::new(pool.clone()));
         let mail = Arc::new(PgMailRepository::new(pool.clone()));
+        let ingest = Arc::new(iris_db::PgIngestRepository::new(pool.clone(), None));
         let worker_errors = Arc::new(PgWorkerErrorRepository::new(pool.clone()));
         let dkim = Arc::new(PgDkimRepository::new(pool.clone()));
         let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), None));
@@ -152,6 +153,7 @@ impl Harness {
             outbound,
             policy,
             mail,
+            ingest,
             worker_errors,
             dkim,
             suppressions,

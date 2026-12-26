@@ -153,7 +153,9 @@ impl std::fmt::Debug for Consumer {
 
 impl Consumer {
     /// Ensure the consumer group exists (creating the stream if needed), then
-    /// return a reader. Reading starts from new entries (`$`) for this group.
+    /// return a reader. A new group starts at the beginning of the stream, so
+    /// entries written before Iris first connected are processed (spec 009
+    /// FR-009); an existing group continues where it was.
     ///
     /// # Errors
     /// Dependency error if group creation fails for a reason other than
@@ -171,7 +173,7 @@ impl Consumer {
             .arg("CREATE")
             .arg(&key)
             .arg(&group)
-            .arg("$")
+            .arg("0")
             .arg("MKSTREAM")
             .query_async(&mut c)
             .await;
@@ -228,9 +230,8 @@ impl Consumer {
 
     /// Preserve a poison (permanently-unprocessable) entry on the dead-letter
     /// stream `<stream>.deadletter`, carrying its original fields plus the
-    /// failure reason and source id (spec 002-cluster-ha T028, FR-007). The
-    /// caller still acks the original: dead-lettering is best-effort, so a DLQ
-    /// write failure can never wedge the live stream. The DLQ lives in the same
+    /// failure reason and source id (spec 002-cluster-ha T028, FR-007). If this
+    /// fails the caller must not ack the original, or it is lost. The DLQ lives in the same
     /// Valkey, so it survives a Postgres outage like the buffer itself.
     ///
     /// # Errors

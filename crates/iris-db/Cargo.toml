@@ -11,6 +11,7 @@ iris-core = { workspace = true }
 iris-cluster = { workspace = true }
 iris-redis = { workspace = true }
 sqlx = { workspace = true }
+futures = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }

@@ -1,21 +1,17 @@
-//! Deliverability persistence (US4): DKIM, suppression (DB mirror + Redis
-//! write-through), TLS policy, bounce rules + DSN capture, feedback loops +
+//! Deliverability persistence (US4): DKIM, TLS policy, bounce rules + DSN capture, feedback loops +
 //! ARF reports, and DMARC aggregate reports.
-
-use std::time::Duration;
 
 use async_trait::async_trait;
 use iris_core::entity::{
     BounceRule, DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport,
-    SuppressionEntry, TlsPolicy,
+    TlsPolicy,
 };
 use iris_core::model::{Page, Pagination};
 use iris_core::repo::{
     BounceRuleRepository, DkimRepository, DmarcRepository, FeedbackRepository, NewDkimDomain,
-    NewSuppression, SuppressionRepository, TlsPolicyRepository,
+    TlsPolicyRepository,
 };
 use iris_core::{DomainError, DomainResult};
-use iris_redis::SuppressionCache;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
@@ -85,121 +81,6 @@ impl DkimRepository for PgDkimRepository {
             .iter()
             .map(|r| (r.get("domain"), r.get("selector"), r.get("private_key")))
             .collect())
-    }
-}
-
-// ---------------- Suppression (DB mirror + Redis cache) ----------------
-#[derive(Clone)]
-pub struct PgSuppressionRepository {
-    pool: PgPool,
-    /// Redis write-through cache for the SMTP-time check. Absent in tests /
-    /// Redis-less deployments, where the DB mirror is authoritative.
-    cache: Option<SuppressionCache>,
-}
-impl std::fmt::Debug for PgSuppressionRepository {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PgSuppressionRepository")
-            .finish_non_exhaustive()
-    }
-}
-impl PgSuppressionRepository {
-    #[must_use]
-    pub fn new(pool: PgPool, cache: Option<SuppressionCache>) -> Self {
-        Self { pool, cache }
-    }
-}
-fn row_to_suppression(r: &sqlx::postgres::PgRow) -> SuppressionEntry {
-    SuppressionEntry {
-        id: r.get("id"),
-        address: r.get("address"),
-        mailclass: r.get("mailclass"),
-        reason: r.get("reason"),
-        source: r.get("source"),
-        expires_at: r.get("expires_at"),
-        created_at: r.get("created_at"),
-    }
-}
-#[async_trait]
-impl SuppressionRepository for PgSuppressionRepository {
-    async fn upsert(&self, n: NewSuppression) -> DomainResult<SuppressionEntry> {
-        // ttl_secs of 0 (or absent) means a permanent entry — no expiry. Only a
-        // positive TTL sets an `expires_at`.
-        let expires_at = n
-            .ttl_secs
-            .filter(|&s| s > 0)
-            .map(|s| chrono::Utc::now() + chrono::Duration::seconds(s as i64));
-        let r = sqlx::query(
-            "INSERT INTO suppression_entries (address, mailclass, reason, source, expires_at)
-             VALUES ($1,$2,$3,$4,$5)
-             ON CONFLICT (address, mailclass) DO UPDATE
-               SET reason = EXCLUDED.reason, source = EXCLUDED.source, expires_at = EXCLUDED.expires_at
-             RETURNING *",
-        )
-        .bind(&n.address).bind(&n.mailclass).bind(&n.reason).bind(&n.source).bind(expires_at)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
-        // Write-through to the SMTP-time cache (best-effort).
-        if let Some(cache) = &self.cache {
-            if let Err(e) = cache
-                .set_suppressed(&n.address, &n.reason, n.ttl_secs.filter(|&s| s > 0))
-                .await
-            {
-                tracing::warn!("suppression cache write failed: {e}");
-            }
-        }
-        Ok(row_to_suppression(&r))
-    }
-    async fn list(&self, page: Pagination) -> DomainResult<Page<SuppressionEntry>> {
-        let p = page.clamped();
-        let total: i64 = sqlx::query("SELECT count(*) AS n FROM suppression_entries")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-        let rows = sqlx::query(
-            "SELECT * FROM suppression_entries ORDER BY created_at DESC LIMIT $1 OFFSET $2",
-        )
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(Page {
-            items: rows.iter().map(row_to_suppression).collect(),
-            total: total as u64,
-            page: p.page,
-            page_size: p.page_size,
-        })
-    }
-    async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        let row = sqlx::query("DELETE FROM suppression_entries WHERE id=$1 RETURNING address")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        if let Some(r) = row {
-            if let Some(cache) = &self.cache {
-                let address: String = r.get("address");
-                let _ = cache.remove(&address).await;
-            }
-        }
-        Ok(())
-    }
-    async fn is_suppressed(&self, address: &str) -> DomainResult<bool> {
-        // Cache-first (SMTP-time path), DB fallback for the durable answer.
-        if let Some(cache) = &self.cache {
-            if cache.is_suppressed(address).await.unwrap_or(false) {
-                return Ok(true);
-            }
-        }
-        let r = sqlx::query(
-            "SELECT 1 FROM suppression_entries
-             WHERE address = $1 AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
-        )
-        .bind(address)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(r.is_some())
     }
 }
 
@@ -380,21 +261,6 @@ impl BounceRuleRepository for PgBounceRepository {
             page: p.page,
             page_size: p.page_size,
         })
-    }
-    async fn record_dsn(
-        &self,
-        verp: Option<&str>,
-        recipient: Option<&str>,
-        classification: Option<&str>,
-        diagnostic: Option<&str>,
-        raw: &str,
-    ) -> DomainResult<()> {
-        sqlx::query(
-            "INSERT INTO dsn_messages (verp, recipient, classification, diagnostic, raw) VALUES ($1,$2,$3,$4,$5)",
-        )
-        .bind(verp).bind(recipient).bind(classification).bind(diagnostic).bind(raw)
-        .execute(&self.pool).await.map_err(map_sqlx)?;
-        Ok(())
     }
 }
 
@@ -610,10 +476,4 @@ impl DmarcRepository for PgDmarcRepository {
         .fetch_all(&self.pool).await.map_err(map_sqlx)?;
         Ok(rows.iter().map(|r| (r.get("domain"), r.get("n"))).collect())
     }
-}
-
-// A small extension on SuppressionCache used above.
-#[allow(dead_code)]
-fn _ttl(secs: u64) -> Duration {
-    Duration::from_secs(secs)
 }

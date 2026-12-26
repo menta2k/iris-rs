@@ -49,12 +49,6 @@ pub fn classify_bounce(text: &str) -> &'static str {
     }
 }
 
-/// Whether a classification should trigger auto-suppression of the recipient.
-#[must_use]
-pub fn classification_suppresses(classification: &str) -> bool {
-    matches!(classification, "BadMailbox" | "BadDomain" | "SpamBlock")
-}
-
 /// A minimally-parsed ARF (Abuse Reporting Format) report.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ArfReport {

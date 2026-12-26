@@ -74,3 +74,28 @@ async fn cache_ttl_roundtrip() {
     cache.del(key).await.unwrap();
     assert!(!cache.exists(key).await.unwrap());
 }
+
+/// Spec 009 FR-009: events written before Iris first connected are not lost.
+#[tokio::test]
+async fn a_new_group_reads_earlier_events_and_an_existing_one_keeps_its_place() {
+    let Some(conn) = redis_or_skip().await else {
+        eprintln!("skipping: Redis not reachable");
+        return;
+    };
+    let key = unique("iris.test.first");
+    let producer = StreamProducer::new(conn.clone(), &key);
+    producer.produce(&[("n", "1")]).await.unwrap();
+
+    let first = Consumer::connect(conn.clone(), &key, "g", "a")
+        .await
+        .unwrap();
+    let batch = first.read(10, 100).await.unwrap();
+    assert_eq!(batch.len(), 1, "the event from before the group existed");
+    first.ack(&[batch[0].id.clone()]).await.unwrap();
+
+    producer.produce(&[("n", "2")]).await.unwrap();
+    let again = Consumer::connect(conn, &key, "g", "a").await.unwrap();
+    let batch = again.read(10, 100).await.unwrap();
+    assert_eq!(batch.len(), 1, "only what is new");
+    assert_eq!(batch[0].fields["n"], "2");
+}
