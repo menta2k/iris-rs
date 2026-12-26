@@ -16,9 +16,16 @@ secrets, data disk, Postgres and Valkey are left in place.
   startup **only on the datastore node** (node 1 — it alone has
   `migrate_on_start: true`; app nodes connect to the same shared Postgres with
   migrations disabled). So the schema is migrated exactly once, by node 1.
-- **Not restarted automatically**: the package's post-install does **not**
-  restart a running `iris` — you run `systemctl restart iris` yourself, which is
-  what gives you control over ordering in a cluster.
+- **Service is stopped, disabled, and not restarted**: upgrading from 0.1.0/0.2.0
+  leaves `iris` **stopped and disabled** (the installed package's removal script
+  runs on upgrade), and the post-install does not start it. So every step below
+  runs `systemctl enable iris` **and** `systemctl restart iris` — `enable` undoes
+  the disable, `restart` starts it (or swaps to the new binary if it is already
+  running). This is fixed from the release after 0.2.0.
+- **Health check can race the restart**: the unit is `Type=simple`, so
+  `systemctl restart` returns before iris has bound `:8080`. A `curl` fired
+  immediately after will get "connection refused"; retry for a few seconds
+  (the loops below do this) rather than assuming it failed.
 
 Migrations are additive (new columns/tables), so an old binary keeps working
 against the already-migrated schema during the short rolling window. This is why
@@ -52,14 +59,17 @@ longer have it, it is on the previous GitHub Release.
 
 ```bash
 VER=0.2.0
+cd /root   # wherever the .deb was downloaded
 # 1. (done above) back up the database
-# 2. install the new package (apt pulls any new deps; dpkg -i also works)
-sudo apt install "./iris_${VER}_amd64.deb"
-# 3. restart — migrations apply on startup
+# 2. install the new package. --force-confold keeps your /etc/iris/iris.yaml
+#    non-interactively (without it, apt stops at a conffile prompt that, in a
+#    pasted block, swallows the next command).
+sudo apt install -y -o Dpkg::Options::=--force-confold "./iris_${VER}_amd64.deb"
+# 3. enable + (re)start — migrations apply on startup
+sudo systemctl enable iris
 sudo systemctl restart iris
-# 4. verify
-systemctl status iris --no-pager
-curl -fsS http://localhost:8080/health && echo        # -> OK
+# 4. verify (retry: the service binds :8080 a moment after restart returns)
+for i in $(seq 15); do curl -fsS http://localhost:8080/health && break; sleep 1; done; echo
 journalctl -u iris -n 30 --no-pager | grep -i migrat   # "database migrations applied"
 ```
 
@@ -79,21 +89,25 @@ Identify the datastore node from the install summary (the node marked
 
 ```bash
 VER=0.2.0
+cd /root
 # backup already taken in step 0
-sudo apt install "./iris_${VER}_amd64.deb"
+sudo apt install -y -o Dpkg::Options::=--force-confold "./iris_${VER}_amd64.deb"
+sudo systemctl enable iris
 sudo systemctl restart iris
 journalctl -u iris -n 30 --no-pager | grep -i migrat   # confirm migrations applied
-curl -fsS http://localhost:8080/health && echo
+for i in $(seq 15); do curl -fsS http://localhost:8080/health && break; sleep 1; done; echo
 ```
 
 **Step 2 — each app node (node 2, then node 3), one at a time:**
 
 ```bash
 VER=0.2.0
-sudo apt install "./iris_${VER}_amd64.deb"
+cd /root
+sudo apt install -y -o Dpkg::Options::=--force-confold "./iris_${VER}_amd64.deb"
+sudo systemctl enable iris
 sudo systemctl restart iris
 # wait until this node reports healthy before moving to the next one:
-curl -fsS http://localhost:8080/health && echo
+for i in $(seq 15); do curl -fsS http://localhost:8080/health && break; sleep 1; done; echo
 # leader-health is unauthenticated: 200 if this node is the leader, 503 if a
 # healthy follower. Either is fine — a 000/refused means it has not rejoined yet.
 curl -si http://localhost:8080/api/v1/cluster/leader-health | head -1
@@ -114,7 +128,8 @@ Migrations are forward-only. If the new version misbehaves and **no** new
 migration changed the schema, reinstall the previous `.deb` and restart:
 
 ```bash
-sudo apt install "./iris_<old-version>_amd64.deb"
+sudo apt install -y -o Dpkg::Options::=--force-confold "./iris_<old-version>_amd64.deb"
+sudo systemctl enable iris
 sudo systemctl restart iris
 ```
 
