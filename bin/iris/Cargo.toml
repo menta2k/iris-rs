@@ -6,6 +6,11 @@ edition = "2021"
 [lints]
 workspace = true
 
+[features]
+# Embed and serve the built Vue SPA (see iris-api's `embed-ui`). Enabled in
+# release/deb and container builds, which compile the frontend first.
+embed-ui = ["iris-api/embed-ui"]
+
 [dependencies]
 iris-config = { workspace = true }
 iris-cluster = { workspace = true, features = ["raft"] }
