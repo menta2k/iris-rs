@@ -357,6 +357,22 @@ pub trait NodeRegistryRepository: Send + Sync {
     ) -> DomainResult<()>;
     /// Update only a node's status (e.g. `conflict`, `down`).
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()>;
+    /// Operator write (spec 008): replace a node's listener set. The registry is
+    /// authoritative for per-node listeners; this overwrites the seeded value and
+    /// the node re-renders on its next reconcile. Does NOT touch liveness/adopted.
+    async fn set_listeners(
+        &self,
+        node_id: &str,
+        listeners: &[crate::entity::Listener],
+    ) -> DomainResult<()>;
+    /// Operator write (spec 008): set a node's owned egress IPs + proxy endpoint.
+    /// Egress-IP global uniqueness is validated by the caller via `owner_of_ip`.
+    async fn set_egress(
+        &self,
+        node_id: &str,
+        owned_egress_ips: &[String],
+        proxy_endpoint: Option<&str>,
+    ) -> DomainResult<()>;
     /// The node id currently owning `ip` (if any), for egress-IP conflict
     /// detection and the egress owner map (FR-014/015). Excludes `exclude` (the
     /// node re-registering its own IPs).

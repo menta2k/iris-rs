@@ -309,6 +309,18 @@ owned egress IPs, proxy endpoint) with the leader on startup; the leader rejects
 two nodes claiming the same egress IP. Check the full picture (needs a
 `cluster:read` session token):
 
+> **Seed-once (spec 008):** the `cluster.identity` block in each node's
+> `iris.yaml` seeds the registry on the node's **first** registration only.
+> Afterwards the cluster registry is authoritative for a node's **listeners and
+> egress identity** (owned egress IPs + proxy endpoint): edit them in the web UI
+> under **Operations → Node Identity** (or via `PUT
+> /api/v1/cluster/nodes/{node_id}/listeners` and `.../egress`, `cluster:write`,
+> on the leader). Those edits survive node restarts, and the target node applies
+> them on its next reconcile (~5s) with no restart. Later changes to the
+> `listeners`/`owned_egress_ips`/`proxy_endpoint` fields in a node's config file
+> are ignored once it has registered; `hostname` and spool paths stay
+> config-driven.
+
 ```sh
 curl -s http://iris-1:8080/api/v1/cluster/status | jq    # leader, term, quorum, per-node health + epoch
 ```

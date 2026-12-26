@@ -100,6 +100,21 @@ impl NodeRegistryRepository for FakeRegistry {
         }
         Ok(())
     }
+    async fn set_listeners(&self, id: &str, listeners: &[Listener]) -> DomainResult<()> {
+        let mut g = self.nodes.lock().unwrap();
+        if let Some(n) = g.iter_mut().find(|n| n.node_id == id) {
+            n.listeners = listeners.to_vec();
+        }
+        Ok(())
+    }
+    async fn set_egress(&self, id: &str, ips: &[String], proxy: Option<&str>) -> DomainResult<()> {
+        let mut g = self.nodes.lock().unwrap();
+        if let Some(n) = g.iter_mut().find(|n| n.node_id == id) {
+            n.owned_egress_ips = ips.to_vec();
+            n.proxy_endpoint = proxy.map(str::to_string);
+        }
+        Ok(())
+    }
     async fn owner_of_ip(&self, _: &str, _: &str) -> DomainResult<Option<String>> {
         Ok(None)
     }
