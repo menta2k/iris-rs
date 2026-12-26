@@ -93,6 +93,14 @@ disk.
   none are written into `/etc/iris/iris.yaml`.
 - The nftables firewall allows SSH + `:8080` only from `ADMIN_NETS`.
 
+## Administrative access via Cloudflare Tunnel
+
+To publish the admin interface (`:8080`) through Cloudflare instead of an external
+HAProxy — with `cloudflared` on each node, a Load Balancer that follows the Raft
+leader (via the unauthenticated `/api/v1/cluster/leader-health` probe), and
+Cloudflare Access in front — see [`cloudflare-tunnel.md`](./cloudflare-tunnel.md).
+It covers the admin interface only; SSH and MTA traffic are untouched.
+
 ## Control plane only
 
 iris is the **control plane**: it stores configuration and renders the kumod Lua
