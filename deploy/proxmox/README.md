@@ -101,6 +101,12 @@ leader (via the unauthenticated `/api/v1/cluster/leader-health` probe), and
 Cloudflare Access in front — see [`cloudflare-tunnel.md`](./cloudflare-tunnel.md).
 It covers the admin interface only; SSH and MTA traffic are untouched.
 
+## Upgrading
+
+To move an existing node or cluster to a newer release — new `.deb`, database
+migrations, and the rolling restart order for a cluster — see
+[`upgrading.md`](./upgrading.md).
+
 ## Control plane only
 
 iris is the **control plane**: it stores configuration and renders the kumod Lua

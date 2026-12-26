@@ -108,6 +108,10 @@ futures = "0.3"
 # OpenAPI
 utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
 
+# Embedded frontend SPA — only pulled in with iris-api's `embed-ui` feature
+# (enabled in release/deb and container builds; off for dev + backend CI).
+rust-embed = { version = "8", features = ["mime-guess"] }
+
 # Misc
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }

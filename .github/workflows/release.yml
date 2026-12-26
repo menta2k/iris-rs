@@ -102,8 +102,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build release binary
-        run: cargo build --release --bin iris
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build frontend SPA
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build release binary (with embedded UI)
+        # embed-ui bakes frontend/dist into the binary so the packaged service
+        # serves the web UI on :8080 with no extra process.
+        run: cargo build --release --bin iris --features embed-ui
 
       - name: Install nfpm
         run: |

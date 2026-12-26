@@ -13,6 +13,11 @@ pub mod pagination;
 pub mod routes;
 pub mod state;
 
+// Embedded SPA serving. Compiled whenever the `embed-ui` feature is on, and also
+// under `cfg(test)` so the path-resolution logic is unit-tested in ordinary CI.
+#[cfg(any(feature = "embed-ui", test))]
+mod static_assets;
+
 use axum::routing::{get, patch, post, put};
 use axum::Router;
 use tower_http::trace::TraceLayer;
@@ -326,10 +331,17 @@ pub fn build_router(state: AppState) -> Router {
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));
 
-    Router::new()
+    let app = Router::new()
         .route("/health", get(routes::health))
         .route("/openapi.json", get(routes::openapi_json))
-        .nest("/api/v1", api)
-        .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .nest("/api/v1", api);
+
+    // With `embed-ui` (release/deb + container builds), serve the embedded Vue
+    // SPA for any path the routes above did not match, with an index.html
+    // fallback for client-side routes. Without the feature the surface is
+    // API-only and `GET /` returns 404.
+    #[cfg(feature = "embed-ui")]
+    let app = app.fallback(static_assets::static_handler);
+
+    app.layer(TraceLayer::new_for_http()).with_state(state)
 }
