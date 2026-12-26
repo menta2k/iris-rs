@@ -64,14 +64,20 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         // PRESERVES them (so operator edits survive restarts) and refreshes only
         // the config-owned fields (hostname, spool_paths), liveness (last_seen),
         // and the supported policy format.
-        sqlx::query(
+        //
+        // A first registration also seeds the shared catalog (listeners scoped to
+        // this node, VMTA owners) from the declared identity, in the same
+        // transaction so a node is never registered without its seed.
+        let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
+        let inserted: bool = sqlx::query_scalar(
             "INSERT INTO cluster_nodes
                (node_id, status, listeners, hostname, spool_paths, owned_egress_ips,
                 proxy_endpoint, policy_format_supported, last_seen)
              VALUES ($1, 'catching_up', $2::jsonb, $3, $4::jsonb, $5::jsonb, $6, $7, now())
              ON CONFLICT (node_id) DO UPDATE SET
                hostname = EXCLUDED.hostname, spool_paths = EXCLUDED.spool_paths,
-               policy_format_supported = EXCLUDED.policy_format_supported, last_seen = now()",
+               policy_format_supported = EXCLUDED.policy_format_supported, last_seen = now()
+             RETURNING (xmax = 0)",
         )
         .bind(&reg.node_id)
         .bind(&listeners)
@@ -80,10 +86,17 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         .bind(&owned)
         .bind(&reg.proxy_endpoint)
         .bind(reg.policy_format_supported)
-        .execute(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(map_sqlx)?;
-        Ok(())
+        if inserted {
+            sqlx::query("SELECT seed_node_scope($1)")
+                .bind(&reg.node_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx)?;
+        }
+        tx.commit().await.map_err(map_sqlx)
     }
 
     async fn list(&self) -> DomainResult<Vec<ClusterNode>> {

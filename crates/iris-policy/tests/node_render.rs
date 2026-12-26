@@ -127,3 +127,26 @@ fn same_shared_state_renders_differently_per_node() {
     assert!(c2.contains("socks5_proxy_server = '10.70.0.31:5000'"));
     assert!(c2.contains("listen = '10.70.0.32:2525'"));
 }
+
+#[test]
+fn own_listener_wins_over_a_colliding_all_nodes_listener() {
+    let snap = ConfigSnapshot {
+        listeners: vec![
+            listener("shared", "0.0.0.0", "shared.example.com", None),
+            listener("own", "10.70.0.31", "own.example.com", Some("iris-1")),
+        ],
+        ..Default::default()
+    };
+    let c1 = render_for_node(&snap, &node_1()).unwrap().content;
+    assert!(c1.contains("listen = '10.70.0.31:2525'"), "{c1}");
+    assert!(!c1.contains("listen = '0.0.0.0:2525'"), "{c1}");
+
+    // Another node, without its own listener, still binds the shared one.
+    let other = NodeIdentity {
+        node_id: "iris-3".into(),
+        ..Default::default()
+    };
+    let c3 = render_for_node(&snap, &other).unwrap().content;
+    assert!(c3.contains("listen = '0.0.0.0:2525'"), "{c3}");
+    assert!(!c3.contains("10.70.0.31"), "{c3}");
+}

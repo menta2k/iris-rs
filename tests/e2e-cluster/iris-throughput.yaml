@@ -24,8 +24,8 @@ throughput:
     - bulk-pool
 
 # Node-identity plane (FR-013): listeners are node-scoped, not shared config, so a
-# relay/submission listener must be declared here (render_for_node binds node.listeners,
-# never the shared /listeners catalog). All three nodes mount this file, so each node's
+# relay/submission listener is declared here and seeds the listener catalog, scoped to
+# each node, on first registration (spec 008). All three nodes mount this file, so each node's
 # kumod binds 0.0.0.0:587 and relays mail from the docker subnet (10.0.0.0/8 covers the
 # 10.80.0.0/24 default network + its gateway), which is what the injector reaches.
 cluster:

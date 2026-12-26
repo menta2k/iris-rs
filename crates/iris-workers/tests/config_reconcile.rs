@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use iris_core::entity::{ClusterNode, Listener, NodeRegistration};
+use iris_core::entity::{ClusterNode, Listener, NodeRegistration, Vmta};
 use iris_core::{
     AppliedConfig, ConfigSnapshot, ConfigStateRepository, DomainError, DomainResult,
     NodeRegistryRepository, PublishedConfig, RenderedPolicy,
@@ -117,6 +117,7 @@ impl NodeRegistryRepository for FakeRegistry {
 #[derive(Default)]
 struct RecordingMta {
     installs: Mutex<Vec<(String, bool)>>, // (init_checksum, restart)
+    contents: Mutex<Vec<String>>,
 }
 #[async_trait]
 impl MtaAdapter for RecordingMta {
@@ -125,6 +126,7 @@ impl MtaAdapter for RecordingMta {
             .lock()
             .unwrap()
             .push((r.init_checksum.clone(), restart));
+        self.contents.lock().unwrap().push(r.content.clone());
         Ok(ApplyOutcome {
             applied_path: "/tmp/policy.lua".into(),
             restarted: restart,
@@ -479,5 +481,171 @@ async fn reload_only_skips_restart_serialization() {
     assert!(
         !mta.installs.lock().unwrap()[1].1,
         "second install is a reload, not a restart"
+    );
+}
+
+// ---- Spec 008: per-node scope, legacy snapshots, proxy changes ----
+
+fn vmta(name: &str, ip: &str, owner: Option<&str>) -> Vmta {
+    Vmta {
+        id: uuid::Uuid::new_v4(),
+        name: name.into(),
+        ip_address: ip.into(),
+        ehlo_domain: format!("{name}.example.com"),
+        tls_mode: "opportunistic".into(),
+        egress_identity: None,
+        proxy_server: None,
+        owner_node: owner.map(str::to_string),
+        enabled: true,
+    }
+}
+
+/// iris-1 plus a peer iris-2 that owns 203.0.113.6 behind 10.70.0.32:5000.
+fn two_nodes() -> Arc<FakeRegistry> {
+    let reg = Arc::new(FakeRegistry::with_node(node("iris-1")));
+    let mut n2 = peer("iris-2", "active");
+    n2.owned_egress_ips = vec!["203.0.113.6".into()];
+    n2.proxy_endpoint = Some("10.70.0.32:5000".into());
+    reg.nodes.lock().unwrap().push(n2);
+    reg
+}
+
+fn last_content(mta: &RecordingMta) -> String {
+    mta.contents.lock().unwrap().last().unwrap().clone()
+}
+
+/// Publish `snapshot` exactly as a <= v0.3.0 leader serialized it.
+fn publish_legacy(cs: &FakeConfigState, snapshot: &ConfigSnapshot, epoch: i64) {
+    cs.publish_epoch(snapshot, epoch, 1);
+    let mut g = cs.inner.lock().unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&g.snapshot).unwrap();
+    v.as_object_mut().unwrap().remove("node_scoped");
+    for (list, key) in [("listeners", "node_id"), ("vmtas", "owner_node")] {
+        for item in v[list].as_array_mut().unwrap() {
+            item.as_object_mut().unwrap().remove(key);
+        }
+    }
+    g.snapshot = v.to_string();
+}
+
+#[tokio::test]
+async fn egress_ownership_is_derived_from_vmta_owner() {
+    let cs = Arc::new(FakeConfigState::default());
+    let mta = Arc::new(RecordingMta::default());
+    let snap = ConfigSnapshot {
+        node_scoped: true,
+        // Deliberately the reverse of the registry's owned_egress_ips.
+        vmtas: vec![
+            vmta("mine", "203.0.113.6", Some("iris-1")),
+            vmta("theirs", "203.0.113.5", Some("iris-2")),
+        ],
+        ..Default::default()
+    };
+    cs.publish_epoch(&snap, 1, 1);
+    reconciler(cs, two_nodes(), mta.clone())
+        .reconcile_once()
+        .await
+        .unwrap();
+    let c = last_content(&mta);
+    assert!(c.contains("source_address = '203.0.113.6'"), "{c}");
+    assert!(c.contains("socks5_proxy_server = '10.70.0.32:5000'"), "{c}");
+    assert!(
+        c.contains("socks5_proxy_source_address = '203.0.113.5'"),
+        "{c}"
+    );
+}
+
+#[tokio::test]
+async fn restart_on_a_pre_upgrade_snapshot_keeps_registry_listeners_and_egress() {
+    let cs = Arc::new(FakeConfigState::default());
+    let mta = Arc::new(RecordingMta::default());
+    let mut shared = node("x").listeners.remove(0);
+    shared.bind = "10.1.111.81".into();
+    let snap = ConfigSnapshot {
+        listeners: vec![shared],
+        vmtas: vec![
+            vmta("a", "203.0.113.5", None),
+            vmta("b", "203.0.113.6", None),
+        ],
+        ..Default::default()
+    };
+    publish_legacy(&cs, &snap, 1);
+    reconciler(cs, two_nodes(), mta.clone())
+        .reconcile_once()
+        .await
+        .unwrap();
+    let c = last_content(&mta);
+    assert!(
+        c.contains("listen = '10.70.0.31:2525'"),
+        "registry listener kept: {c}"
+    );
+    assert!(
+        !c.contains("10.1.111.81"),
+        "catalog was not rendered before: {c}"
+    );
+    assert!(c.contains("source_address = '203.0.113.5'"), "{c}");
+    assert!(
+        c.contains("socks5_proxy_source_address = '203.0.113.6'"),
+        "{c}"
+    );
+}
+
+#[tokio::test]
+async fn a_v0_4_0_snapshot_without_the_marker_still_uses_catalog_scope() {
+    let cs = Arc::new(FakeConfigState::default());
+    let mta = Arc::new(RecordingMta::default());
+    let mut shared = node("x").listeners.remove(0);
+    shared.bind = "10.1.111.81".into();
+    cs.publish_epoch(
+        &ConfigSnapshot {
+            listeners: vec![shared],
+            ..Default::default()
+        },
+        1,
+        1,
+    );
+    reconciler(cs, two_nodes(), mta.clone())
+        .reconcile_once()
+        .await
+        .unwrap();
+    let c = last_content(&mta);
+    assert!(c.contains("listen = '10.1.111.81:2525'"), "{c}");
+    assert!(!c.contains("10.70.0.31"), "{c}");
+}
+
+#[tokio::test]
+async fn peer_proxy_change_rerenders_without_a_new_publish() {
+    let cs = Arc::new(FakeConfigState::default());
+    let reg = two_nodes();
+    let mta = Arc::new(RecordingMta::default());
+    cs.publish_epoch(
+        &ConfigSnapshot {
+            node_scoped: true,
+            vmtas: vec![vmta("b", "203.0.113.6", Some("iris-2"))],
+            ..Default::default()
+        },
+        1,
+        1,
+    );
+    let mut r = reconciler(cs, reg.clone(), mta.clone());
+    r.reconcile_once().await.unwrap();
+    r.reconcile_once().await.unwrap();
+    assert_eq!(
+        mta.installs.lock().unwrap().len(),
+        1,
+        "steady state is a no-op"
+    );
+
+    reg.set_proxy_endpoint("iris-2", Some("10.70.0.99:5000"))
+        .await
+        .unwrap();
+    r.reconcile_once().await.unwrap();
+    assert!(last_content(&mta).contains("socks5_proxy_server = '10.70.0.99:5000'"));
+    assert!(!mta.installs.lock().unwrap()[1].1, "reload, not a restart");
+    r.reconcile_once().await.unwrap();
+    assert_eq!(
+        mta.installs.lock().unwrap().len(),
+        2,
+        "re-renders exactly once"
     );
 }

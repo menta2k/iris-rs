@@ -4,8 +4,8 @@
 # Covers the quickstart.md matrix against the live 3-node cluster (stub kumod):
 #   1. Shared-intent propagation  — apply on the leader → every node adopts the
 #      new config_state.epoch (GET /cluster/status config_nodes).
-#   2. Per-node identity          — each node reports its own hostname + owned
-#      egress IPs (self-registration, US2).
+#   2. Per-node identity          — each node reports its own hostname + proxy
+#      endpoint (self-registration, US2).
 #   3. Cross-node egress          — render-verified: iris-1 binds .11 directly,
 #      iris-2 reaches .11 via iris-1's proxy (covered by iris-policy node_render
 #      unit tests; the SOCKS5 proxy-server service lets a real-kumod build run it).
@@ -57,9 +57,9 @@ for i in $(seq 1 30); do [ "$(min_adopted)" = "$target" ] && break; sleep 2; don
 [ "$(min_adopted)" = "$target" ] && pass "all nodes converged to epoch $target" \
   || fail "nodes did not all reach epoch $target (min adopted=$(min_adopted))"
 
-say "2. per-node identity: each node serves its own hostname + owned egress IPs"
-status | grep -q 'mta1.example.com' && status | grep -q '203.0.113.11' \
-  && status | grep -q '203.0.113.12' \
+say "2. per-node identity: each node serves its own hostname + proxy endpoint"
+status | grep -q 'mta1.example.com' && status | grep -q 'iris-1:5000' \
+  && status | grep -q 'iris-2:5000' \
   && pass "per-node identities present" || fail "per-node identity missing in status"
 
 say "4. DKIM replication: create a signer, every node materializes a 0600 key file"

@@ -24,6 +24,30 @@ fn id(s: &str) -> Result<Uuid, DomainError> {
     Uuid::parse_str(s).map_err(|_| DomainError::validation("invalid id"))
 }
 
+/// Spec 008: a listener scope / VMTA owner must name a registered cluster node; a
+/// typo would otherwise silently render on no node at all. Empty = unscoped.
+async fn validate_node(
+    svc: &crate::state::Services,
+    field: &str,
+    node: Option<&str>,
+) -> Result<(), ApiError> {
+    let Some(node) = node.map(str::trim).filter(|n| !n.is_empty()) else {
+        return Ok(());
+    };
+    let known = match &svc.node_registry {
+        Some(registry) => registry.get(node).await?.is_some(),
+        None => false,
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(DomainError::validation(format!(
+            "{field}: '{node}' is not a registered cluster node"
+        ))
+        .into())
+    }
+}
+
 // ---------- Listeners ----------
 #[derive(Debug, Deserialize)]
 pub struct ListenerBody {
@@ -220,6 +244,7 @@ pub async fn create_listener(
     u.require(Permission::VmtaWrite)?;
     b.validate()?;
     let svc = s.services()?;
+    validate_node(svc, "node_id", b.node_id.as_deref()).await?;
     let l = svc.outbound.create_listener(b.into_new()).await?;
     audit(svc, &u, "listener.create", &l.id.to_string()).await;
     Ok((
@@ -236,6 +261,7 @@ pub async fn update_listener(
     u.require(Permission::VmtaWrite)?;
     b.validate()?;
     let svc = s.services()?;
+    validate_node(svc, "node_id", b.node_id.as_deref()).await?;
     let l = svc
         .outbound
         .update_listener(id(&pid)?, b.into_new())
@@ -315,6 +341,7 @@ pub async fn create_vmta(
     u.require(Permission::VmtaWrite)?;
     b.validate()?;
     let svc = s.services()?;
+    validate_node(svc, "owner_node", b.owner_node.as_deref()).await?;
     let v = svc.outbound.create_vmta(b.into_new()).await?;
     audit(svc, &u, "vmta.create", &v.id.to_string()).await;
     Ok((StatusCode::CREATED, Json(json!({ "data": vmta_json(&v) }))))
@@ -328,6 +355,7 @@ pub async fn update_vmta(
     u.require(Permission::VmtaWrite)?;
     b.validate()?;
     let svc = s.services()?;
+    validate_node(svc, "owner_node", b.owner_node.as_deref()).await?;
     let v = svc.outbound.update_vmta(id(&pid)?, b.into_new()).await?;
     audit(svc, &u, "vmta.update", &pid).await;
     Ok(Json(json!({ "data": vmta_json(&v) })))

@@ -310,16 +310,26 @@ two nodes claiming the same egress IP. Check the full picture (needs a
 `cluster:read` session token):
 
 > **Seed-once (spec 008):** the `cluster.identity` block in each node's
-> `iris.yaml` seeds the registry on the node's **first** registration only.
-> Afterwards the cluster registry is authoritative for a node's **listeners and
-> egress identity** (owned egress IPs + proxy endpoint): edit them in the web UI
-> under **Operations → Node Identity** (or via `PUT
-> /api/v1/cluster/nodes/{node_id}/listeners` and `.../egress`, `cluster:write`,
-> on the leader). Those edits survive node restarts, and the target node applies
-> them on its next reconcile (~5s) with no restart. Later changes to the
-> `listeners`/`owned_egress_ips`/`proxy_endpoint` fields in a node's config file
-> are ignored once it has registered; `hostname` and spool paths stay
+> `iris.yaml` is used on the node's **first** registration only. Its listeners are
+> added to **Outbound → Listeners** scoped to that node, and VMTAs that already use
+> one of its owned egress IPs get it as their **Owner node**. From then on edit them
+> there: a listener's **Scope** is "All nodes" or one node, and a VMTA's **Owner
+> node** binds its IP while peers reach it through that node's kumo-proxy. These
+> edits, and a newly joined node's seeded listeners, take effect on the next
+> **Apply config**. A VMTA created later needs its Owner node set explicitly.
+>
+> Each node's **proxy endpoint** is edited on **Operations → Cluster Health** and
+> applies by itself on the next reconcile (~5s). `hostname` and spool paths stay
 > config-driven.
+>
+> If a node's own listener and an "All nodes" listener would claim the same
+> address and port, the node's own listener is used.
+
+> **Upgrading from v0.3.0 or earlier:** use v0.4.1 or later, not v0.4.0, which does
+> not carry over per-node listeners and egress IPs. Nodes keep their previous
+> behavior until the first **Apply config** after the upgrade. Before that apply,
+> review **Listeners**: entries there were ignored in cluster mode before and now
+> default to "All nodes", so scope any that bind a node-specific IP.
 
 ```sh
 curl -s http://iris-1:8080/api/v1/cluster/status | jq    # leader, term, quorum, per-node health + epoch
