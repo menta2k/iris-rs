@@ -73,9 +73,15 @@ fn environment() -> Environment<'static> {
     env.set_trim_blocks(true);
     env.add_filter("tls_enum", tls_enum);
     env.add_filter("lua_str", lua_str);
+    env.add_filter("lua_comment", lua_comment);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
     env
+}
+
+/// Text for a `--` comment, which a line break would end.
+fn lua_comment(value: String) -> String {
+    value.replace(|c: char| c.is_control(), " ")
 }
 
 /// Render a snapshot into a [`RenderedPolicy`] (content + checksums + lint).
