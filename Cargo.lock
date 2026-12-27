@@ -2159,6 +2159,7 @@ dependencies = [
  "chrono",
  "futures",
  "hickory-resolver",
+ "iris-core",
  "psl",
  "rustls-pki-types",
  "serde",

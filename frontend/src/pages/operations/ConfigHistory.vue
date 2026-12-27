@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import ConfigDiff from '../../components/ConfigDiff.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import Pager from '../../components/Pager.vue'
@@ -21,6 +22,7 @@ import { ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
 
 const auth = useAuthStore()
+const route = useRoute()
 const versions = ref<ConfigVersion[] | null>(null)
 const total = ref(0)
 const page = ref(1)
@@ -97,7 +99,12 @@ async function restore(): Promise<void> {
   })
 }
 
-onMounted(() => attempt(load))
+onMounted(async () => {
+  await attempt(load)
+  // A link from an incident: what this version changed.
+  const wanted = Number(route.query.version)
+  if (!problem.value && Number.isInteger(wanted) && wanted > 1) await show(wanted - 1, wanted)
+})
 watch([page, pageSize], () => attempt(load))
 </script>
 

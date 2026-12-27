@@ -1,11 +1,24 @@
 # Release notes
 
+## Unreleased: alerting and incidents (spec 015)
+
+- **Iris notices problems by itself**: stalled workers, silent nodes, nodes with another
+  configuration, stopped deployments, large and old queues, high bounce, deferral and
+  complaint rates, certificates that expire, failing domains, blocklisted addresses and
+  unusually many suppressions. See [configuration.md](./configuration.md#alerts).
+- **Choose channels in Monitoring → Alert Rules.** Until then incidents are only recorded.
+- Incidents can be acknowledged, commented and silenced, and show what was changed before
+  they started. The number of open ones is in the header.
+- The addresses of enabled VMTAs are now checked on the configured blocklists every 4 hours.
+- Webhooks of alerts have an additional field `incident`. Repeated attempts keep their `id`.
+- New permissions `alerts:read` (all built-in roles) and `alerts:write` (owner and operator).
+
 ## Unreleased: domain health and suppression center (spec 018)
 
 **What changes for existing installations**
 
 - **Your bounce rules now take effect.** Until now they were stored but never used. Look
-  through **Operations → Bounce Rules** before you upgrade. The three built-in rules are
+  through **Monitoring → Bounce Rules** before you upgrade. The three built-in rules are
   removed; without own rules Iris decides as before. The action `retry` is now *Count as an
   unclear failure*, and `POST /bounce-rules/reset` is gone.
 - **Self Test** checks DMARC as well and evaluates SPF as receivers do, including `include`,

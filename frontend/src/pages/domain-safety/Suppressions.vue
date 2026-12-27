@@ -217,8 +217,10 @@ onMounted(load)
           </select>
         </label>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
-        <button type="submit" :disabled="busy">Suppress</button>
-        <button type="button" class="btn-ghost" @click="drawer = ''">Cancel</button>
+        <div class="buttons">
+          <button type="submit" :disabled="busy">Suppress</button>
+          <button type="button" class="btn-ghost" @click="drawer = ''">Cancel</button>
+        </div>
       </form>
     </aside>
   </section>

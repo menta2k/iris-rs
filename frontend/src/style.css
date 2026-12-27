@@ -339,6 +339,39 @@
     color: var(--color-danger);
   }
 
+  /* Form or details at the right edge, over the page. */
+  .drawer {
+    position: fixed;
+    z-index: 30;
+    top: 0;
+    right: 0;
+    width: 28rem;
+    max-width: 95vw;
+    height: 100%;
+    padding: 1.5rem;
+    overflow: auto;
+    border-left: 1px solid var(--color-line);
+    background: var(--color-surface);
+    box-shadow: -8px 0 24px rgb(0 0 0 / 0.4);
+  }
+  .drawer h3 {
+    margin-top: 0;
+  }
+  .drawer form {
+    display: grid;
+    gap: 0.9rem;
+  }
+  .drawer > p {
+    margin: 0.6rem 0 1rem;
+  }
+  .drawer form p {
+    margin: 0;
+  }
+  .drawer .buttons {
+    display: flex;
+    gap: 0.5rem;
+  }
+
   /* Inline status banner — tonal fill. */
   .banner {
     border-radius: 0.5rem;

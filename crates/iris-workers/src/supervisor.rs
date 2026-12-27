@@ -273,6 +273,10 @@ impl Supervisor {
                 tracing::debug!(worker = %name, ?pause, "worker still failing: {error}");
             }
             tokio::time::sleep(pause).await;
+            self.registry.update(&name, |s| WorkerSnapshot {
+                started_at: Utc::now(),
+                ..s
+            });
         }
         self.set_state(&name, WorkerState::Stopped);
     }

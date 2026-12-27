@@ -210,6 +210,7 @@ impl Harness {
             monitor,
             certificates: Arc::new(PgCertificateRepository::new(pool.clone())),
             notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
+            alerts: Arc::new(iris_db::PgAlertRepository::new(pool.clone())),
             dashboard,
             mta,
             notifier,

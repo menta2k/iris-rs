@@ -50,6 +50,7 @@ struct Mta {
     down: Mutex<bool>,
     /// It does not answer for this queue.
     stuck: Mutex<Option<String>>,
+    many: Mutex<usize>,
 }
 
 #[async_trait]
@@ -66,6 +67,10 @@ impl MtaAdapter for Mta {
             messages,
             status: "active".into(),
         };
+        let many = *self.many.lock().unwrap();
+        if many > 0 {
+            return Ok((0..many).map(|i| queue(&format!("q{i}"), 1)).collect());
+        }
         Ok(vec![queue("a", 9), queue("b", 1), queue("empty", 0)])
     }
     async fn inspect_queue(&self, queue: &str, _: u32) -> DomainResult<Option<QueueSample>> {
@@ -256,4 +261,17 @@ async fn one_queue_does_not_keep_the_others_waiting() {
     let report = repo.reports.lock().unwrap().pop().unwrap().unwrap();
     assert_eq!(report.len(), 2, "without age, but with numbers");
     assert!(report.iter().all(|q| q.oldest_at.is_none()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn small_queues_get_an_age_in_turn() {
+    let (repo, mta, job) = setup();
+    *mta.many.lock().unwrap() = 90;
+    let mut known = vec![];
+    for _ in 0..4 {
+        later(&job).await;
+        let report = repo.reports.lock().unwrap().pop().unwrap().unwrap();
+        known.push(report.iter().filter(|q| q.oldest_at.is_some()).count());
+    }
+    assert_eq!(known, [50, 70, 90, 90]);
 }

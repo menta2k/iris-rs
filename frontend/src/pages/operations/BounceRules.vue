@@ -231,8 +231,10 @@ onMounted(load)
         <label>Note <input v-model="form.note" type="text" maxlength="200" /></label>
         <label class="check"><input v-model="form.enabled" type="checkbox" /> On</label>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
-        <button type="submit" :disabled="busy">Save</button>
-        <button type="button" class="btn-ghost" @click="editing = null">Cancel</button>
+        <div class="buttons">
+          <button type="submit" :disabled="busy">Save</button>
+          <button type="button" class="btn-ghost" @click="editing = null">Cancel</button>
+        </div>
       </form>
     </aside>
   </section>

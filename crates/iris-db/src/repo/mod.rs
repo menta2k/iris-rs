@@ -1,5 +1,7 @@
 //! sqlx implementations of the `iris-core` repository traits.
 
+mod alert_conditions;
+mod alerts;
 mod analytics;
 mod audit;
 mod bounce_rule;
@@ -16,6 +18,7 @@ mod domain_health;
 mod inbound;
 mod ingest;
 mod injection;
+mod ip_health;
 mod mail;
 mod messages;
 mod monitoring;
@@ -32,6 +35,8 @@ mod user;
 mod worker_error;
 mod worker_status;
 
+pub use alert_conditions::PgAlertConditions;
+pub use alerts::PgAlertRepository;
 pub use analytics::PgAnalyticsRepository;
 pub use audit::PgAuditRepository;
 pub use bounce_rule::PgBounceRuleRepository;
@@ -50,6 +55,7 @@ pub use domain_health::PgDomainHealthRepository;
 pub use inbound::{PgInboundRepository, PgRspamdRepository};
 pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;
+pub use ip_health::PgIpHealthRepository;
 pub use mail::PgMailRepository;
 pub use messages::PgMessageRepository;
 pub use monitoring::PgMonitoringRepository;

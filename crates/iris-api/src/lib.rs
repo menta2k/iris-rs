@@ -28,7 +28,7 @@ pub use buffer::{BufferProbe, BufferStatus, ConfigKicker, StreamStatus};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
-pub use handlers::rbl::{AddressLookup, Blocklists, SystemDns};
+pub use iris_selftest::blocklist::{AddressLookup, Blocklists, SystemDns};
 pub use state::{AppState, Services};
 
 /// Build the application router. Domain route groups are layered on per story.
@@ -201,6 +201,34 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/domains/:domain/health/changes",
             get(handlers::domains::changes),
+        )
+        .route("/alerts/kinds", get(handlers::alerts::kinds))
+        .route("/alerts/summary", get(handlers::alerts::summary))
+        .route(
+            "/alerts/rules",
+            get(handlers::alerts::list_rules).post(handlers::alerts::create_rule),
+        )
+        .route(
+            "/alerts/rules/:id",
+            patch(handlers::alerts::update_rule).delete(handlers::alerts::delete_rule),
+        )
+        .route("/alerts/incidents", get(handlers::alerts::list_incidents))
+        .route("/alerts/incidents/:id", get(handlers::alerts::get_incident))
+        .route(
+            "/alerts/incidents/:id/acknowledge",
+            post(handlers::alerts::acknowledge),
+        )
+        .route(
+            "/alerts/incidents/:id/notes",
+            post(handlers::alerts::add_note),
+        )
+        .route(
+            "/alerts/silences",
+            get(handlers::alerts::list_silences).post(handlers::alerts::create_silence),
+        )
+        .route(
+            "/alerts/silences/:id",
+            axum::routing::delete(handlers::alerts::end_silence),
         )
         .route(
             "/bounce-rules",

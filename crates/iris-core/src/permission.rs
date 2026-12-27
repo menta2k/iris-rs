@@ -45,6 +45,10 @@ pub enum Permission {
     ClusterWrite,
     /// Read access to operator diagnostic tools (Tools → Self Test). Spec 006.
     ToolsRead,
+    /// See alert rules and incidents. Spec 015.
+    AlertsRead,
+    /// Change rules, acknowledge and silence.
+    AlertsWrite,
     /// Wildcard: grants everything. Reserved for `owner`.
     All,
 }
@@ -83,6 +87,8 @@ impl Permission {
             Permission::ClusterRead => "cluster:read",
             Permission::ClusterWrite => "cluster:write",
             Permission::ToolsRead => "tools:read",
+            Permission::AlertsRead => "alerts:read",
+            Permission::AlertsWrite => "alerts:write",
             Permission::All => "*",
         }
     }
@@ -120,6 +126,8 @@ impl Permission {
             "cluster:read" => Permission::ClusterRead,
             "cluster:write" => Permission::ClusterWrite,
             "tools:read" => Permission::ToolsRead,
+            "alerts:read" => Permission::AlertsRead,
+            "alerts:write" => Permission::AlertsWrite,
             "*" => Permission::All,
             _ => return None,
         })
@@ -225,6 +233,8 @@ pub fn builtin_role_permissions(name: &str) -> Option<Vec<Permission>> {
             P::ClusterRead,
             P::ClusterWrite,
             P::ToolsRead,
+            P::AlertsRead,
+            P::AlertsWrite,
         ],
         role::SECURITY_ADMIN => vec![
             P::UserRead,
@@ -237,6 +247,7 @@ pub fn builtin_role_permissions(name: &str) -> Option<Vec<Permission>> {
             P::InjectionRead,
             P::InjectionWrite,
             P::ClusterRead,
+            P::AlertsRead,
         ],
         role::VIEWER => vec![
             P::VmtaRead,
@@ -256,6 +267,7 @@ pub fn builtin_role_permissions(name: &str) -> Option<Vec<Permission>> {
             P::MonitoringRead,
             P::ClusterRead,
             P::ToolsRead,
+            P::AlertsRead,
         ],
         _ => return None,
     })

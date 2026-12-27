@@ -2,16 +2,21 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::DomainResult;
 
 /// What happened, for people.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Notification {
     /// Tells receivers what this is, for example `test`.
     pub event: String,
     pub subject: String,
     pub text: String,
+    /// The same when it is sent again, so that receivers can tell.
+    pub id: Option<Uuid>,
+    /// Of an incident, for programs.
+    pub incident: Option<Value>,
 }
 
 /// A channel with everything needed to send, so with its secret.

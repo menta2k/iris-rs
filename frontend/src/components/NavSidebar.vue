@@ -71,6 +71,8 @@ const allGroups: NavGroup[] = [
     title: 'Monitoring',
     icon: 'monitoring',
     items: [
+      { label: 'Alerts', to: '/operations/alerts', permission: 'alerts:read' },
+      { label: 'Alert Rules', to: '/operations/alert-rules', permission: 'alerts:read' },
       { label: 'Message Search', to: '/operations/messages', permission: 'mail:read' },
       { label: 'Mail Logs', to: '/operations/mail-logs', permission: 'mail:read' },
       { label: 'Bounces', to: '/operations/bounces', permission: 'mail:read' },

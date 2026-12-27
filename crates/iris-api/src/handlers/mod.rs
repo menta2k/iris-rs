@@ -1,5 +1,6 @@
 //! HTTP handlers, grouped by domain. One module per user story area.
 
+pub mod alerts;
 pub mod analytics;
 pub mod audit;
 pub mod auth;

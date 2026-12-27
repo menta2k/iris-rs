@@ -14,12 +14,13 @@ pub mod repo;
 pub use epoch::PgEpochStore;
 
 pub use repo::{
-    PgAnalyticsRepository, PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository,
-    PgClassificationRepository, PgConfigCatalogRepository, PgConfigStateRepository,
-    PgDashboardRepository, PgDeploymentRepository, PgDkimRepository, PgDkimRotationRepository,
-    PgDmarcRepository, PgDomainHealthRepository, PgDsnRepository, PgEventProcessorRepository,
-    PgFeedbackRepository, PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository,
-    PgInjectionRepository, PgMailRepository, PgMessageRepository, PgMonitorRepository,
+    PgAlertConditions, PgAlertRepository, PgAnalyticsRepository, PgAuditRepository,
+    PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
+    PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository,
+    PgDeploymentRepository, PgDkimRepository, PgDkimRotationRepository, PgDmarcRepository,
+    PgDomainHealthRepository, PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository,
+    PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
+    PgIpHealthRepository, PgMailRepository, PgMessageRepository, PgMonitorRepository,
     PgMonitoringRepository, PgNodeRegistryRepository, PgNotificationRepository,
     PgOutboundRepository, PgQueueRepository, PgRetentionRepository, PgRoleRepository,
     PgRspamdRepository, PgSuppressionRepository, PgSuppressionSync, PgTlsPolicyRepository,

@@ -5,6 +5,7 @@
 //! Reports are a job of their own: they take long when KumoMTA is busy, which is when
 //! an operator needs commands to be carried out at once.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use chrono::Utc;
 use futures::future::join_all;
 use iris_core::queue::{NodeQueue, QueueCommand, QueueCommandKind, WantedSuspension};
 use iris_core::{DomainError, DomainResult, NodeQueueRepository};
-use iris_mta::{ActiveSuspension, MtaAdapter, MtaCommand, QueueSample};
+use iris_mta::{ActiveSuspension, MtaAdapter, MtaCommand, QueueInfo, QueueSample};
 use tokio::time::Instant;
 
 use crate::Job;
@@ -25,8 +26,11 @@ const REPORT_EVERY: Duration = Duration::from_secs(20);
 const REPORT_AFTER_COMMAND: Duration = Duration::from_secs(3);
 /// KumoMTA would end a suspension silently; Iris ends it before and retries the mail.
 const EXTRA_SECS: u64 = 60;
-/// Age and next attempt are looked up for the largest queues only.
-const SAMPLED_QUEUES: usize = 50;
+/// Age and next attempt are looked up for the largest queues each time, and for some of
+/// the others in turn: old mail is often in small queues.
+const SAMPLED_LARGEST: usize = 30;
+const SAMPLED_OTHERS: usize = 20;
+const SAMPLE_VALID: Duration = Duration::from_secs(600);
 const SAMPLED_MESSAGES: u32 = 100;
 const SAMPLED_AT_ONCE: usize = 5;
 /// The remaining queues are reported without age then.
@@ -74,6 +78,7 @@ pub struct QueueReportJob {
     mta: Arc<dyn MtaAdapter>,
     node_id: String,
     due: Arc<Due>,
+    ages: Mutex<Ages>,
 }
 
 impl std::fmt::Debug for QueueJob {
@@ -113,9 +118,13 @@ pub fn queue_jobs(
         mta,
         node_id,
         due,
+        ages: Mutex::default(),
     };
     (job, report)
 }
+
+/// What was found in queues, and when.
+type Ages = HashMap<String, (Instant, QueueSample)>;
 
 /// Queues whose suspension could not be brought in line, and why.
 type Failures = Vec<(String, DomainError)>;
@@ -244,8 +253,8 @@ impl QueueJob {
 }
 
 impl QueueReportJob {
-    /// Of the largest queues. One that cannot be looked at only has no age.
-    async fn samples(&self, names: &[String]) -> Vec<QueueSample> {
+    /// Largest first. A queue that cannot be looked at is left out.
+    async fn samples(&self, names: &[String]) -> Vec<(String, QueueSample)> {
         let end = Instant::now() + SAMPLING_TIME;
         let mut samples = Vec::with_capacity(names.len());
         for names in names.chunks(SAMPLED_AT_ONCE) {
@@ -256,13 +265,45 @@ impl QueueReportJob {
                 tracing::debug!("KumoMTA is slow: some queues are reported without age");
                 break;
             };
-            samples.extend(
-                found
-                    .into_iter()
-                    .map(|s| s.ok().flatten().unwrap_or_default()),
-            );
+            let found = names.iter().zip(found);
+            samples.extend(found.filter_map(|(name, s)| Some((name.clone(), s.ok()??))));
         }
         samples
+    }
+
+    fn ages(&self) -> Ages {
+        let ages = self.ages.lock().unwrap_or_else(PoisonError::into_inner);
+        ages.clone()
+    }
+
+    /// What is known about the queues now, after looking at some of them.
+    async fn look(&self, queues: &[QueueInfo]) -> Ages {
+        let now = Instant::now();
+        let known = self.ages();
+        let (largest, others) = queues.split_at(queues.len().min(SAMPLED_LARGEST));
+        let mut others: Vec<_> = others.iter().collect();
+        others.sort_by_key(|q| known.get(&q.name).map(|(at, _)| *at));
+        let names: Vec<String> = largest
+            .iter()
+            .chain(others.into_iter().take(SAMPLED_OTHERS))
+            .map(|q| q.name.clone())
+            .collect();
+        let fresh = self.samples(&names).await;
+        let present: HashSet<&str> = queues.iter().map(|q| q.name.as_str()).collect();
+        let still_valid = known.into_iter().filter_map(|(name, (at, sample))| {
+            let keep = present.contains(name.as_str()) && now - at < SAMPLE_VALID;
+            // The next attempt was made in the meantime, perhaps.
+            let sample = QueueSample {
+                next_attempt_at: None,
+                ..sample
+            };
+            keep.then_some((name, (at, sample)))
+        });
+        let ages: Ages = still_valid
+            .chain(fresh.into_iter().map(|(name, s)| (name, (now, s))))
+            .collect();
+        *self.ages.lock().unwrap_or_else(PoisonError::into_inner) = ages.clone();
+        ages
     }
 
     async fn queues(&self) -> DomainResult<(Vec<NodeQueue>, Option<i64>)> {
@@ -270,16 +311,14 @@ impl QueueReportJob {
         let queues = self.mta.list_queues().await?;
         let queues: Vec<_> = queues.into_iter().filter(|q| q.messages > 0).collect();
         let active = self.mta.suspensions().await?;
-        let sampled = queues.iter().take(SAMPLED_QUEUES);
-        let names: Vec<String> = sampled.map(|q| q.name.clone()).collect();
-        let mut samples = self.samples(&names).await.into_iter();
+        let ages = self.look(&queues).await;
         // The queues are of use without it.
         let count = self.mta.message_count().await.ok();
         let count = count.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
         let queues = queues
             .into_iter()
             .map(|q| {
-                let sample = samples.next().unwrap_or_default();
+                let sample = ages.get(&q.name).map(|(_, s)| *s).unwrap_or_default();
                 NodeQueue {
                     suspended: active.iter().any(|s| s.covers(&q.name)),
                     messages: i64::try_from(q.messages).unwrap_or(i64::MAX),

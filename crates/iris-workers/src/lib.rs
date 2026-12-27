@@ -3,6 +3,7 @@
 //! growing delay; failures are recorded to a [`WorkerErrorSink`]
 //! (spec FR-045, SC-009). Concrete workers land per user story (US3+).
 
+pub mod alerts;
 pub mod cert_files;
 pub mod certificates;
 pub mod config_reconcile;
@@ -13,6 +14,7 @@ pub mod domain_health;
 pub mod dsn;
 pub mod errlog;
 pub mod fbl;
+pub mod ip_health;
 pub mod leader_only;
 pub mod log_stream;
 pub mod monitoring;
@@ -26,6 +28,7 @@ pub mod stream_loop;
 pub mod supervisor;
 pub mod suppression_sync;
 
+pub use alerts::{AlertSenderJob, AlertsJob};
 pub use cert_files::CertificateFiles;
 pub use certificates::{CertificateJob, DnsProviders};
 pub use config_reconcile::{
@@ -40,6 +43,7 @@ pub use domain_health::{DomainChecker, DomainHealthJob};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;
 pub use fbl::{FblIngestor, FblOutcome};
+pub use ip_health::IpHealthJob;
 pub use iris_core::SecretMaterializer;
 pub use leader_only::{Job, LeaderOnly};
 pub use log_stream::{LogIngestor, LogStreamWorker, MailEventSink};

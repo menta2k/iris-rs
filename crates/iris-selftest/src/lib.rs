@@ -7,6 +7,7 @@
 //!
 //! See specs/006-tools-self-test/ for the spec, data model, and contract.
 
+pub mod blocklist;
 pub mod dkim;
 pub mod dns;
 pub mod engine;

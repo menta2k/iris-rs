@@ -100,12 +100,15 @@ pub(crate) async fn send(
     let port = url.port_or_known_default().unwrap_or(443);
     let addresses = address::resolve(host, port, notifier.allow_private, notifier.timeout).await?;
     let now = chrono::Utc::now();
-    let body = json!({
-        "id": uuid::Uuid::new_v4(), "event": notification.event,
+    let mut body = json!({
+        "id": notification.id.unwrap_or_else(uuid::Uuid::new_v4), "event": notification.event,
         "subject": notification.subject, "text": notification.text,
         "sent_at": now.to_rfc3339(),
-    })
-    .to_string();
+    });
+    if let Some(incident) = &notification.incident {
+        body["incident"] = incident.clone();
+    }
+    let body = body.to_string();
     let response = client(notifier, &url, &addresses)?
         .post(url)
         .header("Content-Type", "application/json")

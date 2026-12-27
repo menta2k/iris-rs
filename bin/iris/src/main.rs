@@ -267,6 +267,12 @@ async fn main() -> anyhow::Result<()> {
     let submitter = integrations::submitter(&cfg, outbound.clone());
     integrations::log_modes(&cfg);
     let notifier = Arc::new(integrations::notifier(&cfg)?);
+    let channels = Arc::new(PgNotificationRepository::new(pool.clone()));
+    let alerts = Arc::new(iris_db::PgAlertRepository::new(pool.clone()));
+    let blocklists = Arc::new(iris_api::Blocklists::new(
+        cfg.integrations.blocklists.clone(),
+        Arc::new(iris_api::SystemDns),
+    ));
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
     // working for known credentials during a Postgres outage (US1 / research D6).
@@ -395,15 +401,13 @@ async fn main() -> anyhow::Result<()> {
         retention: retention.clone(),
         monitor,
         certificates: certificates.clone(),
-        notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
+        notifications: channels.clone(),
+        alerts: alerts.clone(),
         dashboard,
         mta,
-        notifier,
+        notifier: notifier.clone(),
         submitter,
-        blocklists: Arc::new(iris_api::Blocklists::new(
-            cfg.integrations.blocklists.clone(),
-            Arc::new(iris_api::SystemDns),
-        )),
+        blocklists: blocklists.clone(),
         integrations: cfg.integration_settings(),
         certificate_dir: cfg.integrations.certificate_dir.clone(),
         cloudflare_api_url: cfg.integrations.cloudflare_api_url.clone(),
@@ -461,6 +465,20 @@ async fn main() -> anyhow::Result<()> {
         config_state.clone(),
         leadership.clone(),
     );
+    let ips = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
+    let ip_checks = Arc::new(iris_workers::IpHealthJob::new(ips, blocklists));
+    supervisor.spawn(Arc::new(LeaderOnly::new(ip_checks, leadership.clone())));
+    let conditions = Arc::new(iris_db::PgAlertConditions::new(pool.clone()));
+    let checks = Arc::new(iris_workers::AlertsJob::new(alerts.clone(), conditions));
+    supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));
+    let sender = Arc::new(iris_workers::AlertSenderJob::new(
+        alerts,
+        channels,
+        notifier,
+        build_cipher(&cfg)?,
+        cfg.integration_settings().notifications_status(true),
+    ));
+    supervisor.spawn(Arc::new(LeaderOnly::new(sender, leadership.clone())));
     workers::spawn_certificates(
         &cfg,
         &supervisor,

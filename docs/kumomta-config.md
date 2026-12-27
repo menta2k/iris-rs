@@ -109,8 +109,9 @@ about a second. If a node does not answer, the page says how old its numbers are
   apart here.
 - **Bounce** returns what is waiting now as failed. It cannot be undone. Mail that arrives
   later is not affected. A node that does not answer within 10 seconds does not do it later.
-- **Oldest** and **Next attempt** come from up to 100 messages of the 50 largest queues of
-  each node; there can be older ones.
+- **Oldest** and **Next attempt** come from up to 100 messages of a queue; there can be
+  older ones. The 30 largest queues of each node are looked at every 20 seconds, the
+  others in turn. What was found is used for up to 10 minutes.
 - **Why mail is waiting** needs [message details](#message-details).
 
 Suspensions made with KumoMTA's own tools are shown and left alone. **Resume** ends those

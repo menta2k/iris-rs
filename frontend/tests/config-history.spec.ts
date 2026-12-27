@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 
+const query: Record<string, string> = {}
+vi.mock('vue-router', async (original) => ({
+  ...(await original<typeof import('vue-router')>()),
+  useRoute: () => ({ query }),
+}))
 vi.mock('../src/services/configHistory', async (original) => ({
   ...(await original<typeof import('../src/services/configHistory')>()),
   listVersions: vi.fn(),
@@ -108,6 +113,15 @@ describe('Config history', () => {
     expect(wrapper.find('pre .add').text().trim()).toBe('+b')
     await wrapper.find('form').trigger('submit')
     expect(api.compareVersions).toHaveBeenLastCalledWith(2, 'pending')
+  })
+
+  it('opens the changes of the version in the address', async () => {
+    query.version = '2'
+    vi.mocked(api.compareVersions).mockResolvedValue({ changes: [change], policy_diff: '', notes: [] })
+    const wrapper = await open()
+    delete query.version
+    expect(api.compareVersions).toHaveBeenCalledWith(1, 2)
+    expect(wrapper.find('[aria-label=Comparison]').text()).toContain('v1 → v2')
   })
 
   it('restores after showing what happens', async () => {

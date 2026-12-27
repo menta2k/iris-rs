@@ -47,6 +47,9 @@ const BODY_TO_RESOURCE: Record<string, string> = {
  */
 const NON_DESCRIPTOR_BODIES = new Set<string>([
   'SuppressionBody', // Suppressions.vue
+  'AlertRuleBody', // AlertRules.vue
+  'IncidentNoteBody', // Incident.vue
+  'SilenceBody', // SilenceForm.vue
   'BounceRuleBody', // BounceRules.vue
   'RotationBody', // DkimRotation.vue
   'RuleOrderBody', // BounceRules.vue

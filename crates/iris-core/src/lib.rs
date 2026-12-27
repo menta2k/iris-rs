@@ -2,6 +2,8 @@
 //! vocabulary, value types, repository traits, and the `ConfigSnapshot`.
 //! Transport- and storage-agnostic by design (constitution Principle VI).
 
+pub mod alert;
+mod alert_repo;
 pub mod analytics;
 pub mod bounce_fault;
 pub mod bounce_rule;
@@ -16,6 +18,7 @@ pub mod egress;
 pub mod entity;
 pub mod error;
 pub mod integration;
+mod ip_health;
 pub mod logrecord;
 pub mod message_event;
 pub mod model;
@@ -32,6 +35,7 @@ pub mod suppression_import;
 pub mod suppression_list;
 pub mod worker_status;
 
+pub use alert_repo::{AlertConditions, AlertRepository, AlertSummary, Delivery, IncidentFilter};
 pub use analytics::{
     AnalyticsRepository, Counts, Dimension, Period, Rates, Reason, StatKind, StatsFilter,
     StatsTable, TimelinePoint,
@@ -71,6 +75,7 @@ pub use error::{DomainError, DomainResult, ErrorKind};
 pub use integration::{
     IntegrationMode, IntegrationSetting, IntegrationSettings, IntegrationStatus,
 };
+pub use ip_health::{IpHealthRepository, IpListing};
 pub use logrecord::{is_delivery, is_expiration, is_hard_bounce, parse_record};
 pub use message_event::{
     event_key, is_final, message_created_at, EntryKind, MessageEntry, MessagePage, MessageQuery,

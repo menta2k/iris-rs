@@ -178,6 +178,7 @@ async fn migration_0023_runtime_reliability() {
 
 /// Undo 0024, so that a test can apply it to a database that holds data.
 const BEFORE_0024: &str = "
+    DROP TABLE alert_outbox;
     DROP TABLE retention_state, notification_channels;
     ALTER TABLE acme_certificates
         DROP CONSTRAINT acme_certificates_status_check, DROP CONSTRAINT acme_certificates_active_check,

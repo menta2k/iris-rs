@@ -61,6 +61,7 @@ pub struct Services {
     pub monitor: Arc<dyn MonitorRepository>,
     pub certificates: Arc<dyn CertificateRepository>,
     pub notifications: Arc<dyn NotificationRepository>,
+    pub alerts: Arc<dyn iris_core::AlertRepository>,
     pub dashboard: Arc<dyn DashboardRepository>,
     pub mta: Arc<dyn iris_mta::MtaAdapter>,
     pub notifier: Arc<dyn Notifier>,
