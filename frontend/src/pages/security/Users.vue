@@ -23,6 +23,11 @@ const {rows:users, query, page, pageSize, total, loading, error, refresh} = useP
 const roles = ref<Role[]>([])
 
 
+/** Only those with full access may give it, or change someone who has it. */
+const full = (name: string) => roles.value.find(r => r.name === name)?.permissions.includes('*') ?? name === 'owner'
+const mayGive = (name: string) => auth.can('*') || !full(name)
+const mayManage = (user: User) => user.roles.every(mayGive)
+
 const newEmail = ref('')
 const newPassword = ref('')
 const newRole = ref('viewer')
@@ -144,11 +149,13 @@ onMounted(loadRoles)
               <span :class="['badge', u.mfa_confirmed ? 'badge-ok' : 'badge-off']">{{ u.mfa_confirmed ? 'on' : 'off' }}</span>
             </td>
             <td v-if="auth.can('user:write')" class="actions-cell">
+              <template v-if="mayManage(u)">
               <button type="button" class="btn-ghost small" :disabled="busy" @click="edit(u, false)">Edit roles</button>
               <button v-if="u.id !== auth.user?.id" type="button" class="btn-ghost small" :disabled="busy" @click="edit(u, true)">Reset password</button>
               <button type="button" :disabled="busy" class="btn-ghost small"  @click="toggleEnabled(u)">
                 {{ u.enabled ? 'Disable' : 'Enable' }}
               </button>
+              </template>
             </td>
           </tr>
           <tr v-if="!error && !loading && users.length === 0">
@@ -164,7 +171,7 @@ onMounted(loadRoles)
         <input v-model="newEmail" type="email" placeholder="email" required />
         <input v-model="newPassword" type="password" placeholder="password (12+ chars)" required />
         <select v-model="newRole">
-          <option v-for="r in roles" :key="r.id" :value="r.name">{{ r.name }}</option>
+          <option v-for="r in roles" :key="r.id" :value="r.name" :disabled="!mayGive(r.name)">{{ r.name }}</option>
         </select>
         <button type="submit" :disabled="busy">Create</button>
       </div>
@@ -179,7 +186,7 @@ onMounted(loadRoles)
         <form v-else @submit.prevent="changeRoles">
           <p v-if="problem" role="alert" class="error">{{ problem }}</p>
           <label v-for="r in roles" :key="r.id" class="role">
-            <input v-model="chosen" type="checkbox" :value="r.name" /> {{ r.name }}
+            <input v-model="chosen" type="checkbox" :value="r.name" :disabled="!mayGive(r.name)" /> {{ r.name }}
           </label>
           <button type="submit" :disabled="busy">Save roles</button>
         </form>

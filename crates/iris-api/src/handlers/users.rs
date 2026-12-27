@@ -5,7 +5,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use iris_auth::{hash_password, validate_password};
 use iris_core::repo::{NewAuditEntry, NewUser, UserUpdate};
-use iris_core::{DomainError, Permission};
+use iris_core::{DomainError, ErrorKind, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -42,6 +42,32 @@ pub struct ResetPasswordBody {
     pub new_password: String,
 }
 
+/// Only those with full access may give it to somebody, or change someone who has it.
+/// Otherwise everyone who manages users could become an owner.
+async fn guard_full_access(
+    svc: &crate::state::Services,
+    actor: &AuthUser,
+    target: Option<Uuid>,
+    granted: &[String],
+) -> Result<(), DomainError> {
+    if actor.require(Permission::All).is_ok() {
+        return Ok(());
+    }
+    let mut roles = granted.to_vec();
+    if let Some(id) = target {
+        // Whoever is unknown is reported by what follows.
+        roles.extend(svc.users.get(id).await?.map_or(vec![], |u| u.roles));
+    }
+    let permissions = svc.roles.permissions_for_roles(&roles).await?;
+    if permissions.iter().any(|p| p == Permission::All.as_str()) {
+        return Err(DomainError::of(
+            ErrorKind::PermissionDenied,
+            "only an owner can manage owners",
+        ));
+    }
+    Ok(())
+}
+
 fn user_json(u: &iris_core::UserRecord) -> Value {
     json!({
         "id": u.id.to_string(),
@@ -73,6 +99,7 @@ pub async fn create_user(
 ) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
     user.require(Permission::UserWrite)?;
     let svc = state.services()?;
+    guard_full_access(svc, &user, None, &body.roles).await?;
     validate_password(&body.password)?;
     let hash = hash_password(&body.password)?;
     let created = svc
@@ -108,6 +135,8 @@ pub async fn update_user(
     let svc = state.services()?;
     let id = Uuid::parse_str(&id).map_err(|_| DomainError::validation("invalid user id"))?;
 
+    let granted = body.roles.as_deref().unwrap_or_default();
+    guard_full_access(svc, &user, Some(id), granted).await?;
     // Role validation and last-owner protection run in the update transaction.
     let updated = svc
         .users
@@ -141,6 +170,7 @@ pub async fn reset_password(
     user.require(Permission::UserWrite)?;
     let svc = state.services()?;
     let id = Uuid::parse_str(&id).map_err(|_| DomainError::validation("invalid user id"))?;
+    guard_full_access(svc, &user, Some(id), &[]).await?;
     validate_password(&body.new_password)?;
     let hash = hash_password(&body.new_password)?;
     svc.users.set_password_hash(id, &hash).await?;

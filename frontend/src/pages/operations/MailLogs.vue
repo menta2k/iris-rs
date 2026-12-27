@@ -33,6 +33,8 @@ const filter = reactive<MailFilter>({
   domain: qp('domain'),
   recipient: qp('recipient'),
 })
+/** What the list shows. Live updates must not use what is still being typed. */
+let applied: MailFilter = { ...filter }
 const page = ref(1)
 const pageSize = ref(25)
 const total = ref(0)
@@ -52,9 +54,9 @@ async function refresh(): Promise<void> {
   error.value = ''
   try {
     const clean: MailFilter = {
-      kind: filter.kind || undefined,
-      domain: filter.domain || undefined,
-      recipient: filter.recipient || undefined,
+      kind: applied.kind || undefined,
+      domain: applied.domain || undefined,
+      recipient: applied.recipient || undefined,
       page: page.value,
       page_size: pageSize.value,
     }
@@ -74,6 +76,7 @@ async function refresh(): Promise<void> {
 
 /** Reset to page 1 and reload — used by the filter form and page-size change. */
 function search(): void {
+  applied = { ...filter }
   page.value = 1
   void refresh()
 }

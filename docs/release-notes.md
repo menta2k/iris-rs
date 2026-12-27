@@ -7,6 +7,9 @@
 - Users can change their own passwords. Administrators can replace roles, reset
   passwords and rotate mailbox and injection credentials. Check the
   [authorization guide](authorization.md#admin-permissions) for validation and grants.
+- **Security: only owners manage owners.** Before, everyone with `user:write`, such as a
+  `security_admin`, could make themselves owner or reset the password of an owner. Check
+  under Security → Users that only the right people are owners.
 - Seeding blueprints, changing DKIM signing and removing inbound routes update
   stored configuration. Review the preview and apply separately. Event processor
   tests report unavailability while the integration is disabled.

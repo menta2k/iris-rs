@@ -39,7 +39,9 @@ instead, rejecting invalid/disabled credentials with 401.
 | Delete classifications or processors, test processors | `settings:write` |
 
 Role edits replace the full list. Unknown or repeated roles are rejected.
-At least one enabled owner must remain. Passwords for users require at least
+At least one enabled owner must remain. Only an owner can create, change, disable
+or reset the password of an owner, or give someone a role with full access.
+A password reset does not end sessions that are open. They last until expiry. Passwords for users require at least
 12 Unicode characters. Mailbox and injection credentials require a nonblank
 password at creation and rotation. These values are write-only.
 

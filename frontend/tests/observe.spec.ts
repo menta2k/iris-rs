@@ -79,6 +79,17 @@ describe('MailLogs page', () => {
       expect.objectContaining({ kind: 'Bounce' }),
     )
   })
+
+  it('does not use a half-typed filter for live updates', async () => {
+    vi.mocked(listMail).mockResolvedValue({ data: [], meta: { total: 0, page: 1, page_size: 50 } })
+    const wrapper = mount(MailLogs)
+    await flushPromises()
+    await wrapper.findAll('input')[1].setValue('gma')
+    vi.mocked(streamEvents).mock.calls[0][0]({} as never)
+    await vi.waitFor(() => expect(listMail).toHaveBeenCalledTimes(2))
+    expect(listMail).toHaveBeenLastCalledWith(expect.objectContaining({ domain: undefined }))
+    wrapper.unmount()
+  })
 })
 
 it('coalesces recovery and mail hints, ignores stale loads and cancels pending work', async () => {
