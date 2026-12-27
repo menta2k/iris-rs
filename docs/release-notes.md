@@ -16,6 +16,17 @@
   after 2 seconds now. Mail to suppressed recipients is not refused during that time.
   Apply the configuration once after the update.
 
+- **Inbound routes take mail from outside.** Before, KumoMTA answered "relaying not permitted"
+  to everyone who was not in the relay hosts of the listener. **If you set the relay hosts of
+  a public listener to `0.0.0.0/0` because of that, remove it: it makes the server an open
+  relay.** A domain that has routes for single addresses only refuses its other addresses.
+  Listeners that need a login take no mail without one.
+- **Inbound routes of the type "forward" forward.** Before, they had no effect. The
+  destination is `host` or `host:port`.
+- **Suppressions, inbound routes and routing rules ignore upper and lower case** of the
+  recipient. Before, `User@example.com` was sent although `user@example.com` was suppressed.
+- **Traffic shaping automation with a TSA address** no longer keeps KumoMTA from starting.
+
 **What is new**
 
 - **Sending → IP Warmup** limits a new address to a number of messages per day that grows, and

@@ -638,7 +638,13 @@ impl NewInboundRoute {
                     ));
                 }
             }
-            _ => {}
+            _ => {
+                if self.destination.trim().is_empty() {
+                    return Err(DomainError::validation(
+                        "a forward route needs a destination, for example relay.internal:25",
+                    ));
+                }
+            }
         }
         // Only webhook routes may carry a signing secret.
         if self.kind != "webhook" && !self.webhook_secret_enc.is_empty() {

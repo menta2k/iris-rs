@@ -454,7 +454,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         type: 'text',
         required: true,
         placeholder:
-          'maildir: /var/mail/domain_part/local_part · forward: relay.internal:25 · webhook: https://app.example.com/inbound',
+          'maildir: /var/mail/{{ domain_part }}/{{ local_part }} · forward: relay.internal:25 · webhook: https://app.example.com/inbound',
       },
       {
         key: 'webhook_sign',

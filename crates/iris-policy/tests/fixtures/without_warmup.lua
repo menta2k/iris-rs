@@ -16,7 +16,7 @@ local function iris_supp_lookup(recipient)
   local ok, res = pcall(function()
     local redis = require 'redis'
     local conn = redis.open { node = 'redis://127.0.0.1:6379/0', connect_timeout = '2 seconds', wait_timeout = '2 seconds', response_timeout = '2 seconds' }
-    local n = conn:query('EXISTS', 'suppress:' .. recipient)
+    local n = conn:query('EXISTS', 'suppress:' .. string.lower(recipient))
     return (tonumber(n) or 0) > 0
   end)
   if not ok then
