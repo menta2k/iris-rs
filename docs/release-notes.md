@@ -11,6 +11,11 @@
 - The API of warm-ups changed: `plan` replaces `curve`, `ip` is that of the VMTA, and `status`
   is changed with `POST /warmup-schedules/{id}/start`, `/pause` and `/resume`.
 
+- **KumoMTA goes on taking mail when Redis is away.** The lookup of suppressed recipients was
+  meant to let mail through then, but waited for minutes, and no mail was accepted. It gives up
+  after 2 seconds now. Mail to suppressed recipients is not refused during that time.
+  Apply the configuration once after the update.
+
 **What is new**
 
 - **Sending → IP Warmup** limits a new address to a number of messages per day that grows, and

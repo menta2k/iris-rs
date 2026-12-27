@@ -163,3 +163,16 @@ fn a_pinned_group_has_somewhere_to_go() {
     c.warmups.clear();
     assert!(!policy(&assemble(&c, pinned)).contains("WARMING"));
 }
+
+/// The lookup of suppressions once stopped all incoming mail while Redis was away.
+#[test]
+fn no_call_waits_for_redis_without_a_limit() {
+    let c = policy(&assemble(&catalog(true), global()));
+    let calls: Vec<_> = c.lines().filter(|l| l.contains("redis.open")).collect();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    for call in calls {
+        for limit in ["connect_timeout", "wait_timeout", "response_timeout"] {
+            assert!(call.contains(&format!("{limit} = '2 seconds'")), "{call}");
+        }
+    }
+}

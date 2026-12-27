@@ -15,7 +15,7 @@ kumo.on('init', function()  kumo.define_spool { name = 'data', path = '/var/spoo
 local function iris_supp_lookup(recipient)
   local ok, res = pcall(function()
     local redis = require 'redis'
-    local conn = redis.open { node = 'redis://127.0.0.1:6379/0' }
+    local conn = redis.open { node = 'redis://127.0.0.1:6379/0', connect_timeout = '2 seconds', wait_timeout = '2 seconds', response_timeout = '2 seconds' }
     local n = conn:query('EXISTS', 'suppress:' .. recipient)
     return (tonumber(n) or 0) > 0
   end)
