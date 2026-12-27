@@ -237,7 +237,7 @@ impl Counts {
     #[must_use]
     pub fn rates(&self, deferrals_known: bool, complaints_known: bool) -> Rates {
         #[allow(clippy::cast_precision_loss)]
-        let rate = |part: i64, of: i64| (of > 0).then(|| part as f64 / of as f64);
+        let rate = |part: i64, of: i64| (of > 0).then_some(part as f64 / of as f64);
         let finished = self.delivered + self.bounced + self.expired;
         Rates {
             delivery_rate: rate(self.delivered, finished),
