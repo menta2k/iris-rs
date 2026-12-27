@@ -13,12 +13,24 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::handlers::integrations::{mark_simulated, require_enabled};
 use crate::state::AppState;
 
 fn id(s: &str) -> Result<Uuid, DomainError> {
     Uuid::parse_str(s).map_err(|_| DomainError::validation("invalid id"))
+}
+
+/// Audit target type.
+const ACCOUNT: &str = "monitoring_account";
+
+fn port(port: i32) -> Result<u16, DomainError> {
+    u16::try_from(port)
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or_else(|| DomainError::validation("port must be between 1 and 65535"))
 }
 
 fn account_json(a: &iris_core::MonitoringAccount) -> Value {
@@ -32,7 +44,7 @@ fn probe_json(p: &iris_core::MonitoringProbe) -> Value {
     json!({
         "id": p.id, "account_id": p.account_id, "subject": p.subject, "token": p.token,
         "status": p.status, "placement": p.placement, "sent_at": p.sent_at.to_rfc3339(),
-        "fetched_at": p.fetched_at.map(|t| t.to_rfc3339()),
+        "fetched_at": p.fetched_at.map(|t| t.to_rfc3339()), "reason": p.reason,
     })
 }
 
@@ -76,6 +88,10 @@ pub async fn create_account(
     Json(b): Json<AccountBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::MonitoringWrite)?;
+    port(b.port)?;
+    if !matches!(b.protocol.as_str(), "imap" | "pop3") {
+        return Err(DomainError::validation("protocol must be imap or pop3").into());
+    }
     let svc = s.services()?;
     let password_enc = svc.auth.cipher().encrypt_str(&b.password)?;
     let a = svc
@@ -90,6 +106,9 @@ pub async fn create_account(
             enabled: b.enabled,
         })
         .await?;
+    let detail = json!({ "host": a.host, "username": a.username });
+    let target = (ACCOUNT, a.id.to_string());
+    record_action(svc, &u, "monitoring_account.create", target, true, detail).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "data": account_json(&a) })),
@@ -111,6 +130,8 @@ pub async fn set_password(
     let svc = s.services()?;
     let enc = svc.auth.cipher().encrypt_str(&b.password)?;
     svc.monitoring.set_password(id(&pid)?, &enc).await?;
+    let action = "monitoring_account.set_password";
+    record_action(svc, &u, action, (ACCOUNT, pid), true, json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -120,7 +141,10 @@ pub async fn delete_account(
     Path(pid): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::MonitoringWrite)?;
-    s.services()?.monitoring.delete_account(id(&pid)?).await?;
+    let svc = s.services()?;
+    svc.monitoring.delete_account(id(&pid)?).await?;
+    let action = "monitoring_account.delete";
+    record_action(svc, &u, action, (ACCOUNT, pid), true, json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -131,16 +155,20 @@ pub async fn verify_account(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
+    let simulated = require_enabled(&svc.integrations.mailbox_status())?;
     let (account, enc) = svc.monitoring.account_credentials(id(&pid)?).await?;
     let password = svc.auth.cipher().decrypt_str(&enc)?;
     let creds = MailboxCredentials {
+        protocol: account.protocol,
         host: account.host,
-        port: u16::try_from(account.port).unwrap_or(993),
+        port: port(account.port)?,
         username: account.username,
         password,
     };
-    let ok = svc.mailbox_fetcher.verify(&creds).await.is_ok();
-    Ok(Json(json!({ "data": { "verified": ok } })))
+    let result = svc.mailbox_fetcher.verify(&creds).await;
+    let reason = result.as_ref().err().map(|e| e.message.as_str());
+    let data = json!({ "verified": result.is_ok(), "reason": reason });
+    Ok(Json(json!({ "data": mark_simulated(data, simulated) })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -157,20 +185,32 @@ pub async fn send_probe(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
+    let simulated = require_enabled(&svc.integrations.mailbox_status())?;
+    let account_id = id(&b.account_id)?;
+    let (account, _) = svc.monitoring.account_credentials(account_id).await?;
+    if !account.enabled {
+        return Err(DomainError::conflict("the mailbox account is disabled").into());
+    }
+    // The subject always has the token, because that is how the probe is found.
     let token = format!("iris-{}", Uuid::new_v4().simple());
-    let subject = b
-        .subject
-        .unwrap_or_else(|| format!("iris inbox probe {token}"));
+    let subject = b.subject.as_deref().map(str::trim).unwrap_or_default();
+    let subject = match subject {
+        "" => format!("iris inbox probe {token}"),
+        own => format!("{own} [{token}]"),
+    };
     let probe = svc
         .monitoring
-        .create_probe(id(&b.account_id)?, &subject, &token)
+        .create_probe(account_id, &subject, &token)
         .await?;
     svc.monitoring
-        .record_event(probe.id, "sent", json!({ "token": token }))
+        .record_event(probe.id, "queued", json!({ "token": token }))
         .await?;
+    let detail = json!({ "account_id": account_id });
+    let target = ("monitoring_probe", probe.id.to_string());
+    record_action(svc, &u, "monitoring_probe.send", target, true, detail).await;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "data": probe_json(&probe) })),
+        Json(json!({ "data": mark_simulated(probe_json(&probe), simulated) })),
     ))
 }
 

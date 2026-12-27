@@ -6,6 +6,8 @@ mod support;
 
 #[path = "contract/auth.rs"]
 mod auth;
+#[path = "contract/certificates.rs"]
+mod certificates;
 #[path = "contract/cluster.rs"]
 mod cluster;
 #[path = "contract/deliverability.rs"]
@@ -14,18 +16,24 @@ mod deliverability;
 mod inbound;
 #[path = "contract/injection.rs"]
 mod injection;
+#[path = "contract/integrations.rs"]
+mod integrations;
 #[path = "contract/monitoring.rs"]
 mod monitoring;
 #[path = "contract/negative.rs"]
 mod negative;
 #[path = "contract/node_identity.rs"]
 mod node_identity;
+#[path = "contract/notifications.rs"]
+mod notifications;
 #[path = "contract/observe.rs"]
 mod observe;
 #[path = "contract/operations.rs"]
 mod operations;
 #[path = "contract/outbound.rs"]
 mod outbound;
+#[path = "contract/retention.rs"]
+mod retention;
 #[path = "contract/security_leak.rs"]
 mod security_leak;
 #[path = "contract/self_test.rs"]

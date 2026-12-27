@@ -60,7 +60,7 @@ pub(super) async fn insert_mail<'e>(
              mailclass, classification, egress_source, diagnostic, response, next_attempt,
              size_bytes)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
-         WHERE mail_record_is_new($2)
+         WHERE mail_record_is_new($2, $1)
          RETURNING 1),
          cleared AS (
          DELETE FROM soft_bounce_counters

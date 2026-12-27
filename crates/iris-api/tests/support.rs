@@ -13,13 +13,13 @@ use axum::Router;
 use iris_api::{build_router, AppState, Services};
 use iris_auth::AuthService;
 use iris_db::{
-    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
-    PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository, PgRetentionRepository,
-    PgRoleRepository, PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository,
-    PgUserRepository, PgWorkerErrorRepository,
+    PgMonitoringRepository, PgNodeRegistryRepository, PgNotificationRepository,
+    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
+    PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
@@ -72,6 +72,7 @@ impl Harness {
         Self::setup_inner(
             std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test")),
             true,
+            |_| {},
         )
         .await
     }
@@ -80,7 +81,7 @@ impl Harness {
     pub async fn setup_cluster_with_leadership(
         leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
     ) -> Option<Self> {
-        Self::setup_inner(leadership, true).await
+        Self::setup_inner(leadership, true, |_| {}).await
     }
 
     /// Build the harness with a specific [`Leadership`] (for cluster/fencing
@@ -89,12 +90,19 @@ impl Harness {
     pub async fn setup_with_leadership(
         leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
     ) -> Option<Self> {
-        Self::setup_inner(leadership, false).await
+        Self::setup_inner(leadership, false, |_| {}).await
+    }
+
+    /// The default harness with some services replaced.
+    pub async fn setup_with(adjust: impl FnOnce(&mut Services)) -> Option<Self> {
+        let leadership = std::sync::Arc::new(iris_cluster::PermanentLeader::new("iris-test"));
+        Self::setup_inner(leadership, false, adjust).await
     }
 
     async fn setup_inner(
         leadership: std::sync::Arc<dyn iris_cluster::Leadership>,
         with_registry: bool,
+        adjust: impl FnOnce(&mut Services),
     ) -> Option<Self> {
         if !storage_available().await {
             eprintln!("skipping: Postgres not reachable (run docker compose up)");
@@ -142,14 +150,16 @@ impl Harness {
         let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
         let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
         let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
-        let acme = Arc::new(PgAcmeRepository::new(pool.clone()));
         let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
-        let cert_manager = Arc::new(iris_acme::StubCertManager::default());
-        let notifier = Arc::new(iris_core::StubNotifier::new());
+        let notifier = Arc::new(iris_notify::LiveNotifier {
+            allow_http: true,
+            allow_private: true,
+            ..Default::default()
+        });
         let injection = Arc::new(PgInjectionRepository::new(pool.clone()));
 
         let streams = Arc::new(std::sync::Mutex::new(Ok(Vec::new())));
-        let services = Services {
+        let mut services = Services {
             auth: auth.clone(),
             users,
             roles,
@@ -175,11 +185,19 @@ impl Harness {
             event_processors,
             retention,
             monitor,
-            acme,
+            certificates: Arc::new(PgCertificateRepository::new(pool.clone())),
+            notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
             dashboard,
             mta,
-            cert_manager,
             notifier,
+            submitter: Arc::new(iris_mta::StubSubmitter),
+            blocklists: Arc::new(iris_api::Blocklists::new(vec![], Arc::new(NoDns))),
+            integrations: iris_core::IntegrationSettings {
+                mail_server_simulated: true,
+                ..Default::default()
+            },
+            certificate_dir: "/tls".into(),
+            cloudflare_api_url: "http://127.0.0.1:1".into(),
             injection,
             leadership,
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
@@ -198,6 +216,7 @@ impl Harness {
             },
             config_kick: None,
         };
+        adjust(&mut services);
         let app = build_router(AppState::with_services(
             SESSION_SECRET.to_string(),
             false,
@@ -303,5 +322,15 @@ impl iris_api::BufferProbe for FakeBufferProbe {
             oldest_pending_age_seconds: None,
             postgres_reachable: true,
         }
+    }
+}
+
+/// Tests must not depend on the network.
+struct NoDns;
+
+#[async_trait::async_trait]
+impl iris_api::AddressLookup for NoDns {
+    async fn addresses(&self, _: &str) -> iris_core::DomainResult<Vec<std::net::IpAddr>> {
+        Err(iris_core::DomainError::dependency("no DNS in tests"))
     }
 }

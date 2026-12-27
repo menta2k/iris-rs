@@ -1,6 +1,7 @@
 //! sqlx implementations of the `iris-core` repository traits.
 
 mod audit;
+mod certificates;
 mod cluster;
 mod deliverability;
 mod inbound;
@@ -8,8 +9,10 @@ mod ingest;
 mod injection;
 mod mail;
 mod monitoring;
+mod notifications;
 mod operations;
 mod outbound;
+mod retention;
 mod role;
 mod suppression;
 mod suppression_sync;
@@ -18,6 +21,7 @@ mod worker_error;
 mod worker_status;
 
 pub use audit::PgAuditRepository;
+pub use certificates::PgCertificateRepository;
 pub use cluster::PgNodeRegistryRepository;
 pub use deliverability::{
     PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
@@ -28,12 +32,13 @@ pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;
 pub use mail::PgMailRepository;
 pub use monitoring::PgMonitoringRepository;
+pub use notifications::PgNotificationRepository;
 pub use operations::{
-    PgAcmeRepository, PgClassificationRepository, PgDashboardRepository,
-    PgEventProcessorRepository, PgGlobalSettingsRepository, PgMonitorRepository,
-    PgRetentionRepository,
+    PgClassificationRepository, PgDashboardRepository, PgEventProcessorRepository,
+    PgGlobalSettingsRepository, PgMonitorRepository,
 };
 pub use outbound::{PgConfigStateRepository, PgOutboundRepository};
+pub use retention::PgRetentionRepository;
 pub use role::PgRoleRepository;
 pub use suppression::PgSuppressionRepository;
 pub use suppression_sync::PgSuppressionSync;
@@ -46,6 +51,10 @@ use iris_core::DomainError;
 /// SQLSTATEs (or classes) of a value that can never be stored, so retrying is
 /// useless: data exception, limit exceeded, NOT NULL and CHECK violation.
 const UNSTORABLE: [&str; 4] = ["22", "54", "23502", "23514"];
+
+pub(crate) fn is_foreign_key_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(db) if db.is_foreign_key_violation())
+}
 
 /// Map a sqlx error to a domain error, surfacing unique-constraint violations
 /// as `Conflict`, unstorable values as `Validation`, and missing rows handled

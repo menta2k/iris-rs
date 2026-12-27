@@ -68,8 +68,9 @@ const routes: RouteRecordRaw[] = [
   { path: '/operations/console', component: () => import('../pages/operations/Operations.vue') },
   { path: '/operations/classifications', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'classifications' } },
   { path: '/operations/event-processors', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'eventProcessors' } },
-  { path: '/operations/certificates', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'certificates' } },
-  { path: '/operations/retention', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'retention' } },
+  { path: '/operations/certificates', component: () => import('../pages/operations/Certificates.vue') },
+  { path: '/operations/notifications', component: () => import('../pages/operations/Notifications.vue') },
+  { path: '/operations/retention', component: () => import('../pages/operations/Retention.vue'), meta: { resource: 'retention' } },
   // US8 injection API
   { path: '/security/injection', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'injectionCredentials' } },
 ]

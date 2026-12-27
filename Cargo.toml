@@ -12,6 +12,7 @@ members = [
     "crates/iris-rspamd",
     "crates/iris-acme",
     "crates/iris-monitoring",
+    "crates/iris-notify",
     "crates/iris-llm",
     "crates/iris-auth",
     "crates/iris-api",
@@ -40,6 +41,7 @@ iris-mta = { path = "crates/iris-mta" }
 iris-rspamd = { path = "crates/iris-rspamd" }
 iris-acme = { path = "crates/iris-acme" }
 iris-monitoring = { path = "crates/iris-monitoring" }
+iris-notify = { path = "crates/iris-notify" }
 iris-llm = { path = "crates/iris-llm" }
 iris-auth = { path = "crates/iris-auth" }
 iris-api = { path = "crates/iris-api" }
@@ -98,8 +100,13 @@ hex = "0.4"
 
 # Integrations
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-instant-acme = "0.7"
-rcgen = "0.13"
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "rcgen"] }
+http = "1"
+http-body-util = "0.1"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1", "tokio1-rustls", "rustls-native-certs", "webpki-roots", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+x509-parser = "0.16"
 async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
 tokio-rustls = "0.26"
 webpki-roots = "0.26"

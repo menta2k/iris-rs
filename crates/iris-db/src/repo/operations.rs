@@ -1,15 +1,12 @@
 //! Operations persistence (US7): global settings, classifications, event
-//! processors, retention, system monitor, ACME, and dashboard aggregates.
+//! processors, retention, system monitor and dashboard aggregates.
 
 use async_trait::async_trait;
-use iris_core::entity::{
-    AcmeCertificate, EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy,
-    SubjectClassification,
-};
+use iris_core::entity::{EventProcessor, GlobalSettings, MonitorSettings, SubjectClassification};
 use iris_core::repo::{
-    AcmeRepository, ClassificationRepository, DashboardRepository, DashboardStats,
-    DashboardSummary, EventProcessorRepository, GlobalSettingsRepository, LabeledCount,
-    MonitorRepository, OutcomeBreakdown, RetentionRepository, SizeBin, VolumeBucket,
+    ClassificationRepository, DashboardRepository, DashboardStats, DashboardSummary,
+    EventProcessorRepository, GlobalSettingsRepository, LabeledCount, MonitorRepository,
+    OutcomeBreakdown, SizeBin, VolumeBucket,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -35,9 +32,7 @@ macro_rules! pg_repo {
 pg_repo!(PgGlobalSettingsRepository);
 pg_repo!(PgClassificationRepository);
 pg_repo!(PgEventProcessorRepository);
-pg_repo!(PgRetentionRepository);
 pg_repo!(PgMonitorRepository);
-pg_repo!(PgAcmeRepository);
 pg_repo!(PgDashboardRepository);
 
 fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
@@ -195,49 +190,6 @@ impl EventProcessorRepository for PgEventProcessorRepository {
 }
 
 #[async_trait]
-impl RetentionRepository for PgRetentionRepository {
-    async fn list(&self) -> DomainResult<Vec<RetentionPolicy>> {
-        let rows = sqlx::query("SELECT * FROM retention_policies ORDER BY table_name")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows
-            .iter()
-            .map(|r| RetentionPolicy {
-                id: r.get("id"),
-                table_name: r.get("table_name"),
-                compress_after_days: r.get("compress_after_days"),
-                drop_after_days: r.get("drop_after_days"),
-            })
-            .collect())
-    }
-    async fn upsert(
-        &self,
-        table_name: &str,
-        compress: i32,
-        drop: i32,
-    ) -> DomainResult<RetentionPolicy> {
-        if compress < 0 || drop < 0 {
-            return Err(DomainError::validation("retention days must be >= 0"));
-        }
-        let r = sqlx::query(
-            "INSERT INTO retention_policies (table_name, compress_after_days, drop_after_days)
-             VALUES ($1,$2,$3)
-             ON CONFLICT (table_name) DO UPDATE SET compress_after_days=$2, drop_after_days=$3, updated_at=now()
-             RETURNING *",
-        )
-        .bind(table_name).bind(compress).bind(drop)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
-        Ok(RetentionPolicy {
-            id: r.get("id"),
-            table_name: r.get("table_name"),
-            compress_after_days: r.get("compress_after_days"),
-            drop_after_days: r.get("drop_after_days"),
-        })
-    }
-}
-
-#[async_trait]
 impl MonitorRepository for PgMonitorRepository {
     async fn get(&self) -> DomainResult<MonitorSettings> {
         let r = sqlx::query("SELECT * FROM monitor_settings WHERE id=1")
@@ -262,66 +214,6 @@ impl MonitorRepository for PgMonitorRepository {
             notify_email: r.get("notify_email"),
             thresholds: r.get("thresholds"),
         })
-    }
-}
-
-fn row_to_cert(r: &sqlx::postgres::PgRow) -> AcmeCertificate {
-    AcmeCertificate {
-        id: r.get("id"),
-        domain: r.get("domain"),
-        status: r.get("status"),
-        expires_at: r.get("expires_at"),
-    }
-}
-
-#[async_trait]
-impl AcmeRepository for PgAcmeRepository {
-    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>> {
-        let rows = sqlx::query("SELECT * FROM acme_certificates ORDER BY domain")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_cert).collect())
-    }
-    async fn request(&self, domain: &str) -> DomainResult<AcmeCertificate> {
-        let r = sqlx::query(
-            "INSERT INTO acme_certificates (domain, status) VALUES ($1,'pending')
-             ON CONFLICT (domain) DO UPDATE SET status='pending', updated_at=now() RETURNING *",
-        )
-        .bind(domain)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(row_to_cert(&r))
-    }
-    async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM acme_certificates WHERE id=$1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(())
-    }
-    async fn record_issued(
-        &self,
-        domain: &str,
-        expires_at: chrono::DateTime<chrono::Utc>,
-    ) -> DomainResult<()> {
-        sqlx::query(
-            "UPDATE acme_certificates SET status='active', expires_at=$2, updated_at=now() WHERE domain=$1",
-        )
-        .bind(domain).bind(expires_at).execute(&self.pool).await.map_err(map_sqlx)?;
-        Ok(())
-    }
-    async fn expiring_before(
-        &self,
-        before: chrono::DateTime<chrono::Utc>,
-    ) -> DomainResult<Vec<AcmeCertificate>> {
-        let rows = sqlx::query(
-            "SELECT * FROM acme_certificates WHERE status='active' AND expires_at IS NOT NULL AND expires_at < $1 ORDER BY expires_at",
-        )
-        .bind(before).fetch_all(&self.pool).await.map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_cert).collect())
     }
 }
 

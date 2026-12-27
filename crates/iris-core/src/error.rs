@@ -19,6 +19,10 @@ pub enum ErrorKind {
     Conflict,
     /// A dependency (DB, Redis, MTA, external API) failed → 502/503 `DEPENDENCY`.
     Dependency,
+    /// The request is fine but can never succeed → 422 `REJECTED`.
+    Rejected,
+    /// A system that was asked to act answered with an error → 502 `UPSTREAM`.
+    Upstream,
     /// An unexpected internal error → 500 `INTERNAL`.
     Internal,
 }
@@ -34,6 +38,8 @@ impl ErrorKind {
             ErrorKind::NotFound => "NOT_FOUND",
             ErrorKind::Conflict => "CONFLICT",
             ErrorKind::Dependency => "DEPENDENCY",
+            ErrorKind::Rejected => "REJECTED",
+            ErrorKind::Upstream => "UPSTREAM",
             ErrorKind::Internal => "INTERNAL",
         }
     }
@@ -97,6 +103,14 @@ impl DomainError {
         Self::of(ErrorKind::Dependency, message)
     }
     #[must_use]
+    pub fn rejected(message: impl Into<String>) -> Self {
+        Self::of(ErrorKind::Rejected, message)
+    }
+    #[must_use]
+    pub fn upstream(message: impl Into<String>) -> Self {
+        Self::of(ErrorKind::Upstream, message)
+    }
+    #[must_use]
     pub fn internal(message: impl Into<String>) -> Self {
         Self::of(ErrorKind::Internal, message)
     }
@@ -123,6 +137,8 @@ mod tests {
         assert_eq!(ErrorKind::NotFound.code(), "NOT_FOUND");
         assert_eq!(ErrorKind::Conflict.code(), "CONFLICT");
         assert_eq!(ErrorKind::Dependency.code(), "DEPENDENCY");
+        assert_eq!(ErrorKind::Rejected.code(), "REJECTED");
+        assert_eq!(ErrorKind::Upstream.code(), "UPSTREAM");
         assert_eq!(ErrorKind::Internal.code(), "INTERNAL");
     }
 

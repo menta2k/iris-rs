@@ -42,7 +42,6 @@ describe('Global settings', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     vi.mocked(apiFetch).mockImplementation(async (path: string, options?: { body?: unknown }) => {
-      if (path === '/system-monitor') return { data: { enabled: false, notify_email: '' } }
       return { data: { ...saved, ...(options?.body as object | undefined) }, applies }
     })
   })

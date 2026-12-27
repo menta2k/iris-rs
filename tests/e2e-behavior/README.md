@@ -78,6 +78,7 @@ default dev stack runs in a weaker mode:
 | `ScanEnrichment` | `E2E_SCAN` | `rspamd-enrich` |
 | `FailOpenScan` | `E2E_FAILOPEN` | `rspamd-fail-open` (fast-failing scanner-down) |
 | `SmtpAuth` | `E2E_SMTP_AUTH` | `listener-bind-tls-auth` (reconfigures + restarts the submission listener) |
+| `Injection` | `E2E_INJECT`, with `docker-compose.inject.yml` | `inject-delivers` (also needs `E2E_SMTP_AUTH` and `E2E_DKIM`) |
 | `MaildirRead` | _(stack extension required)_ | `inbound-maildir` |
 | `WebhookReceiver` | _(stack extension required)_ | `inbound-webhook-signed` |
 | `MultiNode`, `FaultInjectHostDown` | cluster stack (`Cluster(n)`) | US6–US8 cluster |
@@ -101,7 +102,7 @@ SSH provider:
 
 Capability opt-ins / tuning:
 
-- `E2E_SMTP_AUTH`, `E2E_DKIM`, `E2E_VERP`, `E2E_SCAN`, `E2E_ENRICH`, `E2E_FAILOPEN`.
+- `E2E_SMTP_AUTH`, `E2E_INJECT`, `E2E_DKIM`, `E2E_VERP`, `E2E_SCAN`, `E2E_ENRICH`, `E2E_FAILOPEN`.
 - `E2E_DKIM_DOMAIN`, `E2E_SHARED_EHLO`, `E2E_TRANSACTIONAL_EHLO`, `E2E_PROXY_SOURCE_IP`
   — expected wire facts for the seeded stack.
 

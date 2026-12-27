@@ -1,0 +1,45 @@
+# Test services for spec 010: mailboxes, a certificate authority and a DNS API.
+# Start with ./up.sh, which also creates the certificates in ./certs.
+name: iris-integrations
+
+services:
+  # IMAP/POP3 mailboxes with a "Junk" folder. User: probe@example.test / probe-pass.
+  greenmail:
+    image: greenmail/standalone:2.1.4
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=probe:probe-pass@example.test
+        -Dgreenmail.users.login=email
+        -Dgreenmail.tls.keystore.file=/certs/greenmail.p12
+        -Dgreenmail.tls.keystore.password=changeit
+    volumes: ["./certs:/certs:ro"]
+    ports:
+      - "127.0.0.1:53025:3025"   # smtp
+      - "127.0.0.1:53465:3465"   # smtps
+      - "127.0.0.1:53143:3143"   # imap
+      - "127.0.0.1:53993:3993"   # imaps
+      - "127.0.0.1:53995:3995"   # pop3s
+
+  # The test authority of Let's Encrypt.
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest
+    command: ["-config", "test/config/pebble-config.json", "-dnsserver", "challtestsrv:8053"]
+    environment: { PEBBLE_VA_NOSLEEP: "1", PEBBLE_WFE_NONCEREJECT: "0" }
+    depends_on: [challtestsrv]
+    ports: ["127.0.0.1:54000:14000", "127.0.0.1:55000:15000"]
+
+  # The DNS server the authority asks.
+  challtestsrv:
+    image: ghcr.io/letsencrypt/pebble-challtestsrv:latest
+    command: ["-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", ""]
+    ports: ["127.0.0.1:58055:8055", "127.0.0.1:58053:8053/udp", "127.0.0.1:58053:8053/tcp"]
+
+  # The part of the Cloudflare API that Iris uses. Token: test-token.
+  cloudflare:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/mock/cloudflare.py"]
+    environment: { CHALLTESTSRV: "http://challtestsrv:8055" }
+    volumes: ["./cloudflare.py:/mock/cloudflare.py:ro"]
+    depends_on: [challtestsrv]
+    ports: ["127.0.0.1:54080:8080"]

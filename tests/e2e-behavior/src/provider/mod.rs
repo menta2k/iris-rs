@@ -61,6 +61,8 @@ pub enum Capability {
     /// (0600 env file sourced into kumod) is in place. Advertised only on opt-in,
     /// since it reconfigures and restarts the shared submission listener.
     SmtpAuth,
+    /// Iris hands injected messages to the listener with SMTP authentication.
+    Injection,
 }
 
 impl Capability {
@@ -85,6 +87,7 @@ impl Capability {
             Capability::ScanEnrichment => "scan-enrichment",
             Capability::FailOpenScan => "fail-open-scan",
             Capability::SmtpAuth => "smtp-auth",
+            Capability::Injection => "injection",
         }
     }
 }
@@ -594,6 +597,7 @@ mod tests {
             Capability::ScanEnrichment,
             Capability::FailOpenScan,
             Capability::SmtpAuth,
+            Capability::Injection,
         ];
         let mut seen = std::collections::BTreeSet::new();
         for cap in all {

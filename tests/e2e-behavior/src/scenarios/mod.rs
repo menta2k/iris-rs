@@ -7,6 +7,8 @@
 //! NOTE: scenarios are grouped in this module by user story for brevity; each remains an
 //! independently named/filterable descriptor (its `id`), which is what tag selection needs.
 
+mod injection;
+
 use anyhow::{bail, Context};
 
 use crate::provider::{
@@ -2274,6 +2276,19 @@ pub fn all() -> Vec<Scenario> {
             run: submission_allowed_from_domains,
         },
         Scenario {
+            id: "inject-delivers",
+            title:
+                "Injected mail is signed, routed and delivered; refusals are reported (spec 010)",
+            tags: LIVE_US1,
+            required: req(&[
+                Capability::Injection,
+                Capability::SmtpAuth,
+                Capability::DkimSigner,
+                Capability::TlsInspect,
+            ]),
+            run: injection::inject_delivers,
+        },
+        Scenario {
             id: "routing-egress-pin",
             title: "Mail pinned to the configured egress source",
             tags: LIVE_US1,
@@ -2443,8 +2458,8 @@ mod tests {
 
     #[test]
     fn ids_match_catalog_count() {
-        // 2 meta + 7 US1 + 3 US2 + 4 US3 + 2 US4 + 2 US6 + 2 US7 + 1 US8 = 23
-        // (US1 includes submission-allowed-from, spec 007)
-        assert_eq!(all().len(), 23);
+        // 2 meta + 8 US1 + 3 US2 + 4 US3 + 2 US4 + 2 US6 + 2 US7 + 1 US8 = 24
+        // (US1 includes submission-allowed-from, spec 007, and inject-delivers, spec 010)
+        assert_eq!(all().len(), 24);
     }
 }

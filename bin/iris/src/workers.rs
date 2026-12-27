@@ -3,12 +3,14 @@
 use std::sync::Arc;
 
 use iris_config::Config;
-use iris_core::IngestRepository;
+use iris_core::{CertificateRepository, IngestRepository, IntegrationMode};
 use iris_db::PgSuppressionSync;
 use iris_redis::SuppressionCache;
+use iris_secrets::Cipher;
 use iris_workers::{
-    DsnIngestor, DsnWorker, LogIngestor, LogStreamWorker, MailEventSink, SettingsProvider,
-    StreamSource, Supervisor, SuppressionSyncWorker,
+    CertificateFiles, CertificateJob, DsnIngestor, DsnWorker, LeaderOnly, LogIngestor,
+    LogStreamWorker, MailEventSink, ProbeJob, ProbeServices, SettingsProvider, StreamSource,
+    Supervisor, SuppressionSyncWorker,
 };
 
 use crate::redis::{self, DSN_STREAM, MAIL_STREAM, STREAM_GROUP};
@@ -109,6 +111,48 @@ pub fn spawn_suppression_sync(
 ) {
     let sync = PgSuppressionSync::new(pool, cache);
     supervisor.spawn(Arc::new(SuppressionSyncWorker::new(Arc::new(sync))));
+}
+
+/// Mail inbox probes and look for them (spec 010 US2). One node does it.
+pub fn spawn_probes(
+    supervisor: &Supervisor,
+    services: ProbeServices,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) {
+    let job = Arc::new(ProbeJob::new(services));
+    supervisor.spawn(Arc::new(LeaderOnly::new(job, leadership)));
+}
+
+/// Obtain certificates on one node and install them on every node (spec 010 US3).
+pub fn spawn_certificates(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    repo: Arc<dyn CertificateRepository>,
+    cipher: impl Fn() -> anyhow::Result<Cipher>,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) -> anyhow::Result<()> {
+    // With an account and a DNS provider, which can be added at any time.
+    let mode = cfg
+        .integration_settings()
+        .certificates_status(true, true)
+        .mode;
+    if mode == IntegrationMode::Disabled {
+        return Ok(());
+    }
+    let simulated = mode == IntegrationMode::Simulated;
+    let job = CertificateJob::new(
+        repo.clone(),
+        Arc::new(crate::integrations::authority(cfg)?),
+        crate::integrations::dns_providers(cfg),
+        cipher()?,
+        simulated,
+    );
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), leadership)));
+    if !simulated {
+        let dir = &cfg.integrations.certificate_dir;
+        supervisor.spawn(Arc::new(CertificateFiles::new(repo, cipher()?, dir)));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

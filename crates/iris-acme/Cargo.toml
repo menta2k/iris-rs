@@ -7,10 +7,23 @@ edition = "2021"
 workspace = true
 
 [dependencies]
-iris-core = { path = "../iris-core" }
+iris-core = { workspace = true }
 async-trait = "0.1"
+bytes = "1"
 chrono = { workspace = true }
-rcgen = { workspace = true }
+hex = { workspace = true }
+hickory-resolver = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+instant-acme = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+x509-parser = { workspace = true }
 
 [dev-dependencies]
+axum = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -12,22 +12,27 @@ use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
-    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
-    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository,
-    PgRetentionRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
-    PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository, PgWorkerStatusRepository,
+    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
+    PgNotificationRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
+    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
+    PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
-use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, StatusPublisher, Supervisor};
+use iris_workers::{
+    ConfigReconciler, DbErrorSink, LeaderOnly, RetentionJob, SettingsProvider, StatusPublisher,
+    Supervisor,
+};
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
+mod integrations;
 mod redis;
 mod workers;
 
@@ -42,6 +47,9 @@ const CONFIG_RECONCILE_INTERVAL_SECS: u64 = 5;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Two TLS implementations are compiled in, so libraries cannot pick one themselves.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let config_path = parse_config_arg();
     let cfg = Config::load(config_path.as_deref())?;
 
@@ -128,7 +136,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(PgInjectionRepository::new(pool.clone()));
     let rspamd = Arc::new(PgRspamdRepository::new(pool.clone()));
     let monitoring = Arc::new(PgMonitoringRepository::new(pool.clone()));
-    let mailbox_fetcher = Arc::new(iris_monitoring::StubFetcher::new());
+    let mailbox_fetcher = integrations::mailboxes(&cfg)?;
     let cipher = build_cipher(&cfg)?;
 
     // Auth service.
@@ -256,10 +264,10 @@ async fn main() -> anyhow::Result<()> {
     let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
     let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
     let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
-    let acme = Arc::new(PgAcmeRepository::new(pool.clone()));
     let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
-    let cert_manager = Arc::new(iris_acme::StubCertManager::default());
-    let notifier = Arc::new(iris_core::StubNotifier::new());
+    let submitter = integrations::submitter(&cfg, outbound.clone());
+    integrations::log_modes(&cfg);
+    let notifier = Arc::new(integrations::notifier(&cfg)?);
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
     // working for known credentials during a Postgres outage (US1 / research D6).
@@ -327,6 +335,21 @@ async fn main() -> anyhow::Result<()> {
 
     // API.
     let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
+    let certificates = Arc::new(PgCertificateRepository::new(pool.clone()));
+    let probe_services = iris_workers::ProbeServices {
+        repo: monitoring.clone(),
+        fetcher: mailbox_fetcher.clone(),
+        submitter: submitter.clone(),
+        dkim: dkim.clone(),
+        cipher: build_cipher(&cfg)?,
+        injection: cfg
+            .injection
+            .smtp_auth
+            .then(|| injection_for_policy.clone()),
+        sender: cfg.integrations.probe_sender.clone(),
+        simulated: cfg.integration_settings().mailbox_status().mode
+            == iris_core::IntegrationMode::Simulated,
+    };
     let services = Services {
         auth,
         users,
@@ -351,13 +374,21 @@ async fn main() -> anyhow::Result<()> {
         global_settings,
         classifications,
         event_processors,
-        retention,
+        retention: retention.clone(),
         monitor,
-        acme,
+        certificates: certificates.clone(),
+        notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
         dashboard,
         mta,
-        cert_manager,
         notifier,
+        submitter,
+        blocklists: Arc::new(iris_api::Blocklists::new(
+            cfg.integrations.blocklists.clone(),
+            Arc::new(iris_api::SystemDns),
+        )),
+        integrations: cfg.integration_settings(),
+        certificate_dir: cfg.integrations.certificate_dir.clone(),
+        cloudflare_api_url: cfg.integrations.cloudflare_api_url.clone(),
         injection,
         leadership: leadership.clone(),
         config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
@@ -389,6 +420,20 @@ async fn main() -> anyhow::Result<()> {
     );
     workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
+    if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
+        workers::spawn_probes(&supervisor, probe_services, leadership.clone());
+    }
+    supervisor.spawn(Arc::new(LeaderOnly::new(
+        Arc::new(RetentionJob::new(retention.clone())),
+        leadership.clone(),
+    )));
+    workers::spawn_certificates(
+        &cfg,
+        &supervisor,
+        certificates,
+        || build_cipher(&cfg),
+        leadership.clone(),
+    )?;
     let publisher = status_publisher.clone();
     let publishing = tokio::spawn(async move { publisher.run().await });
 

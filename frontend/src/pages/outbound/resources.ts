@@ -1,5 +1,7 @@
 // Declarative config for the generic outbound CRUD pages (US2).
 
+import type { IntegrationName } from '../../services/integrations'
+
 export type FieldType =
   | 'text'
   | 'number'
@@ -13,6 +15,15 @@ export type FieldType =
 export interface SelectOption {
   label: string
   value: string
+}
+
+/** Where a `select` gets its choices when the page opens. */
+export type OptionsSource = 'cluster-nodes' | 'monitoring-accounts'
+
+/** What a row action achieved, in words. */
+export interface ActionNote {
+  ok: boolean
+  text: string
 }
 
 export interface FieldSpec {
@@ -29,7 +40,7 @@ export interface FieldSpec {
    * fetch yields no nodes, so only the "none" choice shows and behavior is
    * unchanged. See spec 008 (per-node scope).
    */
-  optionsSource?: 'cluster-nodes'
+  optionsSource?: OptionsSource
   /** For `optionsSource` selects: label of the empty/"none" choice. */
   noneLabel?: string
   /** Hint text (e.g. for `list` textareas). */
@@ -49,6 +60,10 @@ export interface ResourceSpec {
   columns: string[]
   /** Fields in the create form. */
   fields: FieldSpec[]
+  /** Texts to show for values of a column. */
+  valueLabels?: Record<string, Record<string, string>>
+  /** Integration behind this page: shows whether it is live, simulated or off. */
+  integration?: IntegrationName
   /** Permission required to create (hides the form if absent). */
   writePermission: string
   /** Read-only resources render no create form. */
@@ -94,9 +109,11 @@ export interface ResourceSpec {
     suffix: string
     permission: string
     /** Boolean column that says the action is already done. */
-    doneKey: string
+    doneKey?: string
     /** Question to confirm first. */
-    confirm: string
+    confirm?: string
+    /** Describes the answer (its `data`). */
+    note?: (data: Record<string, unknown>) => ActionNote
   }
 }
 
@@ -559,6 +576,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'Inbox Accounts',
     description: 'Seed mailbox accounts (IMAP/POP3) used to measure inbox placement.',
     path: '/monitoring/accounts',
+    integration: 'mailbox',
     columns: ['provider', 'protocol', 'host', 'username', 'enabled'],
     fields: [
       { key: 'provider', label: 'Provider', type: 'text' },
@@ -573,20 +591,49 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         ],
       },
       { key: 'host', label: 'Host', type: 'text' },
-      { key: 'port', label: 'Port', type: 'number', default: 993 },
-      { key: 'username', label: 'Username', type: 'text' },
+      { key: 'port', label: 'Port (TLS; POP3 uses 995)', type: 'number', default: 993 },
+      { key: 'username', label: 'Email address (also the user name)', type: 'text' },
       { key: 'password', label: 'Password', type: 'password' },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],
     writePermission: 'monitoring:write',
+    deletable: true,
+    rowAction: {
+      label: 'Verify',
+      suffix: 'verify',
+      permission: 'monitoring:write',
+      note: ({ verified, reason, simulated }) => {
+        if (!verified) return { ok: false, text: `Cannot sign in: ${reason ?? 'unknown reason'}` }
+        return {
+          ok: true,
+          text: simulated ? 'Not checked: mailboxes are simulated.' : 'Signed in successfully.',
+        }
+      },
+    },
   },
   monitoringProbes: {
     title: 'Inbox Probes',
     description: 'Probe messages sent to seed inboxes, with their inbox-vs-spam placement.',
     path: '/monitoring/probes',
-    columns: ['subject', 'status', 'placement', 'sent_at'],
+    integration: 'mailbox',
+    columns: ['subject', 'status', 'placement', 'reason', 'sent_at'],
+    valueLabels: {
+      placement: {
+        inbox: 'Inbox',
+        spam: 'Spam',
+        missing: 'Missing: did not arrive within 24 hours',
+        unknown: 'Arrived; POP3 cannot tell inbox from spam',
+      },
+    },
     fields: [
-      { key: 'account_id', label: 'Account ID', type: 'text' },
+      {
+        key: 'account_id',
+        label: 'Account',
+        type: 'select',
+        optionsSource: 'monitoring-accounts',
+        noneLabel: 'Choose an account',
+        required: true,
+      },
       { key: 'subject', label: 'Subject (optional)', type: 'text' },
     ],
     writePermission: 'monitoring:write',
@@ -607,8 +654,10 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   eventProcessors: {
     title: 'Event Processors',
-    description: 'Outbound event drivers (redis / webhook / greenarrow) and their endpoints.',
+    description:
+      'Outbound event drivers (redis / webhook / greenarrow) and their endpoints. Nothing sends events to them yet.',
     path: '/event-processors',
+    integration: 'event_processors',
     columns: ['name', 'driver', 'endpoint', 'enabled'],
     fields: [
       { key: 'name', label: 'Name', type: 'text', required: true },
@@ -617,17 +666,9 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     ],
     writePermission: 'settings:write',
   },
-  certificates: {
-    title: 'TLS Certificates (ACME)',
-    description: "Let's Encrypt certificates — issue, renew and track expiry per domain.",
-    path: '/acme/certificates',
-    columns: ['domain', 'status', 'expires_at'],
-    fields: [{ key: 'domain', label: 'Domain', type: 'text' }],
-    writePermission: 'settings:write',
-  },
   retention: {
     title: 'Retention Policies',
-    description: 'Per-table TimescaleDB compression and drop policies for observability data.',
+    description: 'How long recorded data is kept before it is compressed and deleted.',
     path: '/retention',
     columns: ['table_name', 'compress_after_days', 'drop_after_days'],
     fields: [
@@ -638,7 +679,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         required: true,
         options: [
           { label: 'mail_records — delivery log', value: 'mail_records' },
-          { label: 'audit_entries — audit log', value: 'audit_entries' },
+          { label: 'audit_entries — audit log (at least 90 days)', value: 'audit_entries' },
           { label: 'worker_error_logs — worker errors', value: 'worker_error_logs' },
           { label: 'rspamd_filter_results — rspamd scores', value: 'rspamd_filter_results' },
         ],
@@ -648,14 +689,14 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         label: 'Compress after (days)',
         type: 'number',
         default: 7,
-        placeholder: '0 = never compress',
+        placeholder: '1 or more',
       },
       {
         key: 'drop_after_days',
-        label: 'Drop after (days)',
+        label: 'Delete after (days)',
         type: 'number',
         default: 90,
-        placeholder: '0 = keep forever',
+        placeholder: '1 to 36500',
       },
     ],
     writePermission: 'settings:write',
@@ -663,12 +704,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     upsert: true,
     keyField: 'table_name',
     singular: 'retention policy',
-    action: {
-      label: 'Run now',
-      busyLabel: 'Running…',
-      path: '/retention/run',
-      permission: 'settings:write',
-    },
   },
   // US8 injection (password is write-only; never shown)
   injectionCredentials: {

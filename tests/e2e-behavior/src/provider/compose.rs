@@ -151,6 +151,10 @@ impl ComposeProvider {
         if std::env::var("E2E_SMTP_AUTH").is_ok() {
             caps = caps.with(Capability::SmtpAuth);
         }
+        // Set if iris runs with docker-compose.inject.yml.
+        if std::env::var("E2E_INJECT").is_ok() {
+            caps = caps.with(Capability::Injection);
+        }
 
         let rt = Runtime::new().map_err(|e| ProviderError::Environment(e.to_string()))?;
         let http = Client::builder()

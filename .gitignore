@@ -29,3 +29,6 @@ lcov.info
 # Cluster Raft store (per-node redb; see cluster.data_dir)
 /data
 **/*.redb
+
+# Created by tests/integrations/up.sh
+/tests/integrations/certs/

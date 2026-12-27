@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
+import BlocklistCheck from '../../components/BlocklistCheck.vue'
 import PageHeader from '../../components/PageHeader.vue'
 
 interface GlobalSettings {
@@ -16,10 +17,6 @@ type Applies = 'live' | 'apply'
 interface SettingsReply {
   data: GlobalSettings
   applies: Record<keyof GlobalSettings, Applies>
-}
-interface Monitor {
-  enabled: boolean
-  notify_email: string
 }
 interface QueueInfo {
   name: string
@@ -108,10 +105,8 @@ const settings = reactive<GlobalSettings>({
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The bounce domain as stored, to tell whether saving changed it. */
 const savedBounceDomain = ref('')
-const monitor = reactive<Monitor>({ enabled: false, notify_email: '' })
 const queueName = ref('default')
 const diagnoseSender = ref('')
-const rblIp = ref('')
 const message = ref('')
 const error = ref('')
 
@@ -131,9 +126,6 @@ async function run(fn: () => Promise<string>): Promise<void> {
 onMounted(async () => {
   try {
     assignSettings(await apiFetch<SettingsReply>('/global-settings'))
-    const m = (await apiFetch<{ data: Monitor }>('/system-monitor')).data
-    monitor.enabled = m.enabled
-    monitor.notify_email = m.notify_email
   } catch (e: unknown) {
     error.value = msg(e)
   }
@@ -161,18 +153,6 @@ function saveSettings(): Promise<void> {
       : 'Global settings saved. Use Apply config to start using the new bounce domain. Later bounces to the previous one are then refused, unless the configuration file names it.'
   })
 }
-function saveMonitor(): Promise<void> {
-  return run(async () => {
-    await apiFetch('/system-monitor', { method: 'PUT', body: { ...monitor } })
-    return 'System monitor saved'
-  })
-}
-function testMonitor(): Promise<void> {
-  return run(async () => {
-    const r = await apiFetch<{ data: { summary: string } }>('/system-monitor/test', { method: 'POST' })
-    return r.data.summary
-  })
-}
 function queueAction(action: string): Promise<void> {
   // Bounce discards every queued message for the target — confirm first.
   if (
@@ -198,19 +178,13 @@ function diagnose(): Promise<void> {
     return JSON.stringify(r.data)
   })
 }
-function rblCheck(): Promise<void> {
-  return run(async () => {
-    const r = await apiFetch<{ data: unknown }>('/tools/rbl-check', { method: 'POST', body: { ip: rblIp.value } })
-    return JSON.stringify(r.data)
-  })
-}
 </script>
 
 <template>
   <section>
     <PageHeader
       title="Operations"
-      description="Global policy settings, system-monitor alerts, queue control and sender diagnostics."
+      description="Global policy settings, queue control and sender diagnostics."
     />
 
     <p v-if="message" class="banner banner-ok" role="status"><span>✓</span><span>{{ message }}</span></p>
@@ -259,16 +233,6 @@ function rblCheck(): Promise<void> {
           </p>
         </div>
         <div class="row"><button type="button" @click="saveSettings">Save settings</button></div>
-      </fieldset>
-
-      <fieldset>
-        <legend>System Monitor</legend>
-        <label class="check"><input v-model="monitor.enabled" type="checkbox" /> Enabled</label>
-        <label>Notify email <input v-model="monitor.notify_email" type="email" /></label>
-        <div class="row">
-          <button type="button" @click="saveMonitor">Save</button>
-          <button type="button" class="btn-ghost" @click="testMonitor">Send test</button>
-        </div>
       </fieldset>
 
       <fieldset v-if="auth.can('queue:read')" class="span">
@@ -336,8 +300,7 @@ function rblCheck(): Promise<void> {
         <legend>Tools</legend>
         <label>Diagnose sender <input v-model="diagnoseSender" type="text" /></label>
         <div class="row"><button type="button" @click="diagnose">Diagnose</button></div>
-        <label>RBL check IP <input v-model="rblIp" type="text" /></label>
-        <div class="row"><button type="button" @click="rblCheck">Check</button></div>
+        <BlocklistCheck v-if="auth.can('dashboard:read')" />
       </fieldset>
     </div>
   </section>

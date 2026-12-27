@@ -1,5 +1,46 @@
 # Release notes
 
+## Unreleased: live integrations (spec 010)
+
+Read this before upgrading: several functions reported success without doing
+anything. They now work, or say why not.
+
+**API changes**
+
+- **`POST /inject` really sends.** It used to answer `202` and drop the message. Now
+  `202` means that KumoMTA has taken it. Clients must handle `503` (try again) and
+  `422` (refused; names the recipients). It needs an enabled submission listener on the
+  node, or `injection.smtp_addr`, for example if KumoMTA runs in another container.
+  See [configuration.md](./configuration.md#injecting-mail-post-apiv1inject).
+- **`POST /service-control` acts on KumoMTA** and reports the result and the node.
+  Without a configured reload or restart command it answers `409` instead of success.
+- Functions of an integration that is not set up answer `409` with the reason.
+- `POST /system-monitor/test` sends to all notification channels. `notify_email` in
+  `/system-monitor` was never used and still is not: add a channel instead.
+
+**Allowed From domains**
+
+A listener bound to `0.0.0.0` ignored its *Allowed From domains*. They are now enforced
+after the next Apply config. **Check the lists before you apply**: mail from other
+domains that got through until now is then refused.
+
+**New**
+
+- TLS certificates from Let's Encrypt through Cloudflare DNS, installed on every node
+  and renewed. See [certificates.md](./certificates.md). Requests made before the
+  upgrade were never real; they are marked as simulated. Use **Try now** on them.
+- Inbox accounts and probes use real IMAP and POP3 mailboxes.
+- Notifications by email and signed webhook, for now only tests.
+- Blocklist checks ask real lists and tell *not listed* from *unknown*.
+- Every page of an integration shows whether it is live, simulated or disabled.
+
+**Retention**
+
+Policies were saved but never carried out. After the upgrade, **nothing is deleted
+until an administrator allows it once** under Operations → Retention. Check the
+policies first. The audit log is kept for at least 90 days whatever its policy says.
+The first run can take long, because it compresses all old data.
+
 ## Unreleased: runtime reliability (spec 009)
 
 Read this before upgrading: some settings that were stored but ignored now work.

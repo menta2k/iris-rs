@@ -38,7 +38,6 @@ const BODY_TO_RESOURCE: Record<string, string> = {
   ClassificationBody: 'classifications',
   ProcessorBody: 'eventProcessors',
   RetentionBody: 'retention',
-  CertBody: 'certificates',
   CredentialBody: 'injectionCredentials',
 }
 
@@ -63,6 +62,12 @@ const NON_DESCRIPTOR_BODIES = new Set<string>([
   // Global settings + system monitor — custom console pages/operations/Operations.vue
   'SettingsBody',
   'MonitorBody',
+  // Notification channels — custom page pages/operations/Notifications.vue
+  'ChannelBody',
+  // Certificates — custom page pages/operations/Certificates.vue
+  'CertBody',
+  'AcmeAccountBody',
+  'DnsProviderBody',
   // Service lifecycle — buttons on pages/operations/KumoConfig.vue
   'ServiceControlBody',
   // Machine ingest / one-shot actions, not user forms

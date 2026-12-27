@@ -18,6 +18,7 @@ pub mod state;
 #[cfg(any(feature = "embed-ui", test))]
 mod static_assets;
 
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, patch, post, put};
 use axum::Router;
 use tower_http::trace::TraceLayer;
@@ -27,6 +28,7 @@ pub use buffer::{BufferProbe, BufferStatus, ConfigKicker, StreamStatus};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
+pub use handlers::rbl::{AddressLookup, Blocklists, SystemDns};
 pub use state::{AppState, Services};
 
 /// Build the application router. Domain route groups are layered on per story.
@@ -245,7 +247,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/queues/action", post(handlers::operations::queue_action))
         .route(
             "/service/restart",
-            post(handlers::operations::restart_service),
+            post(handlers::kumo_config::restart_service),
         )
         .route(
             "/global-settings",
@@ -276,28 +278,64 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/retention",
-            get(handlers::operations::list_retention).put(handlers::operations::upsert_retention),
+            get(handlers::retention::list).put(handlers::retention::upsert),
         )
-        .route("/retention/run", post(handlers::operations::run_retention))
+        .route("/retention/state", get(handlers::retention::state))
+        .route("/retention/confirm", post(handlers::retention::confirm))
+        .route("/retention/run", post(handlers::retention::run))
         .route(
             "/system-monitor",
             get(handlers::operations::get_monitor).put(handlers::operations::update_monitor),
         )
         .route(
             "/system-monitor/test",
-            post(handlers::operations::test_monitor),
+            post(handlers::notifications::test_all),
+        )
+        .route(
+            "/notification-channels",
+            get(handlers::notifications::list).post(handlers::notifications::create),
+        )
+        .route(
+            "/notification-channels/:id",
+            axum::routing::put(handlers::notifications::update)
+                .delete(handlers::notifications::delete),
+        )
+        .route(
+            "/notification-channels/:id/test",
+            post(handlers::notifications::test),
         )
         .route(
             "/acme/certificates",
-            get(handlers::operations::list_certificates)
-                .post(handlers::operations::request_certificate),
+            get(handlers::certificates::list).post(handlers::certificates::request),
         )
         .route(
             "/acme/certificates/:id",
-            axum::routing::delete(handlers::operations::delete_certificate),
+            axum::routing::delete(handlers::certificates::delete),
+        )
+        .route(
+            "/acme/certificates/:id/renew",
+            post(handlers::certificates::renew),
+        )
+        .route(
+            "/acme/account",
+            get(handlers::certificates::account).put(handlers::certificates::save_account),
+        )
+        .route(
+            "/dns-providers",
+            get(handlers::certificates::dns_providers)
+                .post(handlers::certificates::create_dns_provider),
+        )
+        .route(
+            "/dns-providers/:id",
+            axum::routing::delete(handlers::certificates::delete_dns_provider),
+        )
+        .route(
+            "/dns-providers/:id/test",
+            post(handlers::certificates::test_dns_provider),
         )
         .route("/tools/diagnose", post(handlers::operations::diagnose))
-        .route("/tools/rbl-check", post(handlers::operations::rbl_check))
+        .route("/tools/rbl-check", post(handlers::rbl::check))
+        .route("/integrations", get(handlers::integrations::list))
         // ---- Injection API (US8) ----
         .route(
             "/injection-credentials",
@@ -315,7 +353,11 @@ pub fn build_router(state: AppState) -> Router {
             "/injection-credentials/:id/enabled",
             put(handlers::injection::set_enabled),
         )
-        .route("/inject", post(handlers::injection::inject))
+        .route(
+            "/inject",
+            post(handlers::injection::inject)
+                .layer(DefaultBodyLimit::max(handlers::injection::MAX_BODY_BYTES)),
+        )
         // 002-cluster-ha US6: operator-facing cluster health (read-only).
         .route(
             "/cluster/leader-health",

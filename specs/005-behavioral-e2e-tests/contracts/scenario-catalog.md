@@ -13,6 +13,7 @@ unless `Cluster`.
 | `routing-egress-pin` | matching mail egresses from configured pool/source; non-matching does not (FR-007) | RealKumod, ControllableSink | `m1_routing.sh`, `m1c_sender_ip.sh` |
 | `vmta-ehlo-proxy-tls` | EHLO identity on wire, TLS mode enforced, SOCKS proxy used (FR-008) | RealKumod, ControllableSink, SocksProxy | `proxy_crossnode.sh`, `m4b_require_tls.sh` |
 | `dkim-sign-verify` | outbound signed with selector, signature verifies; no private key in policy (FR-009, FR-029) | RealKumod, ControllableSink | (new — static side in `iris-policy` dkim tests) |
+| `inject-delivers` | message accepted by `/inject` is DKIM signed, routed and delivered; suppressed recipient and disallowed `From` domain are reported (spec 010 FR-001, FR-002) | RealKumod, ControllableSink, Injection, SmtpAuth, DkimSigner | (new) |
 | `per-domain-tls` | per-domain egress TLS policy enforced (FR-010) | RealKumod, ControllableSink | `m4b_require_tls.sh` |
 
 ## Standalone — US2 bounce → suppression loop

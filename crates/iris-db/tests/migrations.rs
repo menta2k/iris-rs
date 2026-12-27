@@ -175,3 +175,133 @@ async fn migration_0023_runtime_reliability() {
         );
     }
 }
+
+/// Undo 0024, so that a test can apply it to a database that holds data.
+const BEFORE_0024: &str = "
+    DROP TABLE retention_state, notification_channels;
+    ALTER TABLE acme_certificates
+        DROP CONSTRAINT acme_certificates_status_check, DROP CONSTRAINT acme_certificates_active_check,
+        DROP COLUMN last_error, DROP COLUMN attempts, DROP COLUMN next_attempt_at,
+        DROP COLUMN fingerprint, DROP COLUMN dns_provider_id;
+    ALTER TABLE acme_accounts DROP COLUMN credentials_enc;
+    ALTER TABLE dns_providers DROP CONSTRAINT dns_providers_name_check, DROP CONSTRAINT dns_providers_driver_check;
+    ALTER TABLE monitoring_probes
+        DROP CONSTRAINT monitoring_probes_status_check, DROP CONSTRAINT monitoring_probes_placement_check,
+        ALTER COLUMN status SET DEFAULT 'sent';
+";
+const MIGRATION_0024: &str = include_str!("../migrations/0024_live_integrations.sql");
+
+/// Spec 010 (0024) on an empty database: nothing to protect, so deleting old
+/// data needs no confirmation, and the constraints hold.
+#[tokio::test]
+async fn migration_0024_on_an_empty_database() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let pool = db.pool();
+    let confirmed: bool =
+        sqlx::query_scalar("SELECT confirmed_at IS NOT NULL FROM retention_state WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(confirmed, "a new installation is confirmed");
+
+    for bad in [
+        "INSERT INTO retention_state (id) VALUES (2)",
+        "INSERT INTO acme_certificates (domain, status) VALUES ('a.example', 'bogus')",
+        "INSERT INTO acme_certificates (domain, status) VALUES ('a.example', 'active')",
+        "INSERT INTO acme_certificates (domain, attempts) VALUES ('a.example', -1)",
+        "INSERT INTO acme_certificates (domain, last_error) VALUES ('a.example', repeat('x', 501))",
+        "INSERT INTO acme_certificates (domain, dns_provider_id) VALUES ('a.example', gen_random_uuid())",
+        "INSERT INTO dns_providers (name, driver) VALUES ('x', 'route53')",
+        "INSERT INTO dns_providers (name, driver) VALUES ('', 'cloudflare')",
+        "INSERT INTO notification_channels (name, kind, target) VALUES ('x', 'sms', 'y')",
+        "INSERT INTO notification_channels (name, kind, target) VALUES (repeat('x', 65), 'email', 'y')",
+    ] {
+        assert!(
+            sqlx::query(bad).execute(pool).await.is_err(),
+            "constraint should reject: {bad}"
+        );
+    }
+}
+
+/// Spec 010 (0024) on a database in use: what was never real is relabelled, and
+/// deleting old data waits for a confirmation.
+#[tokio::test]
+async fn migration_0024_on_a_populated_database() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let pool = db.pool();
+    for sql in [
+        BEFORE_0024,
+        "INSERT INTO acme_certificates (domain, status, expires_at) VALUES
+            ('stub.example', 'active', now()), ('waiting.example', 'pending', NULL)",
+        "INSERT INTO monitoring_accounts (provider, host, username, password)
+            VALUES ('p', 'h', 'u', 'x')",
+        "INSERT INTO monitoring_probes (account_id, subject, token, status, placement)
+            SELECT id, 's', t, st, pl FROM monitoring_accounts,
+            (VALUES ('t1', 'sent', NULL), ('t2', 'fetched', 'inbox')) AS v (t, st, pl)",
+        "INSERT INTO mail_records (kumo_id, type, occurred_at) VALUES ('k1', 'Delivery', now())",
+        MIGRATION_0024,
+    ] {
+        sqlx::raw_sql(sql).execute(pool).await.unwrap();
+    }
+
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        "SELECT domain, status FROM acme_certificates
+         UNION ALL SELECT token, status FROM monitoring_probes ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let expected = [
+        ("stub.example", "simulated"),
+        ("t1", "failed"),
+        ("t2", "fetched"),
+        ("waiting.example", "pending"),
+    ]
+    .map(|(a, b)| (a.to_string(), b.to_string()));
+    assert_eq!(statuses, expected);
+
+    let confirmed: bool =
+        sqlx::query_scalar("SELECT confirmed_at IS NOT NULL FROM retention_state WHERE id = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert!(!confirmed, "existing data is not deleted unasked");
+}
+
+/// Spec 010 (0025): any old data that a policy could delete needs a confirmation.
+#[tokio::test]
+async fn migration_0025_asks_again_if_there_is_other_data() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let again = format!(
+        "DROP FUNCTION mail_record_is_new(text, timestamptz); {}",
+        include_str!("../migrations/0025_retention.sql")
+    );
+    for (sql, expected) in [
+        ("SELECT 1", true),
+        (
+            "INSERT INTO audit_entries (action, success) VALUES ('x', true)",
+            false,
+        ),
+    ] {
+        sqlx::raw_sql(sql).execute(db.pool()).await.unwrap();
+        sqlx::raw_sql(&again).execute(db.pool()).await.unwrap();
+        let confirmed: bool =
+            sqlx::query_scalar("SELECT confirmed_at IS NOT NULL FROM retention_state")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(confirmed, expected);
+    }
+}

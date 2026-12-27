@@ -147,6 +147,17 @@ impl LiveKumoMta {
         }
     }
 
+    /// Run a hook because an operator asked for it, so that a missing one is an
+    /// error (spec 010 FR-003).
+    async fn control(&self, hook: &Hook, what: &str) -> DomainResult<String> {
+        if !hook.is_configured() {
+            return Err(DomainError::conflict(format!(
+                "no {what} hook is configured: set kumomta.{what}_url or kumomta.{what}_command"
+            )));
+        }
+        self.run_hook(hook, what).await
+    }
+
     /// Build a full admin-API URL from the configured base and a path.
     fn admin_endpoint(&self, path: &str) -> String {
         format!("{}{}", self.admin_url.trim_end_matches('/'), path)
@@ -354,7 +365,8 @@ impl MtaAdapter for LiveKumoMta {
 
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
         match command {
-            MtaCommand::RestartService => self.run_hook(&self.restart, "restart").await,
+            MtaCommand::ReloadService => self.control(&self.reload, "reload").await,
+            MtaCommand::RestartService => self.control(&self.restart, "restart").await,
             MtaCommand::SuspendQueue(name) => self.suspend_queue(&name).await,
             MtaCommand::ResumeQueue(name) => self.resume_queue(&name).await,
             MtaCommand::BounceQueue(name) => self.bounce_queue(&name).await,

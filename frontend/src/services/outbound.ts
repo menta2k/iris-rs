@@ -78,8 +78,16 @@ export async function applyConfig(): Promise<ApplyReply> {
   return apiFetch<ApplyReply>('/kumo-config/apply', { method: 'POST' })
 }
 
+export interface ServiceControlResult {
+  status: 'done'
+  action: 'reload' | 'restart'
+  node_id: string
+  /** What the hook said. */
+  summary: string
+  simulated?: boolean
+}
 export interface ServiceControlReply {
-  data: { status: string; action: string }
+  data: ServiceControlResult
 }
 
 /** Reload (hot) or restart the KumoMTA service process. Requires `service:control`. */

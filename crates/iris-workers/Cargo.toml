@@ -11,8 +11,8 @@ iris-core = { workspace = true }
 iris-redis = { workspace = true }
 iris-secrets = { workspace = true }
 iris-monitoring = { workspace = true }
-iris-mta = { workspace = true }
 iris-acme = { workspace = true }
+iris-mta = { workspace = true }
 iris-cluster = { workspace = true }
 iris-policy = { workspace = true }
 futures = { workspace = true }
@@ -23,6 +23,7 @@ serde_json = { workspace = true }
 base64 = "0.22"
 rand = { workspace = true }
 chrono = { workspace = true }
+uuid = { workspace = true }
 
 [dev-dependencies]
 iris-db = { workspace = true }
@@ -31,7 +32,6 @@ flate2 = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 serde_json = { workspace = true }
 base64 = "0.22"
-chrono = { workspace = true }
-uuid = { workspace = true }
 iris-testkit = { workspace = true }
+tempfile = "3"
 redis = { workspace = true }

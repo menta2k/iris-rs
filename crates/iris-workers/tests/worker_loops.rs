@@ -13,16 +13,11 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use iris_core::entity::{DmarcReport, RspamdResult};
 use iris_core::model::{Page, Pagination};
-use iris_core::{
-    AuditRecord, AuditRepository, DmarcRepository, DomainError, DomainResult, NewAuditEntry,
-    RspamdRepository,
-};
-use iris_mta::StubMta;
+use iris_core::{DmarcRepository, DomainError, DomainResult, RspamdRepository};
 use iris_redis::{connect, Consumer, StreamProducer};
 use iris_testkit::{test_redis_url, unique};
 use iris_workers::{
-    DmarcIngestor, DmarcWorker, RspamdIngestor, RspamdWorker, ServiceControlWorker,
-    ServiceController, Worker, WorkerContext,
+    DmarcIngestor, DmarcWorker, RspamdIngestor, RspamdWorker, Worker, WorkerContext,
 };
 use serde_json::{json, Value};
 
@@ -92,50 +87,6 @@ async fn rspamd_worker_consumes_and_persists() {
     drive_until(worker, move || !r.rows.lock().unwrap().is_empty()).await;
     let rows = repo.rows.lock().unwrap();
     assert_eq!(rows[0], ("m-1".to_string(), 7.5, "reject".to_string()));
-}
-
-// ---- service-control ----
-
-#[derive(Default)]
-struct FakeAudit {
-    actions: Mutex<Vec<String>>,
-}
-#[async_trait]
-impl AuditRepository for FakeAudit {
-    async fn record(&self, e: NewAuditEntry) -> DomainResult<()> {
-        self.actions.lock().unwrap().push(e.action);
-        Ok(())
-    }
-    async fn list(&self, _: Pagination) -> DomainResult<Page<AuditRecord>> {
-        Err(DomainError::internal("unused"))
-    }
-}
-
-#[tokio::test]
-async fn service_control_worker_executes_and_audits() {
-    let Some(conn) = redis_or_skip().await else {
-        return;
-    };
-    let key = unique("iris.test.svc");
-    let consumer = Consumer::connect(conn.clone(), &key, "g", "c")
-        .await
-        .unwrap();
-    let mta = Arc::new(StubMta::new("/tmp/policy.lua", true));
-    let audit = Arc::new(FakeAudit::default());
-    let worker = ServiceControlWorker::new(consumer, ServiceController::new(mta, audit.clone()));
-
-    let cmd = json!({ "command": "suspend_queue", "queue": "example.com" }).to_string();
-    StreamProducer::new(conn, &key)
-        .produce(&[("command", &cmd)])
-        .await
-        .unwrap();
-
-    let a = audit.clone();
-    drive_until(worker, move || !a.actions.lock().unwrap().is_empty()).await;
-    assert_eq!(
-        audit.actions.lock().unwrap()[0],
-        "service-control:suspend_queue"
-    );
 }
 
 // ---- dmarc ----

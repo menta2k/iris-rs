@@ -295,3 +295,23 @@ async fn suspend_refuses_broad_selector() {
         .unwrap_err();
     assert!(err.to_string().contains("all mail"), "got: {err}");
 }
+
+#[tokio::test]
+async fn an_operator_gets_the_real_result_of_a_hook() {
+    use iris_core::ErrorKind;
+    let hook = |command: &str| Hook {
+        url: String::new(),
+        command: command.into(),
+    };
+    let mta = LiveKumoMta::new("/unused", hook("true"), hook("echo broken >&2; exit 3"));
+    assert!(mta.execute(MtaCommand::ReloadService).await.is_ok());
+    let failed = mta.execute(MtaCommand::RestartService).await.unwrap_err();
+    assert_eq!(failed.kind(), ErrorKind::Dependency);
+    assert!(failed.message.contains("broken"), "{failed}");
+
+    let none = LiveKumoMta::new("/unused", Hook::default(), Hook::default());
+    for command in [MtaCommand::ReloadService, MtaCommand::RestartService] {
+        let missing = none.execute(command).await.unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::Conflict);
+    }
+}
