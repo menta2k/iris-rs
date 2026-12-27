@@ -30,20 +30,9 @@ export interface AuditEntry {
   detail: Record<string, unknown>
 }
 
-export interface PageMeta {
-  total: number
-  page: number
-  page_size: number
-}
+import { listPage, type ListParams } from './paging'
 
-interface ListReply<T> {
-  data: T[]
-  meta?: PageMeta
-}
-
-export async function listUsers(page = 1, pageSize = 50): Promise<ListReply<User>> {
-  return apiFetch<ListReply<User>>(`/users?page=${page}&page_size=${pageSize}`)
-}
+export const listUsers = (params: ListParams) => listPage<User>('/users', params)
 
 export interface CreateUserInput {
   email: string
@@ -70,9 +59,7 @@ export async function listRoles(): Promise<Role[]> {
   return reply.data
 }
 
-export async function listAudit(page = 1, pageSize = 50): Promise<ListReply<AuditEntry>> {
-  return apiFetch<ListReply<AuditEntry>>(`/audit?page=${page}&page_size=${pageSize}`)
-}
+export const listAudit = (params: ListParams) => listPage<AuditEntry>('/audit', params)
 
 export interface MfaEnrollment {
   secret: string
@@ -90,4 +77,20 @@ export async function mfaConfirm(code: string): Promise<void> {
 
 export async function mfaDisable(code: string): Promise<void> {
   await apiFetch('/auth/mfa/disable', { method: 'POST', body: { code } })
+}
+
+export function changePassword(new_password: string, current_password: string) {
+  return apiFetch('/auth/password', { method: 'POST', body: { current_password, new_password } })
+}
+
+export function resetPassword(id: string, new_password: string) {
+  return apiFetch(`/users/${id}/password`, { method: 'POST', body: { new_password } })
+}
+
+export function rotatePassword(path: string, id: string, password: string) {
+  return apiFetch<void>(`${path}/${id}/password`, { method: 'PUT', body: { password } })
+}
+
+export function setInjectionEnabled(id: string, enabled: boolean) {
+  return apiFetch(`/injection-credentials/${id}/enabled`, { method: 'PUT', body: { enabled } })
 }

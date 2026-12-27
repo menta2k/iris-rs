@@ -1,31 +1,20 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { listAudit, type AuditEntry } from '../../services/admin'
-import { ApiError } from '../../services/http'
+import Pager from '../../components/Pager.vue'
+import { usePagedList } from '../../composables/usePagedList'
+import { onMounted } from 'vue'
+import { listAudit } from '../../services/admin'
 import PageHeader from '../../components/PageHeader.vue'
 
-const entries = ref<AuditEntry[]>([])
-const error = ref('')
-
-function messageOf(e: unknown): string {
-  if (e instanceof ApiError) return e.message
-  return e instanceof Error ? e.message : 'Unexpected error'
-}
-
-onMounted(async () => {
-  try {
-    const reply = await listAudit(1, 100)
-    entries.value = reply.data
-  } catch (e: unknown) {
-    error.value = messageOf(e)
-  }
-})
+const {rows:entries, query, page, pageSize, total, loading, error, refresh} = usePagedList(listAudit)
+onMounted(refresh)
 </script>
 
 <template>
   <section>
     <PageHeader title="Audit Log" description="A record of privileged actions: who did what, to which resource, and whether it succeeded." />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <input v-model="query" type="search" placeholder="Search audit log…" />
+    <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <div class="card table-card">
       <table>
         <thead>
@@ -41,13 +30,15 @@ onMounted(async () => {
           <tr v-for="e in entries" :key="e.id">
             <td class="mono">{{ e.occurred_at }}</td>
             <td>{{ e.actor_email ?? '—' }}</td>
-            <td>{{ e.action }}</td>
+            <td>{{ e.action }}
+              <details><summary>Details</summary><pre>{{ JSON.stringify(e.detail, null, 2) }}</pre></details>
+            </td>
             <td>{{ e.target_type ? `${e.target_type}:${e.target_id}` : '—' }}</td>
             <td>
               <span :class="['badge', e.success ? 'badge-ok' : 'badge-off']">{{ e.success ? '✓ ok' : '✗ fail' }}</span>
             </td>
           </tr>
-          <tr v-if="entries.length === 0">
+          <tr v-if="!error && !loading && entries.length === 0">
             <td colspan="5" class="empty">No audit entries yet.</td>
           </tr>
         </tbody>
@@ -57,6 +48,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+pre {white-space:pre-wrap; overflow-wrap:anywhere; max-width:32rem;}
 .table-card {
   padding: 0;
   overflow: hidden;

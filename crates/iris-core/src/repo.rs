@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::entity::{AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup};
 use crate::error::DomainResult;
-use crate::model::{Page, Pagination};
+use crate::model::{Page, Pagination, Search};
 
 /// A persisted user, safe to surface in API DTOs (no secrets).
 #[derive(Debug, Clone)]
@@ -74,7 +74,10 @@ pub trait UserRepository: Send + Sync {
     async fn count(&self) -> DomainResult<u64>;
     async fn find_by_email(&self, email: &str) -> DomainResult<Option<UserRecord>>;
     async fn get(&self, id: Uuid) -> DomainResult<Option<UserRecord>>;
-    async fn list(&self, page: Pagination) -> DomainResult<Page<UserRecord>>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<UserRecord>> {
+        self.search(Search::new(page, None)).await
+    }
+    async fn search(&self, search: Search) -> DomainResult<Page<UserRecord>>;
 
     /// Credential view for authentication (includes secrets).
     async fn credentials_by_email(&self, email: &str) -> DomainResult<Option<UserCredentials>>;
@@ -145,7 +148,10 @@ pub struct AuditRecord {
 #[async_trait]
 pub trait AuditRepository: Send + Sync {
     async fn record(&self, entry: NewAuditEntry) -> DomainResult<()>;
-    async fn list(&self, page: Pagination) -> DomainResult<Page<AuditRecord>>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<AuditRecord>> {
+        self.search(Search::new(page, None)).await
+    }
+    async fn search(&self, search: Search) -> DomainResult<Page<AuditRecord>>;
 }
 
 // ----------------------------------------------------------------------------
@@ -390,6 +396,13 @@ pub trait MailRecordRepository: Send + Sync {
         &self,
         filter: MailRecordFilter,
         page: Pagination,
+    ) -> DomainResult<Page<MailRecord>> {
+        self.search(filter, Search::new(page, None)).await
+    }
+    async fn search(
+        &self,
+        filter: MailRecordFilter,
+        search: Search,
     ) -> DomainResult<Page<MailRecord>>;
     async fn get(&self, id: Uuid) -> DomainResult<MailRecord>;
     /// The next scheduled delivery attempt for a record, if any.
@@ -400,7 +413,10 @@ pub trait MailRecordRepository: Send + Sync {
 #[async_trait]
 pub trait WorkerErrorRepository: Send + Sync {
     async fn record(&self, worker: &str, error: &str, context: Value) -> DomainResult<()>;
-    async fn list(&self, page: Pagination) -> DomainResult<Page<WorkerError>>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<WorkerError>> {
+        self.search(Search::new(page, None)).await
+    }
+    async fn search(&self, search: Search) -> DomainResult<Page<WorkerError>>;
 }
 
 // ---- US4: deliverability repositories ----
@@ -545,7 +561,10 @@ pub trait TlsPolicyRepository: Send + Sync {
 /// The bounce messages that were received.
 #[async_trait]
 pub trait DsnRepository: Send + Sync {
-    async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>>;
+    async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>> {
+        self.search_dsn(Search::new(page, None)).await
+    }
+    async fn search_dsn(&self, search: Search) -> DomainResult<Page<DsnMessage>>;
 }
 
 /// Feedback-loop + ARF report persistence.
@@ -559,7 +578,10 @@ pub trait FeedbackRepository: Send + Sync {
         require_verification: bool,
     ) -> DomainResult<FeedbackLoop>;
     async fn verify_loop(&self, id: Uuid) -> DomainResult<FeedbackLoop>;
-    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>>;
+    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>> {
+        self.search_reports(Search::new(page, None)).await
+    }
+    async fn search_reports(&self, search: Search) -> DomainResult<Page<FeedbackReport>>;
     async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()>;
 }
 
@@ -567,7 +589,10 @@ pub trait FeedbackRepository: Send + Sync {
 #[async_trait]
 pub trait DmarcRepository: Send + Sync {
     async fn upsert_report(&self, report: &DmarcReport) -> DomainResult<()>;
-    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<DmarcReport>>;
+    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<DmarcReport>> {
+        self.search_reports(Search::new(page, None)).await
+    }
+    async fn search_reports(&self, search: Search) -> DomainResult<Page<DmarcReport>>;
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>>;
 }
 
@@ -684,7 +709,10 @@ pub trait RspamdRepository: Send + Sync {
         action: &str,
         symbols: Value,
     ) -> DomainResult<()>;
-    async fn list(&self, page: Pagination) -> DomainResult<Page<RspamdResult>>;
+    async fn list(&self, page: Pagination) -> DomainResult<Page<RspamdResult>> {
+        self.search(Search::new(page, None)).await
+    }
+    async fn search(&self, search: Search) -> DomainResult<Page<RspamdResult>>;
 }
 
 // ---- US6: monitoring repositories ----

@@ -44,7 +44,7 @@ impl AuditRepository for FakeAudit {
         self.0.lock().unwrap().push(entry);
         Ok(())
     }
-    async fn list(&self, _: Pagination) -> DomainResult<Page<AuditRecord>> {
+    async fn search(&self, _: iris_core::model::Search) -> DomainResult<Page<AuditRecord>> {
         Err(DomainError::internal("unused"))
     }
 }

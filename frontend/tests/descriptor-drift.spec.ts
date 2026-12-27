@@ -12,7 +12,12 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { describe, it, expect } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { useAuthStore } from '../src/stores/auth'
+import ResourceActions from '../src/components/ResourceActions.vue'
+import contract from './fixtures/admin-contract.json'
+import { describe, it, expect, vi } from 'vitest'
 import { RESOURCES } from '../src/pages/outbound/resources'
 
 const HANDLERS_DIR = join(
@@ -184,4 +189,50 @@ describe('UI descriptor ↔ API body drift guard', () => {
       ).toEqual([])
     })
   }
+})
+
+describe('admin row actions', () => {
+  const actions = [
+    ['inboundRoutes', 'Delete', 'DELETE', ''],
+    ['classifications', 'Delete', 'DELETE', ''],
+    ['eventProcessors', 'Delete', 'DELETE', ''],
+    ['injectionCredentials', 'Delete', 'DELETE', ''],
+    ['injectionCredentials', 'Disable', 'PUT', '/enabled'],
+    ['dkim', 'Disable', 'PATCH', '/enabled'],
+    ['eventProcessors', 'Test', 'POST', '/test'],
+  ] as const
+  it.each(actions)('%s renders and invokes %s with the documented permission', async (key, label, method, suffix) => {
+    const spec = RESOURCES[key]
+    const path = spec.path + '/{id}' + suffix
+    const op = contract.find(entry => entry.method === method && entry.path === path)!
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.user = { id: 'me', email: 'me', roles: [], permissions: [] }
+    const wrapper = mount(ResourceActions, {
+      props: { spec, row: { id: 'target', enabled: true }, singular: 'fixture' },
+      global: { stubs: { teleport: true }, directives: { focusTrap: {} } },
+    })
+    const button = () => wrapper.findAll('button').find(b => b.text() === label)
+    expect(button()).toBeUndefined()
+    auth.user.permissions = [op.permission]
+    await flushPromises()
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', send)
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
+    try {
+      if (method === 'DELETE') {
+        await button()!.trigger('click')
+        expect(send).not.toHaveBeenCalled()
+      } else {
+        vi.mocked(window.confirm).mockReset().mockReturnValue(true)
+      }
+      await button()!.trigger('click')
+      await flushPromises()
+      expect(send).toHaveBeenCalledWith('/api/v1' + path.replace('{id}', 'target'), expect.objectContaining({ method }))
+    } finally {
+      wrapper.unmount()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
 })

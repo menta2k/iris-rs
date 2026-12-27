@@ -32,3 +32,10 @@ lcov.info
 
 # Created by tests/integrations/up.sh
 /tests/integrations/certs/
+
+frontend/test-results/
+frontend/playwright-report/
+frontend/coverage/
+*.tmp
+*.rlib
+*.profdata

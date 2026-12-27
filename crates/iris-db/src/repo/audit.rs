@@ -1,7 +1,7 @@
 //! `audit_entries` persistence (US1, spec FR-010).
 
 use async_trait::async_trait;
-use iris_core::model::{Page, Pagination};
+use iris_core::model::{Page, Search};
 use iris_core::repo::{AuditRecord, AuditRepository, NewAuditEntry};
 use iris_core::DomainResult;
 use sqlx::{PgPool, Row};
@@ -43,26 +43,16 @@ impl AuditRepository for PgAuditRepository {
         Ok(())
     }
 
-    async fn list(&self, page: Pagination) -> DomainResult<Page<AuditRecord>> {
-        let p = page.clamped();
-        let total_row = sqlx::query("SELECT count(*) AS n FROM audit_entries")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        let total = total_row.get::<i64, _>("n") as u64;
-
-        let rows = sqlx::query(
-            "SELECT occurred_at, id, actor_email, action, target_type, target_id, success, detail
-             FROM audit_entries
-             ORDER BY occurred_at DESC
-             LIMIT $1 OFFSET $2",
-        )
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-
+    async fn search(&self, search: Search) -> DomainResult<Page<AuditRecord>> {
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT occurred_at, id, actor_email, action, target_type, target_id, success, detail FROM audit_entries",
+            &["actor_email", "action", "target_type || ':' || target_id", "CASE WHEN success THEN '✓ ok' ELSE '✗ fail' END"],
+            Some("occurred_at"),
+            |_| {},
+        ).await?;
         Ok(Page {
             items: rows
                 .iter()

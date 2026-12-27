@@ -124,11 +124,14 @@ impl ClassificationRepository for PgClassificationRepository {
         })
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM subject_classifications WHERE id=$1")
+        let deleted = sqlx::query("DELETE FROM subject_classifications WHERE id=$1")
             .bind(id)
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
+        if deleted.rows_affected() == 0 {
+            return Err(DomainError::not_found("subject classification not found"));
+        }
         Ok(())
     }
 }
@@ -180,11 +183,14 @@ impl EventProcessorRepository for PgEventProcessorRepository {
         })
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM event_processors WHERE id=$1")
+        let deleted = sqlx::query("DELETE FROM event_processors WHERE id=$1")
             .bind(id)
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
+        if deleted.rows_affected() == 0 {
+            return Err(DomainError::not_found("event processor not found"));
+        }
         Ok(())
     }
 }

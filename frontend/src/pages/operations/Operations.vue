@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
+import SystemMonitor from '../../components/SystemMonitor.vue'
 import BlocklistCheck from '../../components/BlocklistCheck.vue'
 import MessageEventsCost from '../../components/MessageEventsCost.vue'
 import PageHeader from '../../components/PageHeader.vue'
@@ -154,6 +155,7 @@ function diagnose(): Promise<void> {
         <div class="row"><button type="button" @click="saveSettings">Save settings</button></div>
       </fieldset>
 
+      <SystemMonitor v-if="auth.can('settings:read')" />
       <fieldset v-if="auth.can('queue:read')">
         <legend>Queues</legend>
         <p class="hint">

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -201,7 +202,17 @@ pub async fn delete_classification(
     Path(pid): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::SettingsWrite)?;
-    s.services()?.classifications.delete(id(&pid)?).await?;
+    let svc = s.services()?;
+    svc.classifications.delete(id(&pid)?).await?;
+    record_action(
+        svc,
+        &u,
+        "subject_classification.delete",
+        ("subject_classification", pid),
+        true,
+        json!({}),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -248,7 +259,17 @@ pub async fn delete_event_processor(
     Path(pid): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::SettingsWrite)?;
-    s.services()?.event_processors.delete(id(&pid)?).await?;
+    let svc = s.services()?;
+    svc.event_processors.delete(id(&pid)?).await?;
+    record_action(
+        svc,
+        &u,
+        "event_processor.delete",
+        ("event_processor", pid),
+        true,
+        json!({}),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -258,8 +279,8 @@ pub async fn test_event_processor(
     Path(pid): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
-    let exists = s
-        .services()?
+    let svc = s.services()?;
+    let exists = svc
         .event_processors
         .list()
         .await?
@@ -268,6 +289,15 @@ pub async fn test_event_processor(
     if !exists {
         return Err(DomainError::not_found("event processor not found").into());
     }
+    record_action(
+        svc,
+        &u,
+        "event_processor.test",
+        ("event_processor", pid),
+        false,
+        json!({"reason":"not connected"}),
+    )
+    .await;
     Err(DomainError::conflict(format!(
         "event processors are {}, so there is nothing to test",
         super::integrations::EVENT_PROCESSORS_REASON
@@ -287,8 +317,12 @@ pub async fn get_monitor(State(s): State<AppState>, u: AuthUser) -> Result<Json<
 pub struct MonitorBody {
     pub enabled: bool,
     pub notify_email: String,
-    #[serde(default)]
+    #[serde(default = "empty_thresholds")]
     pub thresholds: Value,
+}
+
+fn empty_thresholds() -> Value {
+    json!({})
 }
 
 pub async fn update_monitor(
@@ -297,20 +331,28 @@ pub async fn update_monitor(
     Json(b): Json<MonitorBody>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
-    let thresholds = if b.thresholds.is_null() {
-        json!({})
-    } else {
-        b.thresholds
-    };
-    let m = s
-        .services()?
+    if !b.thresholds.is_object() {
+        return Err(DomainError::validation("thresholds must be a JSON object").into());
+    }
+    let svc = s.services()?;
+    let result = svc
         .monitor
         .update(MonitorSettings {
             enabled: b.enabled,
             notify_email: b.notify_email,
-            thresholds,
+            thresholds: b.thresholds,
         })
-        .await?;
+        .await;
+    record_action(
+        svc,
+        &u,
+        "system_monitor.update",
+        ("system_monitor", "global".into()),
+        result.is_ok(),
+        json!({"enabled":b.enabled}),
+    )
+    .await;
+    let m = result?;
     Ok(Json(json!({ "data": m })))
 }
 

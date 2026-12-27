@@ -84,11 +84,14 @@ impl InjectionRepository for PgInjectionRepository {
         Ok(row_to_cred(&r))
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM injection_credentials WHERE id=$1")
+        let deleted = sqlx::query("DELETE FROM injection_credentials WHERE id=$1")
             .bind(id)
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
+        if deleted.rows_affected() == 0 {
+            return Err(DomainError::not_found("credential not found"));
+        }
         Ok(())
     }
     async fn auth_material(&self, username: &str) -> DomainResult<Option<InjectionAuthMaterial>> {

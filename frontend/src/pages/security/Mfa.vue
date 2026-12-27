@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PasswordForm from '../../components/PasswordForm.vue'
+import { changePassword } from '../../services/admin'
 import { ref } from 'vue'
 import { mfaConfirm, mfaDisable, mfaEnroll, type MfaEnrollment } from '../../services/admin'
 import { useAuthStore } from '../../stores/auth'
@@ -54,7 +56,8 @@ async function disable(): Promise<void> {
 
 <template>
   <section class="mfa">
-    <PageHeader title="MFA & Permissions" description="Manage your two-factor authentication and review the permissions granted to your account." />
+    <PageHeader title="Password, MFA & Permissions" description="Manage your two-factor authentication and review the permissions granted to your account." />
+    <div class="card"><h3>Change password</h3><PasswordForm personal :save="changePassword" /></div>
 
     <div class="card">
       <h3>Two-factor authentication</h3>

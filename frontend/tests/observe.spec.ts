@@ -80,3 +80,33 @@ describe('MailLogs page', () => {
     )
   })
 })
+
+it('coalesces recovery and mail hints, ignores stale loads and cancels pending work', async () => {
+  vi.useFakeTimers()
+  vi.clearAllMocks()
+  const page = { data: [record()], meta: { total: 1, page: 1, page_size: 25 } }
+  let finish!: (value: typeof page) => void
+  vi.mocked(listMail).mockResolvedValue(page).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const wrapper = mount(MailLogs)
+  try {
+    const [event, state] = vi.mocked(streamEvents).mock.calls[0]
+    await wrapper.findAll('input')[0].setValue('Bounce')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    finish({ ...page, data: [] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('a@gmail.com')
+    state('retrying')
+    state('live')
+    for (let i = 0; i < 50; i++) event({ topic: 'mail' })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(listMail).toHaveBeenCalledTimes(3)
+    expect(listMail).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'Bounce' }))
+    event({ topic: 'mail' })
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(listMail).toHaveBeenCalledTimes(3)
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -33,3 +33,9 @@ coverage/
 specs/
 docs/
 scratchpad/
+
+**/test-results/
+**/playwright-report/
+**/coverage/
+**/Dockerfile*
+.dockerignore

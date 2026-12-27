@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use iris_core::entity::{InboundRoute, RspamdResult};
-use iris_core::model::{Page, Pagination};
+use iris_core::model::{Page, Search};
 use iris_core::repo::{InboundRepository, NewInboundRoute, RspamdRepository};
 use iris_core::{DomainError, DomainResult};
 use serde_json::Value;
@@ -96,11 +96,14 @@ impl InboundRepository for PgInboundRepository {
         Ok(row_to_route(&r))
     }
     async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM inbound_routes WHERE id=$1")
+        let deleted = sqlx::query("DELETE FROM inbound_routes WHERE id=$1")
             .bind(id)
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
+        if deleted.rows_affected() == 0 {
+            return Err(DomainError::not_found("inbound route not found"));
+        }
         Ok(())
     }
     async fn route_for(&self, domain: &str) -> DomainResult<Option<InboundRoute>> {
@@ -167,21 +170,17 @@ impl RspamdRepository for PgRspamdRepository {
         .map_err(map_sqlx)?;
         Ok(())
     }
-    async fn list(&self, page: Pagination) -> DomainResult<Page<RspamdResult>> {
-        let p = page.clamped();
-        let total: i64 = sqlx::query("SELECT count(*) AS n FROM rspamd_filter_results")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-        let rows = sqlx::query(
-            "SELECT * FROM rspamd_filter_results ORDER BY occurred_at DESC LIMIT $1 OFFSET $2",
+    async fn search(&self, search: Search) -> DomainResult<Page<RspamdResult>> {
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT * FROM rspamd_filter_results",
+            &["message_id", "score::text", "action"],
+            Some("occurred_at"),
+            |_| {},
         )
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
+        .await?;
         Ok(Page {
             items: rows
                 .iter()
@@ -194,7 +193,7 @@ impl RspamdRepository for PgRspamdRepository {
                     occurred_at: r.get("occurred_at"),
                 })
                 .collect(),
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })

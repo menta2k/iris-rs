@@ -76,6 +76,34 @@ impl Pagination {
     }
 }
 
+/// A bounded page and optional literal substring. Repositories apply the
+/// substring to visible columns before counting and paging.
+#[derive(Debug, Clone)]
+pub struct Search {
+    page: Pagination,
+    query: Option<String>,
+}
+
+impl Search {
+    #[must_use]
+    pub fn new(page: Pagination, query: Option<String>) -> Self {
+        Self {
+            page: page.clamped(),
+            query: query.map(|q| q.trim().to_owned()).filter(|q| !q.is_empty()),
+        }
+    }
+
+    #[must_use]
+    pub fn page(&self) -> Pagination {
+        self.page
+    }
+
+    #[must_use]
+    pub fn query(&self) -> Option<&str> {
+        self.query.as_deref()
+    }
+}
+
 /// A paginated result envelope used by list use cases.
 #[derive(Debug, Clone)]
 pub struct Page<T> {
@@ -135,6 +163,19 @@ mod tests {
         };
         assert_eq!(first.offset(), 0);
         assert_eq!(first.limit(), 25);
+    }
+
+    #[test]
+    fn search_clamps_and_preserves_literal_substrings() {
+        let request = Pagination {
+            page: 0,
+            page_size: u32::MAX,
+        };
+        let search = Search::new(request, Some("  Ab%_  ".into()));
+        assert_eq!(search.page().page, 1);
+        assert_eq!(search.page().page_size, Pagination::MAX_PAGE_SIZE);
+        assert_eq!(search.query(), Some("Ab%_"));
+        assert_eq!(Search::new(request, Some("  ".into())).query(), None);
     }
 
     #[test]

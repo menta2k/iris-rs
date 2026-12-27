@@ -4,15 +4,16 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use iris_core::model::Pagination;
 use iris_core::repo::NewInboundRoute;
 use iris_core::{DomainError, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::pagination::AdminQuery;
 use crate::state::AppState;
 
 fn id(s: &str) -> Result<Uuid, DomainError> {
@@ -133,30 +134,27 @@ pub async fn delete_route(
     Path(pid): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::WebhookWrite)?;
-    s.services()?.inbound.delete(id(&pid)?).await?;
+    let svc = s.services()?;
+    svc.inbound.delete(id(&pid)?).await?;
+    record_action(
+        svc,
+        &u,
+        "inbound_route.delete",
+        ("inbound_route", pid),
+        true,
+        json!({}),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Debug, Default, Deserialize)]
-pub struct PageQ {
-    pub page: Option<u32>,
-    pub page_size: Option<u32>,
 }
 
 pub async fn list_rspamd(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<PageQ>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::RspamdRead)?;
-    let page = s
-        .services()?
-        .rspamd
-        .list(Pagination {
-            page: q.page.unwrap_or(1),
-            page_size: q.page_size.unwrap_or(50),
-        })
-        .await?;
+    let page = s.services()?.rspamd.search(q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "message_id": r.message_id, "score": r.score, "action": r.action,

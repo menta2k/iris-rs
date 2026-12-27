@@ -1,5 +1,28 @@
 # Release notes
 
+## Unreleased admin changes (spec 020)
+
+- Admin lists now search all matching records and show filtered totals. Searches
+  treat `%` and `_` literally. Audit details and raw messages stay outside search.
+- Users can change their own passwords. Administrators can replace roles, reset
+  passwords and rotate mailbox and injection credentials. Check the
+  [authorization guide](authorization.md#admin-permissions) for validation and grants.
+- Seeding blueprints, changing DKIM signing and removing inbound routes update
+  stored configuration. Review the preview and apply separately. Event processor
+  tests report unavailability while the integration is disabled.
+- Probe details show escaped content and event history. DMARC reports include
+  source records and global domain counts. Monitor thresholds must be a JSON
+  object. Saving settings and sending a test to enabled channels are separate actions.
+- Live mail requires `mail:read`. It refreshes the current page on reconnect.
+  Manual filtering remains available if live access fails.
+
+Deploy the API first and then the UI. Check existing monitor thresholds for
+non-object values and update clients that send null or blank credentials.
+No schema migration is required. To roll back, restore the previous UI first.
+Before reverting the API, block `/api/v1/events/stream` at the proxy or restrict
+it to mail readers because the older API accepted any session. Rolling back
+binaries leaves saved settings, role changes and rotated credentials in place.
+
 ## Unreleased: policy simulator (spec 019)
 
 - **Tools → Policy Simulator** shows what KumoMTA would do with a message, and why: accepted

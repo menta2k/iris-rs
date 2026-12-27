@@ -61,7 +61,10 @@ impl FeedbackRepository for FakeFeedback {
     async fn verify_loop(&self, _: Uuid) -> DomainResult<FeedbackLoop> {
         Err(DomainError::internal("x"))
     }
-    async fn list_reports(&self, _: Pagination) -> DomainResult<Page<FeedbackReport>> {
+    async fn search_reports(
+        &self,
+        _: iris_core::model::Search,
+    ) -> DomainResult<Page<FeedbackReport>> {
         Err(DomainError::internal("x"))
     }
     async fn record_report(&self, r: NewFeedbackReport) -> DomainResult<()> {
@@ -84,7 +87,7 @@ impl DmarcRepository for FakeDmarc {
         self.stored.lock().unwrap().push(report.clone());
         Ok(())
     }
-    async fn list_reports(&self, _: Pagination) -> DomainResult<Page<DmarcReport>> {
+    async fn search_reports(&self, _: iris_core::model::Search) -> DomainResult<Page<DmarcReport>> {
         Err(DomainError::internal("x"))
     }
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>> {

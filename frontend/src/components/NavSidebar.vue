@@ -134,7 +134,7 @@ const allGroups: NavGroup[] = [
     items: [
       { label: 'Injection API', to: '/security/injection', permission: 'injection:read' },
       { label: 'Users', to: '/security/users', permission: 'user:read' },
-      { label: 'MFA & Permissions', to: '/security/mfa' },
+      { label: 'Password, MFA & Permissions', to: '/security/mfa' },
       { label: 'Audit Log', to: '/security/audit', permission: 'audit:read' },
     ],
   },

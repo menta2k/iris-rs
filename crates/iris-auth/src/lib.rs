@@ -9,4 +9,4 @@ pub mod usecase;
 
 pub use password::{hash_password, verify_password};
 pub use session::{issue, verify as verify_session, SessionClaims};
-pub use usecase::{AuthService, CurrentUserView, LoginResult, MfaEnrollment};
+pub use usecase::{validate_password, AuthService, CurrentUserView, LoginResult, MfaEnrollment};

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use iris_core::entity::{InboundRoute, RspamdResult};
-use iris_core::model::{Page, Pagination};
+use iris_core::model::Page;
 use iris_core::{DomainError, DomainResult, InboundRepository, NewInboundRoute, RspamdRepository};
 use iris_workers::RspamdIngestor;
 use serde_json::{json, Value};
@@ -30,7 +30,7 @@ impl RspamdRepository for FakeRspamd {
             .push((message_id.to_string(), score, action.to_string()));
         Ok(())
     }
-    async fn list(&self, _: Pagination) -> DomainResult<Page<RspamdResult>> {
+    async fn search(&self, _: iris_core::model::Search) -> DomainResult<Page<RspamdResult>> {
         Err(DomainError::internal("unused"))
     }
 }

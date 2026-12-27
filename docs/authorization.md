@@ -5,7 +5,9 @@
 - **Password login** (`POST /api/v1/auth/login`): Argon2id-verified. If MFA is
   enrolled, returns `mfa_required`; complete with `POST /auth/mfa/verify`.
 - **Sessions** are signed + stateless (HMAC). The token is a bearer credential;
-  the server validates the signature and loads the user's permissions per request.
+  the server validates the token and checks its permission claims on each request.
+  Existing sessions retain those claims until expiry. Sign in again after a role
+  change. The admin interface signs you out when you replace your own roles.
 - **Bootstrap**: on an empty DB, the first owner is seeded from
   `IRIS_BOOTSTRAP_ADMIN_EMAIL` / `IRIS_BOOTSTRAP_ADMIN_PASSWORD`.
 - **MFA**: TOTP enroll/confirm/disable.
@@ -20,6 +22,30 @@ Fine-grained permissions (e.g. `vmta:write`, `mail:read`, `settings:write`,
 The injection listener (`POST /api/v1/inject`) is the one endpoint not behind a
 session: it authenticates a managed **injection credential** (GreenArrow-compatible)
 instead, rejecting invalid/disabled credentials with 401.
+
+## Admin permissions
+
+| Operation | Required grant |
+| --- | --- |
+| Change your own password | Signed-in session and current password |
+| List users and roles, view audit entries | `user:read` for users and roles, `audit:read` for audit |
+| Reset another password, replace roles or disable a user | `user:write` |
+| Manage mailbox or injection credentials | `monitoring:write` or `injection:write`, respectively |
+| Read probe content and events | `monitoring:read` |
+| Read mail logs, subscribe to live mail or inspect DMARC evidence | `mail:read` |
+| Read worker errors or spam results | `worker-logs:read` or `rspamd:read`, respectively |
+| Seed blueprints, toggle signing or delete inbound routes | `vmta:write`, `dkim:write` or `webhook:write`, respectively |
+| Read or update the system monitor | `settings:read` to read, `settings:write` to save or test channels |
+| Delete classifications or processors, test processors | `settings:write` |
+
+Role edits replace the full list. Unknown or repeated roles are rejected.
+At least one enabled owner must remain. Passwords for users require at least
+12 Unicode characters. Mailbox and injection credentials require a nonblank
+password at creation and rotation. These values are write-only.
+
+Live mail checks the session and grant when each subscription opens. An
+existing connection does not recheck claims for each message. Reconnect after
+signing in again to use updated permissions.
 
 ## Tools → Self Test
 

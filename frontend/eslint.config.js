@@ -6,7 +6,7 @@ import globals from 'globals'
 
 export default ts.config(
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**', '*.config.*', 'src/api/**'],
+    ignores: ['build/**', '**/*.min.js', 'test-results/**', 'playwright-report/**', 'dist/**', 'node_modules/**', 'coverage/**', '*.config.*', 'src/api/**'],
   },
   js.configs.recommended,
   ...ts.configs.recommended,

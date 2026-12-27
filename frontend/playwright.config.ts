@@ -15,5 +15,12 @@ export default defineConfig({
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', testIgnore: '**/admin-*.spec.ts', use: devices['Desktop Chrome'] },
+    {
+      name: 'admin-chromium',
+      testMatch: '**/admin-*.spec.ts',
+      use: { ...devices['Desktop Chrome'], trace: 'off', screenshot: 'off', video: 'off' },
+    },
+  ],
 })

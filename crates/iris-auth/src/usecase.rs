@@ -412,7 +412,7 @@ fn parse_id(s: &str) -> DomainResult<Uuid> {
 }
 
 /// Minimal password policy enforced at the boundary (spec security-by-default).
-fn validate_password(pw: &str) -> DomainResult<()> {
+pub fn validate_password(pw: &str) -> DomainResult<()> {
     if pw.chars().count() < 12 {
         return Err(DomainError::validation(
             "password must be at least 12 characters",
@@ -425,3 +425,15 @@ fn validate_password(pw: &str) -> DomainResult<()> {
 // users. Never matches a real password.
 const DUMMY_HASH: &str =
     "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$QWx3YXlzRmFpbHNUb01hdGNoVmFsdWVIZXJl";
+
+#[cfg(test)]
+mod tests {
+    use super::validate_password;
+
+    #[test]
+    fn user_password_minimum_counts_unicode_scalars_and_preserves_spaces() {
+        assert!(validate_password(&"🔑".repeat(11)).is_err());
+        assert!(validate_password(&"🔑".repeat(12)).is_ok());
+        assert!(validate_password(" 1234567890 ").is_ok());
+    }
+}

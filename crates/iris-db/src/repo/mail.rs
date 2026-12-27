@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use iris_core::entity::MailRecord;
-use iris_core::model::{Page, Pagination};
+use iris_core::model::{Page, Search};
 use iris_core::repo::{MailRecordFilter, MailRecordRepository, NewMailRecord};
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -102,44 +102,38 @@ impl MailRecordRepository for PgMailRepository {
         insert_mail(&self.pool, &rec, None).await
     }
 
-    async fn list(
+    async fn search(
         &self,
         filter: MailRecordFilter,
-        page: Pagination,
+        search: Search,
     ) -> DomainResult<Page<MailRecord>> {
-        let p = page.clamped();
-        // Null-coalesced filter binds keep the query static and injection-safe.
-        const WHERE: &str = "WHERE ($1::text IS NULL OR type = $1)
-             AND ($2::text IS NULL OR domain = $2)
-             AND ($3::text IS NULL OR recipient = $3)
-             AND ($4::text IS NULL OR classification = $4)";
-
-        let total: i64 = sqlx::query(&format!("SELECT count(*) AS n FROM mail_records {WHERE}"))
-            .bind(&filter.kind)
-            .bind(&filter.domain)
-            .bind(&filter.recipient)
-            .bind(&filter.classification)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-
-        let rows = sqlx::query(&format!(
-            "SELECT * FROM mail_records {WHERE} ORDER BY occurred_at DESC LIMIT $5 OFFSET $6"
-        ))
-        .bind(&filter.kind)
-        .bind(&filter.domain)
-        .bind(&filter.recipient)
-        .bind(&filter.classification)
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT * FROM mail_records",
+            &["recipient", "domain", "classification", "response"],
+            Some("occurred_at"),
+            |sql| {
+                for (column, value) in [
+                    ("type", &filter.kind),
+                    ("domain", &filter.domain),
+                    ("recipient", &filter.recipient),
+                    ("classification", &filter.classification),
+                ] {
+                    if let Some(value) = value {
+                        sql.push(" AND ")
+                            .push(column)
+                            .push(" = ")
+                            .push_bind(value.clone());
+                    }
+                }
+            },
+        )
+        .await?;
         Ok(Page {
             items: rows.iter().map(row_to_record).collect(),
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })

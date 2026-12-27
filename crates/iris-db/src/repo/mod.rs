@@ -1,5 +1,6 @@
 //! sqlx implementations of the `iris-core` repository traits.
 
+mod admin_search;
 mod alert_conditions;
 mod alerts;
 mod analytics;

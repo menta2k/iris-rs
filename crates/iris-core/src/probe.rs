@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::entity::{MonitoringAccount, ProbeEvent};
 use crate::error::DomainResult;
-use crate::model::{Page, Pagination};
+use crate::model::{Page, Pagination, Search};
 use crate::repo::NewMonitoringAccount;
 
 type Timestamp = chrono::DateTime<chrono::Utc>;
@@ -66,6 +66,14 @@ pub trait MonitoringRepository: Send + Sync {
         &self,
         account_id: Option<Uuid>,
         page: Pagination,
+    ) -> DomainResult<Page<MonitoringProbe>> {
+        self.search_probes(account_id, Search::new(page, None))
+            .await
+    }
+    async fn search_probes(
+        &self,
+        account_id: Option<Uuid>,
+        search: Search,
     ) -> DomainResult<Page<MonitoringProbe>>;
     async fn get_probe(&self, id: Uuid) -> DomainResult<MonitoringProbe>;
     async fn probe_raw(&self, id: Uuid) -> DomainResult<Option<String>>;

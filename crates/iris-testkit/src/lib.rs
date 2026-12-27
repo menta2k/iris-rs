@@ -24,6 +24,19 @@ pub fn base_database_url() -> String {
         .unwrap_or_else(|_| "postgres://iris:iris@localhost:5432/iris?sslmode=disable".into())
 }
 
+/// Local tests may skip storage when no database is configured.
+/// An explicit test URL (including CI) makes connectivity mandatory.
+pub async fn postgres_available() -> bool {
+    if std::env::var_os("IRIS_TEST_DATABASE_URL").is_some() {
+        return true; // TestDb::new fails loudly on a connection or migration error.
+    }
+    PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&base_database_url())
+        .await
+        .is_ok()
+}
+
 /// Base Redis URL for tests.
 #[must_use]
 pub fn test_redis_url() -> String {

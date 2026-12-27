@@ -66,6 +66,9 @@ export interface ResourceSpec {
   integration?: IntegrationName
   /** Permission required to create (hides the form if absent). */
   writePermission: string
+  credentials?: boolean
+  signing?: boolean
+  paged?: boolean
   /** Read-only resources render no create form. */
   readOnly?: boolean
   /**
@@ -277,6 +280,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     editable: true,
   },
   blueprints: {
+    action: { label: 'Seed defaults', busyLabel: 'Seeding…', path: '/blueprints/seed', permission: 'vmta:write' },
     title: 'Delivery Blueprints',
     description:
       'Base traffic-shaping limits for a receiving domain (the egress-path defaults a new/unknown IP starts from).',
@@ -336,6 +340,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   // US4 deliverability
   dkim: {
+    signing: true,
     title: 'DKIM Domains',
     description: 'Signing domains and selectors. Generate a key, then publish the TXT record.',
     path: '/dkim-domains',
@@ -378,6 +383,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     },
   },
   bounces: {
+    paged: true,
     title: 'Bounces',
     description: 'Recent bounces with recipient, classification and the receiver response.',
     path: '/bounces',
@@ -387,6 +393,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     readOnly: true,
   },
   dsn: {
+    paged: true,
     title: 'Bounce Actions (DSN)',
     description: 'Delivery status notifications generated for undeliverable mail.',
     path: '/dsn-messages',
@@ -396,6 +403,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     readOnly: true,
   },
   feedbackReports: {
+    paged: true,
     title: 'Feedback Reports',
     description: 'ARF complaint reports received from mailbox providers.',
     path: '/feedback-reports',
@@ -405,6 +413,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     readOnly: true,
   },
   dmarc: {
+    paged: true,
     title: 'DMARC Reports',
     description: 'Aggregate DMARC reports grouped by reporting organization and domain.',
     path: '/dmarc/reports',
@@ -415,6 +424,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   // US5 inbound
   inboundRoutes: {
+    deletable: true,
     title: 'Inbound Routes',
     description: 'Route inbound mail to a maildir, a forward smarthost or a webhook, with optional spam scanning.',
     path: '/inbound-routes',
@@ -486,6 +496,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     editable: true,
   },
   rspamd: {
+    paged: true,
     title: 'Rspamd Results',
     description: 'Spam-scan results for inbound mail: score and action per message.',
     path: '/rspamd-results',
@@ -496,6 +507,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   // US6 monitoring (password is write-only; never shown in the list)
   monitoringAccounts: {
+    credentials: true,
     title: 'Inbox Accounts',
     description: 'Seed mailbox accounts (IMAP/POP3) used to measure inbox placement.',
     path: '/monitoring/accounts',
@@ -516,7 +528,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
       { key: 'host', label: 'Host', type: 'text' },
       { key: 'port', label: 'Port (TLS; POP3 uses 995)', type: 'number', default: 993 },
       { key: 'username', label: 'Email address (also the user name)', type: 'text' },
-      { key: 'password', label: 'Password', type: 'password' },
+      { key: 'password', label: 'Password', type: 'password', required: true },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],
     writePermission: 'monitoring:write',
@@ -535,6 +547,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     },
   },
   monitoringProbes: {
+    paged: true,
     title: 'Inbox Probes',
     description: 'Probe messages sent to seed inboxes, with their inbox-vs-spam placement.',
     path: '/monitoring/probes',
@@ -563,6 +576,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   // US7 operations
   classifications: {
+    deletable: true,
     title: 'Subject Classifications',
     description: 'Match rules that classify message subjects, optionally using the LLM.',
     path: '/subject-classifications',
@@ -576,6 +590,8 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     writePermission: 'settings:write',
   },
   eventProcessors: {
+    deletable: true,
+    rowAction: { label: 'Test', suffix: 'test', permission: 'settings:write' },
     title: 'Event Processors',
     description:
       'Outbound event drivers (redis / webhook / greenarrow) and their endpoints. Nothing sends events to them yet.',
@@ -631,6 +647,8 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   // US8 injection (password is write-only; never shown)
   injectionCredentials: {
+    deletable: true,
+    credentials: true,
     title: 'Injection API Credentials',
     description: 'GreenArrow-compatible credentials for the injection listener, with recipient caps.',
     path: '/injection-credentials',
@@ -638,7 +656,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     fields: [
       { key: 'name', label: 'Name', type: 'text', required: true },
       { key: 'username', label: 'Username', type: 'text' },
-      { key: 'password', label: 'Password', type: 'password' },
+      { key: 'password', label: 'Password', type: 'password', required: true },
       { key: 'max_recipients', label: 'Max recipients', type: 'number', default: 1000 },
     ],
     writePermission: 'injection:write',

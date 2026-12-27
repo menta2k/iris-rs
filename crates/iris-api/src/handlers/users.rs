@@ -3,34 +3,17 @@
 
 use axum::extract::{Path, Query, State};
 use axum::Json;
-use iris_auth::hash_password;
+use iris_auth::{hash_password, validate_password};
 use iris_core::repo::{NewAuditEntry, NewUser, UserUpdate};
-use iris_core::{role, DomainError, Pagination, Permission};
+use iris_core::{DomainError, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::pagination::AdminQuery;
 use crate::state::AppState;
-
-#[derive(Debug, Deserialize)]
-pub struct PageQuery {
-    #[serde(default)]
-    pub page: Option<u32>,
-    #[serde(default)]
-    pub page_size: Option<u32>,
-}
-
-impl PageQuery {
-    pub fn pagination(&self) -> Pagination {
-        Pagination {
-            page: self.page.unwrap_or(1),
-            page_size: self.page_size.unwrap_or(50),
-        }
-        .clamped()
-    }
-}
 
 #[derive(Debug, Deserialize)]
 pub struct CreateUserBody {
@@ -73,10 +56,10 @@ fn user_json(u: &iris_core::UserRecord) -> Value {
 pub async fn list_users(
     State(state): State<AppState>,
     user: AuthUser,
-    Query(q): Query<PageQuery>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     user.require(Permission::UserRead)?;
-    let page = state.services()?.users.list(q.pagination()).await?;
+    let page = state.services()?.users.search(q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(user_json).collect::<Vec<_>>(),
         "meta": { "total": page.total, "page": page.page, "page_size": page.page_size },
@@ -90,6 +73,7 @@ pub async fn create_user(
 ) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
     user.require(Permission::UserWrite)?;
     let svc = state.services()?;
+    validate_password(&body.password)?;
     let hash = hash_password(&body.password)?;
     let created = svc
         .users
@@ -124,27 +108,7 @@ pub async fn update_user(
     let svc = state.services()?;
     let id = Uuid::parse_str(&id).map_err(|_| DomainError::validation("invalid user id"))?;
 
-    let target = svc
-        .users
-        .get(id)
-        .await?
-        .ok_or_else(|| DomainError::not_found("user not found"))?;
-
-    // Last-owner safety: block disabling or de-owning the final enabled owner.
-    let is_owner = target.roles.iter().any(|r| r == role::OWNER);
-    if is_owner && target.enabled {
-        let losing_owner = body.enabled == Some(false)
-            || body
-                .roles
-                .as_ref()
-                .is_some_and(|rs| !rs.iter().any(|r| r == role::OWNER));
-        if losing_owner && svc.users.count_enabled_with_role(role::OWNER).await? <= 1 {
-            return Err(
-                DomainError::conflict("cannot disable or demote the last enabled owner").into(),
-            );
-        }
-    }
-
+    // Role validation and last-owner protection run in the update transaction.
     let updated = svc
         .users
         .update(
@@ -177,6 +141,7 @@ pub async fn reset_password(
     user.require(Permission::UserWrite)?;
     let svc = state.services()?;
     let id = Uuid::parse_str(&id).map_err(|_| DomainError::validation("invalid user id"))?;
+    validate_password(&body.new_password)?;
     let hash = hash_password(&body.new_password)?;
     svc.users.set_password_hash(id, &hash).await?;
     audit(

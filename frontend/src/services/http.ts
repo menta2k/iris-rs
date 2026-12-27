@@ -35,6 +35,7 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions {
+  signal?: AbortSignal
   method?: HttpMethod
   /** A file is sent as it is, anything else as JSON. */
   body?: unknown
@@ -56,6 +57,7 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
   }
 
   return fetch(`${BASE}${path}`, {
+    signal: options.signal,
     method,
     headers,
     body: file ? body : body !== undefined ? JSON.stringify(body) : undefined,

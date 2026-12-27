@@ -15,6 +15,28 @@ use serde_json::{json, Value};
 const DEFAULT_PAGE_SIZE: u32 = 25;
 const MAX_PAGE_SIZE: u32 = 200;
 
+/// Database-backed lists keep their historical default of 50 rows.
+#[derive(Debug, Default, Deserialize)]
+pub struct AdminQuery {
+    pub page: Option<u32>,
+    pub page_size: Option<u32>,
+    pub q: Option<String>,
+}
+
+impl AdminQuery {
+    #[must_use]
+    pub fn search(self) -> iris_core::model::Search {
+        let defaults = iris_core::Pagination::default();
+        iris_core::model::Search::new(
+            iris_core::Pagination {
+                page: self.page.unwrap_or(defaults.page),
+                page_size: self.page_size.unwrap_or(defaults.page_size),
+            },
+            self.q,
+        )
+    }
+}
+
 /// Query string for a paginated, searchable list: `?page=&page_size=&q=`.
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {

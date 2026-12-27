@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import Pager from '../../components/Pager.vue'
+import { usePagedList } from '../../composables/usePagedList'
 import { onMounted, onUnmounted, ref } from 'vue'
 import {
   getProcessing,
   listWorkerErrors,
   type Processing,
-  type WorkerError,
   type WorkerStatus,
 } from '../../services/observe'
 import { ApiError } from '../../services/http'
@@ -13,7 +14,7 @@ import PageHeader from '../../components/PageHeader.vue'
 const REFRESH_MS = 10_000
 
 const processing = ref<Processing | null>(null)
-const errors = ref<WorkerError[]>([])
+const {rows:errors, query, page, pageSize, total, loading, error, refresh:loadErrors} = usePagedList(listWorkerErrors)
 const problem = ref('')
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -24,9 +25,9 @@ function messageOf(e: unknown): string {
 
 async function refresh(): Promise<void> {
   try {
-    const [status, log] = await Promise.all([getProcessing(), listWorkerErrors()])
+    if (!loading.value) void loadErrors()
+    const status = await getProcessing()
     processing.value = status.data
-    errors.value = log.data
     problem.value = ''
   } catch (e: unknown) {
     problem.value = messageOf(e)
@@ -146,6 +147,10 @@ onUnmounted(() => clearInterval(timer))
     </template>
 
     <h3>Errors</h3>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <input v-model="query" type="search" placeholder="Search worker errors…" />
+    <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
+
     <div class="card table-card" data-table="errors">
       <table>
         <thead>
@@ -161,7 +166,7 @@ onUnmounted(() => clearInterval(timer))
             <td>{{ r.worker }}</td>
             <td>{{ r.error }}</td>
           </tr>
-          <tr v-if="errors.length === 0">
+          <tr v-if="!error && !loading && errors.length === 0">
             <td colspan="3" class="empty">No errors recorded.</td>
           </tr>
         </tbody>
