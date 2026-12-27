@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod observe;
 pub mod operations;
 pub mod outbound;
+pub mod queues;
 pub mod rbl;
 pub mod retention;
 pub mod self_test;

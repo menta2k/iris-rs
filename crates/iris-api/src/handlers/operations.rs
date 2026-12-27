@@ -1,4 +1,4 @@
-//! Operations endpoints (US7): dashboard, queues + service control, global
+//! Operations endpoints (US7): dashboard, global
 //! settings, subject classifications, event processors (+test), retention
 //! (+run), system monitor (+test), and the sender diagnosis.
 
@@ -7,7 +7,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use iris_core::entity::{GlobalSettings, MonitorSettings};
 use iris_core::{is_valid_domain, DomainError, Permission};
-use iris_mta::MtaCommand;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -48,36 +47,6 @@ pub async fn dashboard_stats(
     u.require(Permission::DashboardRead)?;
     let stats = s.services()?.dashboard.stats().await?;
     Ok(Json(json!({ "data": stats })))
-}
-
-// ---- Queues + service control ----
-
-pub async fn list_queues(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::QueueRead)?;
-    let queues = s.services()?.mta.list_queues().await?;
-    Ok(Json(json!({ "data": queues })))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct QueueAction {
-    pub action: String, // suspend | resume | bounce
-    pub queue: String,
-}
-
-pub async fn queue_action(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<QueueAction>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::QueueControl)?;
-    let cmd = match b.action.as_str() {
-        "suspend" => MtaCommand::SuspendQueue(b.queue),
-        "resume" => MtaCommand::ResumeQueue(b.queue),
-        "bounce" => MtaCommand::BounceQueue(b.queue),
-        other => return Err(DomainError::validation(format!("unknown action: {other}")).into()),
-    };
-    let summary = s.services()?.mta.execute(cmd).await?;
-    Ok(Json(json!({ "data": { "summary": summary } })))
 }
 
 // ---- Global settings ----

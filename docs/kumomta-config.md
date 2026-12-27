@@ -94,6 +94,28 @@ reception, every failed attempt with the answer of the other server, and requeue
 API: `GET /messages?recipient=…` and `GET /messages/{id}` with `mail:read`,
 `GET /messages/storage-estimate` with `settings:read`.
 
+## Queues
+
+**Operations → Queues** needs `queue:read`, actions need `queue:control`. Every node
+reports the queues of its own KumoMTA every 20 seconds and carries out actions within
+about a second. If a node does not answer, the page says how old its numbers are.
+
+- **Suspend** holds the mail of a queue until you resume it or for up to a year. New mail
+  is accepted and waits. Iris stores the suspension and restores it a few seconds after a
+  restart of KumoMTA; in these seconds some mail can go out. A node that does not answer
+  follows as soon as it does. When a suspension ends, waiting mail is tried at once.
+- **Retry now** makes all waiting messages of the queue due. For a queue without a pool it
+  includes the queues that pools have for the domain, because KumoMTA cannot tell them
+  apart here.
+- **Bounce** returns what is waiting now as failed. It cannot be undone. Mail that arrives
+  later is not affected. A node that does not answer within 10 seconds does not do it later.
+- **Oldest** and **Next attempt** come from up to 100 messages of the 50 largest queues of
+  each node; there can be older ones.
+- **Why mail is waiting** needs [message details](#message-details).
+
+Suspensions made with KumoMTA's own tools are shown and left alone. **Resume** ends those
+that were made for exactly this queue.
+
 ## Provider statistics
 
 **Overview → Providers** counts mail per hour, mailbox provider and sending VMTA. One node

@@ -18,6 +18,7 @@ mod monitoring;
 mod notifications;
 mod operations;
 mod outbound;
+mod queues;
 mod retention;
 mod role;
 mod suppression;
@@ -49,6 +50,7 @@ pub use operations::{
     PgMonitorRepository,
 };
 pub use outbound::PgOutboundRepository;
+pub use queues::PgQueueRepository;
 pub use retention::PgRetentionRepository;
 pub use role::PgRoleRepository;
 pub use suppression::PgSuppressionRepository;

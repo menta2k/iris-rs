@@ -68,6 +68,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/monitoring/accounts', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'monitoringAccounts' } },
   { path: '/monitoring/probes', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'monitoringProbes' } },
   // US7 operations
+  { path: '/operations/queues', component: () => import('../pages/operations/Queues.vue') },
   { path: '/operations/console', component: () => import('../pages/operations/Operations.vue') },
   { path: '/operations/classifications', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'classifications' } },
   { path: '/operations/event-processors', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'eventProcessors' } },

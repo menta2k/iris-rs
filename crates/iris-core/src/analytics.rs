@@ -304,6 +304,8 @@ pub fn normalize_response(response: &str) -> String {
             return word.to_string();
         };
         word.replacen(inner, varying, 1)
+            .replace("<<", "<")
+            .replace(">>", ">")
     });
     let text = words.collect::<Vec<_>>().join(" ");
     text.chars().take(MAX_REASON_CHARS).collect()
@@ -423,7 +425,7 @@ mod tests {
             (
                 "550 5.1.1 <anna@x.com>: user unknown",
                 "550 5.1.1 <bob@x.com>: user unknown",
-                "550 5.1.1 <<address>>: user unknown",
+                "550 5.1.1 <address>: user unknown",
             ),
             (
                 "421 4.7.0 [192.0.2.1] try again d2e1a72fcca58-7aa7 - gsmtp",

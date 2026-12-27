@@ -121,7 +121,7 @@ utoipa = { version = "5", features = ["axum_extras", "chrono", "uuid"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
 
 # Misc
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v1", "v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
 time = "0.3"

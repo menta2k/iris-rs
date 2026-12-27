@@ -28,6 +28,8 @@ pub struct Services {
     pub mail: Arc<dyn MailRecordRepository>,
     pub messages: Arc<dyn MessageRepository>,
     pub analytics: Arc<dyn iris_core::AnalyticsRepository>,
+    /// Queues of all nodes (spec 014).
+    pub queues: Arc<dyn iris_core::QueueRepository>,
     /// Finds the message that a complaint is about. `None` without signed addresses.
     pub verp_key: Option<VerpKey>,
     /// Stores an event together with the suppression it causes (spec 009).

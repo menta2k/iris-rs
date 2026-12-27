@@ -1994,6 +1994,7 @@ dependencies = [
  "iris-redis",
  "iris-secrets",
  "iris-testkit",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",
@@ -2040,6 +2041,7 @@ name = "iris-mta"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "iris-core",
  "lettre",
  "reqwest",

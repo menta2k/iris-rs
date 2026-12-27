@@ -174,6 +174,7 @@ impl Harness {
             mail,
             messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
             analytics: Arc::new(iris_db::PgAnalyticsRepository::new(pool.clone())),
+            queues: Arc::new(iris_db::PgQueueRepository::new(pool.clone())),
             verp_key: Some(iris_core::VerpKey::new(VERP_SECRET, 16)),
             ingest,
             worker_errors,

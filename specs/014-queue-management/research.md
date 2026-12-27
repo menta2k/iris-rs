@@ -9,3 +9,5 @@ Measured on kumod 2026.12.14.
 - **D5 Age.** `inspect-sched-q` samples messages with `due`, but no creation time. Message ids are time-based UUIDs, so the time is in the id. It is the oldest of up to 100 sampled messages and shown as "at least".
 - **D6 Growth.** One history row per queue every 5 minutes, kept for 24 hours, for queues with mail.
 - **D7 Last error.** From `mail_events` (012). kumod does not report it otherwise.
+- **D8 Exact names.** Suspend and bounce accept `queue_names`, which match exactly and win over `domain`, `tenant` and `campaign`. Without them, an action on the queue `example.com` (mail without a pool) also hit `pool@example.com` of every pool, which is what Iris did until now. Rebind ignores `queue_names`, so a retry of a queue without a pool includes the pools' queues of that domain; nothing is lost by that. `GET` of the suspensions does not show `queue_names`, so Iris writes its own id and the queue into the reason.
+- **D9 After a suspension.** Held messages wait for their next regular attempt, which can be 20 minutes or more away. Iris therefore retries them when it ends a suspension.

@@ -152,7 +152,7 @@ async fn numbers_equal_what_was_recorded() {
         .unwrap();
     let got: Vec<_> = reasons.iter().map(|r| (r.kind, r.count)).collect();
     assert_eq!(got, [("expired", 3), ("deferred", 2), ("bounced", 1)]);
-    assert_eq!(reasons[0].response, "550 5.1.1 <<address>> unknown");
+    assert_eq!(reasons[0].response, "550 5.1.1 <address> unknown");
     assert_eq!(
         env.repo
             .reasons(now - Duration::hours(1), &only)

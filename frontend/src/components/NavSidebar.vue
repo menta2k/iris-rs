@@ -106,6 +106,7 @@ const allGroups: NavGroup[] = [
     title: 'Operations',
     icon: 'operations',
     items: [
+      { label: 'Queues', to: '/operations/queues', permission: 'queue:read' },
       { label: 'Operations Console', to: '/operations/console', permission: 'settings:read' },
       { label: 'Cluster Health', to: '/operations/cluster', permission: 'cluster:read' },
       { label: 'Subject Classifications', to: '/operations/classifications', permission: 'settings:read' },

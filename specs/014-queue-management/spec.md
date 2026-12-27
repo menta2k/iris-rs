@@ -91,4 +91,4 @@ After a receiver fixed its problem, the operator retries a queue at once, on all
 ## Assumptions
 
 - KumoMTA's administration interface listens on each node's own address only; therefore each node's Iris acts for its kumod.
-- A suspension by queue covers all campaigns of the same pool and domain if the name has no campaign, as today.
+- An action is for exactly the queue that is shown (research D8). The one exception is a retry of a queue without a pool.

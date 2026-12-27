@@ -20,6 +20,7 @@ pub mod notify;
 pub mod permission;
 pub mod probe;
 pub mod provider;
+pub mod queue;
 pub mod repo;
 pub mod retention;
 pub mod snapshot;
@@ -71,6 +72,7 @@ pub use notify::{Destination, Notification, Notifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
 pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
 pub use provider::Provider;
+pub use queue::{NodeQueueRepository, QueueName, QueueRepository};
 pub use repo::{
     AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository, ClassificationRepository,
     ConfigStateRepository, DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,

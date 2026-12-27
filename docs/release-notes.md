@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased: queue management (spec 014)
+
+- **Operations → Queues** shows what is waiting on all nodes, how it changed in the last
+  hour, the oldest message, the next attempt and why mail is waiting. Queues can be
+  suspended, retried or bounced there, on all nodes or one. See
+  [kumomta-config.md](./kumomta-config.md#queues). The console links to it.
+- **Suspended queues started again by themselves after 5 minutes.** They now stay
+  suspended until you resume them or for the time you choose, also after a restart of
+  KumoMTA.
+- **Bouncing a queue went on for 5 minutes** and also bounced mail that arrived in that
+  time. It now bounces only what is waiting.
+- **An action on the queue of a domain without a pool also hit the queues of all pools
+  for that domain.** It is now for the shown queue only.
+- Every action on a queue is in the audit log, with the result of each node.
+- `GET /queues` lists all nodes from the database, in pages. `name` and `messages` are as
+  before; `status` can now also be `partly_suspended`. The total is in `meta.messages`.
+- In a cluster, nodes that are not updated yet are missing on the page and do not follow
+  actions.
+
 ## Unreleased: provider analytics (spec 013)
 
 - **Overview → Providers** shows delivery, bounce, deferral and complaint rates per

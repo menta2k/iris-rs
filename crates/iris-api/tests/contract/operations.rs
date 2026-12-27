@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::support::Harness;
 
 #[tokio::test]
-async fn dashboard_and_queues() {
+async fn dashboard_numbers() {
     let Some(h) = Harness::setup().await else {
         return;
     };
@@ -43,26 +43,6 @@ async fn dashboard_and_queues() {
         );
     }
     assert!(body["data"]["avg_size_bytes"].is_number());
-
-    let (status, body) = h.request("GET", "/api/v1/queues", Some(&t), None).await;
-    assert_eq!(status, 200);
-    assert!(body["data"].is_array());
-
-    let (status, body) = h
-        .request(
-            "POST",
-            "/api/v1/queues/action",
-            Some(&t),
-            Some(json!({
-                "action": "suspend", "queue": "default"
-            })),
-        )
-        .await;
-    assert_eq!(status, 200, "{body}");
-    assert!(body["data"]["summary"]
-        .as_str()
-        .unwrap()
-        .contains("default"));
 }
 
 #[tokio::test]

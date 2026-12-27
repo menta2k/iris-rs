@@ -47,6 +47,7 @@ describe('NavSidebar permission gating', () => {
     expect(text).not.toContain('Self Test') // tools:read missing → Tools hidden
     expect(text).not.toContain('Config History') // vmta:read missing
     expect(text).not.toContain('Message Search') // mail:read missing
+    expect(text).not.toContain('Queues') // queue:read missing
   })
 
   it('shows everything for an owner (wildcard)', () => {

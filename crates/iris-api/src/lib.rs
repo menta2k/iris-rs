@@ -270,8 +270,9 @@ pub fn build_router(state: AppState) -> Router {
             "/dashboard/stats",
             get(handlers::operations::dashboard_stats),
         )
-        .route("/queues", get(handlers::operations::list_queues))
-        .route("/queues/action", post(handlers::operations::queue_action))
+        .route("/queues", get(handlers::queues::list))
+        .route("/queues/action", post(handlers::queues::action))
+        .route("/queues/:name/errors", get(handlers::queues::errors))
         .route(
             "/service/restart",
             post(handlers::kumo_config::restart_service),

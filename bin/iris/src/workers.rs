@@ -53,6 +53,21 @@ pub fn status_node_id(cfg: &Config) -> String {
     }
 }
 
+/// Every node looks after its own KumoMTA, whoever is the leader.
+pub fn spawn_queues(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    repo: Arc<dyn iris_core::NodeQueueRepository>,
+    mta: Arc<dyn iris_mta::MtaAdapter>,
+) {
+    let node_id = status_node_id(cfg);
+    let job = iris_workers::QueueJob::new(repo, mta, node_id.clone());
+    supervisor.spawn(Arc::new(LeaderOnly::new(
+        Arc::new(job),
+        Arc::new(iris_cluster::PermanentLeader::new(node_id)),
+    )));
+}
+
 /// Each source has its own connection because its reads block.
 fn source(cfg: &Config, stream: &str) -> StreamSource {
     StreamSource::new(redis::handle(cfg), stream, STREAM_GROUP, consumer_name(cfg))

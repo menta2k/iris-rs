@@ -10,12 +10,14 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use iris_core::{DomainResult, RenderedPolicy};
+use uuid::Uuid;
 
 mod admin;
 mod compose;
 mod live;
 mod metrics;
 mod submit;
+pub use admin::{ActiveSuspension, QueueSample};
 pub use compose::{text_message, TextMessage};
 pub use live::{Hook, LiveKumoMta};
 pub use submit::{
@@ -48,9 +50,21 @@ pub struct QueueInfo {
 /// A queue/service control command the MTA can execute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MtaCommand {
-    SuspendQueue(String),
+    /// Replaces an earlier one for the same queue. `secs`: `None` until resumed. `id` is
+    /// Iris' own.
+    SuspendQueue {
+        queue: String,
+        id: Uuid,
+        secs: Option<u64>,
+    },
+    /// By KumoMTA's id.
+    CancelSuspension(String),
+    /// Cancels all suspensions for exactly this queue, whoever made them.
     ResumeQueue(String),
+    /// Bounces what is waiting now.
     BounceQueue(String),
+    /// Makes all waiting messages due.
+    RetryQueue(String),
     ReloadService,
     RestartService,
 }
@@ -72,6 +86,16 @@ pub trait MtaAdapter: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// Looks at up to `limit` messages. `None` if there is no such queue.
+    async fn inspect_queue(&self, _queue: &str, _limit: u32) -> DomainResult<Option<QueueSample>> {
+        Ok(None)
+    }
+
+    /// The suspensions of queues that are in force.
+    async fn suspensions(&self) -> DomainResult<Vec<ActiveSuspension>> {
+        Ok(Vec::new())
+    }
+
     /// Execute a queue/service control command. Returns a human-readable summary.
     async fn execute(&self, command: MtaCommand) -> DomainResult<String>;
 }
@@ -83,6 +107,7 @@ pub struct StubMta {
     config_path: String,
     has_restart_hook: bool,
     last: Mutex<Option<(RenderedPolicy, bool)>>,
+    suspensions: Mutex<Vec<ActiveSuspension>>,
 }
 
 impl StubMta {
@@ -92,6 +117,7 @@ impl StubMta {
             config_path: config_path.into(),
             has_restart_hook,
             last: Mutex::new(None),
+            suspensions: Mutex::default(),
         }
     }
 
@@ -132,10 +158,33 @@ impl MtaAdapter for StubMta {
         })
     }
 
+    async fn suspensions(&self) -> DomainResult<Vec<ActiveSuspension>> {
+        Ok(self.suspensions.lock().expect("stub mutex").clone())
+    }
+
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
+        let keep = |keep: &dyn Fn(&ActiveSuspension) -> bool| {
+            self.suspensions.lock().expect("stub mutex").retain(keep);
+        };
         let summary = match command {
-            MtaCommand::SuspendQueue(q) => format!("stub: suspended queue {q}"),
-            MtaCommand::ResumeQueue(q) => format!("stub: resumed queue {q}"),
+            MtaCommand::SuspendQueue { queue, id, .. } => {
+                keep(&|s| !s.is_for(&queue));
+                let suspension = ActiveSuspension::of_iris(id.to_string(), id, &queue);
+                self.suspensions
+                    .lock()
+                    .expect("stub mutex")
+                    .push(suspension);
+                format!("stub: suspended queue {queue}")
+            }
+            MtaCommand::CancelSuspension(id) => {
+                keep(&|s| s.id != id);
+                "stub: cancelled a suspension".to_string()
+            }
+            MtaCommand::ResumeQueue(q) => {
+                keep(&|s| !s.is_for(&q));
+                format!("stub: resumed queue {q}")
+            }
+            MtaCommand::RetryQueue(q) => format!("stub: retried queue {q}"),
             MtaCommand::BounceQueue(q) => format!("stub: bounced queue {q}"),
             MtaCommand::ReloadService => "stub: reloaded service".to_string(),
             MtaCommand::RestartService => "stub: restarted service".to_string(),
