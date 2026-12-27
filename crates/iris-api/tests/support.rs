@@ -50,6 +50,8 @@ pub struct Harness {
     pub db: TestDb,
     pub app: Router,
     pub auth: Arc<AuthService>,
+    /// Without records at first.
+    pub dns: Arc<iris_testkit::FakeDns>,
     streams: Arc<std::sync::Mutex<StreamsResult>>,
 }
 
@@ -164,7 +166,17 @@ impl Harness {
         let injection = Arc::new(PgInjectionRepository::new(pool.clone()));
 
         let streams = Arc::new(std::sync::Mutex::new(Ok(Vec::new())));
+        let domain_health = Arc::new(iris_db::PgDomainHealthRepository::new(pool.clone()));
+        let dns = Arc::new(iris_testkit::FakeDns::default());
         let mut services = Services {
+            dkim_rotations: Arc::new(iris_db::PgDkimRotationRepository::new(pool.clone())),
+            domain_checker: Arc::new(iris_workers::DomainChecker::new(
+                dkim.clone(),
+                outbound.clone(),
+                domain_health.clone(),
+                dns.clone(),
+            )),
+            domain_health,
             auth: auth.clone(),
             users,
             roles,
@@ -240,6 +252,7 @@ impl Harness {
             db,
             app,
             auth,
+            dns,
             streams,
         })
     }

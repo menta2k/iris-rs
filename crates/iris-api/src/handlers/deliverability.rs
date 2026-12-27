@@ -5,14 +5,17 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use iris_core::dkim_rotation::{dkim_record_value, is_valid_selector};
 use iris_core::model::Pagination;
 use iris_core::repo::NewDkimDomain;
-use iris_core::{DomainError, Permission};
+use iris_core::{is_valid_domain, DomainError, Permission};
 use iris_secrets::generate_dkim_key;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::domains::rotation_json;
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -48,11 +51,13 @@ fn default_selector() -> String {
 
 pub async fn list_dkim(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DkimRead)?;
-    let items = s.services()?.dkim.list().await?;
+    let svc = s.services()?;
+    let (items, rotations) = (svc.dkim.list().await?, svc.dkim_rotations.list().await?);
     Ok(Json(json!({ "data": items.iter().map(|d| json!({
         "id": d.id, "domain": d.domain, "selector": d.selector,
         "public_key": d.public_key, "enabled": d.enabled,
-        "txt_record": format!("v=DKIM1; k=rsa; p={}", d.public_key),
+        "txt_record": dkim_record_value(&d.public_key),
+        "rotation": rotations.iter().find(|r| r.domain_id == d.id).map(rotation_json),
     })).collect::<Vec<_>>() })))
 }
 
@@ -63,6 +68,13 @@ pub async fn create_dkim(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::DkimWrite)?;
     let svc = s.services()?;
+    // Both become part of a file name.
+    if !is_valid_domain(&b.domain) {
+        return Err(DomainError::validation("the domain is not valid").into());
+    }
+    if !is_valid_selector(&b.selector) {
+        return Err(DomainError::validation("the selector is not valid").into());
+    }
     // Generate the keypair, encrypt the private key at rest (spec FR-028/FR-046).
     let key = generate_dkim_key()?;
     let txt_record = key.txt_record();
@@ -70,12 +82,15 @@ pub async fn create_dkim(
     let d = svc
         .dkim
         .create(NewDkimDomain {
-            domain: b.domain,
+            domain: b.domain.trim().trim_end_matches('.').to_string(),
             selector: b.selector,
             private_key_enc: enc,
             public_key: key.public_b64,
         })
         .await?;
+    let target = ("dkim_domain", d.domain.clone());
+    let detail = json!({ "selector": d.selector });
+    record_action(svc, &u, "dkim.create", target, true, detail).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "data": {
@@ -97,7 +112,11 @@ pub async fn set_dkim_enabled(
     Json(b): Json<EnabledBody>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DkimWrite)?;
-    let d = s.services()?.dkim.set_enabled(id(&pid)?, b.enabled).await?;
+    let svc = s.services()?;
+    let d = svc.dkim.set_enabled(id(&pid)?, b.enabled).await?;
+    let target = ("dkim_domain", d.domain.clone());
+    let detail = json!({ "enabled": d.enabled });
+    record_action(svc, &u, "dkim.update", target, true, detail).await;
     Ok(Json(
         json!({ "data": { "id": d.id, "enabled": d.enabled } }),
     ))

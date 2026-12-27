@@ -2,8 +2,9 @@
 
 mod common;
 use common::FakeDns;
-use iris_selftest::dns::{check_dkim, check_spf, check_vmta};
+use iris_selftest::dns::{check_dkim, check_dmarc, check_spf, check_vmta};
 use iris_selftest::report::CheckStatus;
+use iris_selftest::spf::{Evaluator, SpfVerdict};
 
 fn status(results: &[iris_selftest::report::CheckResult], name: &str) -> CheckStatus {
     results
@@ -97,7 +98,104 @@ async fn spf_present_absent_multi() {
 
 #[tokio::test]
 async fn spf_present_but_ip_not_listed_is_warn() {
-    let dns = FakeDns::default().txt("example.com", &["v=spf1 include:_spf.provider.net -all"]);
+    let dns = FakeDns::default()
+        .txt("example.com", &["v=spf1 include:_spf.provider.net -all"])
+        .txt("_spf.provider.net", &["v=spf1 ip4:198.51.100.0/24 -all"]);
     let out = check_spf(&dns, "example.com", &["203.0.113.11".into()]).await;
     assert_eq!(status(&out, "spf_authorizes_ip"), CheckStatus::Warn);
+}
+
+/// Spec 018: evaluated as receivers do, not searched for the address as text.
+#[tokio::test]
+async fn spf_is_evaluated() {
+    use SpfVerdict::{Authorized, NotAuthorized};
+    let dns = FakeDns::default()
+        .txt("inc.test", &["other", "v=spf1 include:a.test ~all"])
+        .txt(
+            "a.test",
+            &["v=spf1 -ip4:203.0.113.99 ip4:203.0.113.0/24 ip6:2001:db8::/32 -all"],
+        )
+        .txt("redirect.test", &["v=spf1 exp=x.test redirect=a.test"])
+        .txt("hosts.test", &["V=SPF1 a:www.test/30 mx//64 -all"])
+        .txt("neutral.test", &["v=spf1 ?ip4:203.0.113.5"])
+        .txt("prefix.test", &["v=spf1 ip4:203.0.113.55 -all"])
+        .a("www.test", &["198.51.100.4"])
+        .mx("hosts.test", &["m.test."])
+        .a("m.test", &["192.0.2.1", "2001:db8:1::1"]);
+    for (domain, ip, wanted) in [
+        ("inc.test", "203.0.113.7", Authorized),
+        ("inc.test", "203.0.113.99", NotAuthorized),
+        ("inc.test", "198.51.100.1", NotAuthorized),
+        ("redirect.test", "2001:db8:5::1", Authorized),
+        ("hosts.test", "198.51.100.7", Authorized),
+        ("hosts.test", "198.51.100.8", NotAuthorized),
+        ("hosts.test", "192.0.2.1", Authorized),
+        ("hosts.test", "192.0.2.2", NotAuthorized),
+        ("hosts.test", "2001:db8:1::ffff", Authorized),
+        ("neutral.test", "203.0.113.5", NotAuthorized),
+        // The old text search took 203.0.113.5 for a part of 203.0.113.55.
+        ("prefix.test", "203.0.113.5", NotAuthorized),
+    ] {
+        let verdict = Evaluator::new(&dns)
+            .verdict(domain, ip.parse().unwrap())
+            .await;
+        assert_eq!(verdict, wanted, "{domain} {ip}");
+    }
+}
+
+#[tokio::test]
+async fn spf_records_that_receivers_refuse_are_invalid() {
+    let mut dns = FakeDns::default()
+        .txt("loop.test", &["v=spf1 include:loop.test -all"])
+        .txt("typo.test", &["v=spf1 ipv4:192.0.2.1 -all"])
+        .txt("bits.test", &["v=spf1 ip4:192.0.2.1/33 -all"])
+        .txt("none.test", &["v=spf1 include:missing.test -all"])
+        .txt("macro.test", &["v=spf1 exists:%{i}.x.test -all"])
+        .txt("down.test", &["v=spf1 include:error.test -all"]);
+    dns.errors.push("error.test".into());
+    let ip = "192.0.2.1".parse().unwrap();
+    for domain in ["loop.test", "typo.test", "bits.test", "none.test"] {
+        let verdict = Evaluator::new(&dns).verdict(domain, ip).await;
+        assert!(
+            matches!(verdict, SpfVerdict::Invalid(_)),
+            "{domain}: {verdict:?}"
+        );
+        let out = check_spf(&dns, domain, &["192.0.2.1".into()]).await;
+        assert_eq!(status(&out, "spf_authorizes_ip"), CheckStatus::Fail);
+    }
+    for domain in ["macro.test", "down.test"] {
+        let verdict = Evaluator::new(&dns).verdict(domain, ip).await;
+        assert!(
+            matches!(verdict, SpfVerdict::Unsure(_)),
+            "{domain}: {verdict:?}"
+        );
+    }
+    // Behind NAT, receivers see another address.
+    let out = check_spf(&dns, "typo.test", &["10.0.0.1".into(), "fd00::1".into()]).await;
+    assert_eq!(out.len(), 1);
+}
+
+#[tokio::test]
+async fn dmarc_is_found_and_its_policy_checked() {
+    let mut dns = FakeDns::default()
+        .txt("_dmarc.good.test", &["v=DMARC1; p=reject; sp=wrong"])
+        .txt(
+            "_dmarc.two.test",
+            &["v=DMARC1; p=none", "v=DMARC1; p=reject"],
+        )
+        .txt("_dmarc.empty.test", &["v=DMARC1; rua=mailto:a@b.test"])
+        .txt("_dmarc.other.test", &["v=spf1 -all"]);
+    dns.errors.push("_dmarc.down.test".into());
+    for (domain, wanted) in [
+        ("good.test", CheckStatus::Pass),
+        ("www.news.good.test", CheckStatus::Fail), // sp= counts for subdomains
+        ("a.empty.test", CheckStatus::Fail),
+        ("two.test", CheckStatus::Fail),
+        ("other.test", CheckStatus::Warn),
+        ("nothing.test", CheckStatus::Warn),
+        ("down.test", CheckStatus::Unknown),
+    ] {
+        let out = check_dmarc(&dns, domain).await;
+        assert_eq!(status(&out, "dmarc_present"), wanted, "{domain}: {out:?}");
+    }
 }

@@ -73,9 +73,17 @@ impl DkimRepository for PgDkimRepository {
     }
     async fn signing_material(&self) -> DomainResult<Vec<(String, String, String)>> {
         let rows = sqlx::query(
-            "SELECT domain, selector, private_key FROM dkim_domains WHERE enabled = true ORDER BY domain",
+            "SELECT domain, selector, private_key FROM dkim_domains WHERE enabled
+             UNION ALL
+             -- Until the next apply, and while a version from before is taken back.
+             SELECT d.domain, r.old_selector, r.private_key
+             FROM dkim_rotations r JOIN dkim_domains d ON d.id = r.domain_id
+             WHERE d.enabled AND r.state = 'switched'
+             ORDER BY domain",
         )
-        .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(rows
             .iter()
             .map(|r| (r.get("domain"), r.get("selector"), r.get("private_key")))

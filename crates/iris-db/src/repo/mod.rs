@@ -11,6 +11,8 @@ mod config_versions;
 mod dashboard;
 mod deliverability;
 mod deployment;
+mod dkim_rotation;
+mod domain_health;
 mod inbound;
 mod ingest;
 mod injection;
@@ -43,6 +45,8 @@ pub use deliverability::{
     PgTlsPolicyRepository,
 };
 pub use deployment::PgDeploymentRepository;
+pub use dkim_rotation::PgDkimRotationRepository;
+pub use domain_health::PgDomainHealthRepository;
 pub use inbound::{PgInboundRepository, PgRspamdRepository};
 pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;

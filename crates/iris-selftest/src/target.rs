@@ -26,11 +26,13 @@ pub enum CheckTarget {
         selector: String,
         configured_public_key: String,
     },
-    /// A sending domain (SPF category — v=spf1 presence/multi + egress-ip scan).
+    /// A sending domain (SPF category — one v=spf1 record that allows the egress IPs).
     SendingDomain {
         domain: String,
         egress_ips: Vec<String>,
     },
+    /// A sending domain (DMARC category — the policy receivers apply).
+    Dmarc { domain: String },
     /// A TLS endpoint (TLS category — chain/expiry/hostname).
     TlsEndpoint {
         kind: TlsEndpointKind,

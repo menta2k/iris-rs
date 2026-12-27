@@ -5,9 +5,11 @@
 //! Base connections come from env (`IRIS_TEST_DATABASE_URL`, `IRIS_TEST_REDIS_URL`)
 //! and fall back to the dev docker-compose defaults.
 
+mod dns;
 mod proxy;
 mod settings;
 
+pub use dns::FakeDns;
 pub use proxy::RedisProxy;
 pub use settings::FakeSettings;
 

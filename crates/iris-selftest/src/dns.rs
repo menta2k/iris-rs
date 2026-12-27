@@ -3,11 +3,13 @@
 //! Each function returns a vec of `CheckResult`s and never panics: a probe error maps to `unknown`,
 //! a missing record maps to `fail`/`warn` per the check. See specs/006-tools-self-test/data-model.md.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use crate::dkim;
 use crate::probe::DnsProbe;
-use crate::report::{CheckCategory, CheckResult};
+use crate::report::{CheckCategory, CheckResult, CheckStatus};
+use crate::spf::{is_public, spf_records, Evaluator, SpfVerdict};
 
 const DNS: CheckCategory = CheckCategory::Dns;
 const DKIM: CheckCategory = CheckCategory::Dkim;
@@ -179,69 +181,189 @@ pub async fn check_dkim(
     }
 }
 
-/// SPF check for a sending domain: v=spf1 presence, multi-record (RFC-invalid), and a best-effort
-/// scan for the configured egress IPs among ip4:/ip6: mechanisms.
+/// SPF of a sending domain: exactly one record, and it allows all egress IPs.
 pub async fn check_spf(
     dns: &dyn DnsProbe,
     domain: &str,
     egress_ips: &[String],
 ) -> Vec<CheckResult> {
     let label = domain.to_string();
-    match dns.txt(domain).await {
-        Err(e) => vec![CheckResult::unknown(
-            SPF,
-            &label,
-            "spf_present",
-            Some(e.0),
-            "SPF TXT lookup failed (error/timeout); retry or check the resolver.",
-        )],
-        Ok(txts) => {
-            let spf: Vec<&String> = txts
-                .iter()
-                .filter(|t| t.trim_start().to_ascii_lowercase().starts_with("v=spf1"))
-                .collect();
-            if spf.is_empty() {
-                return vec![CheckResult::fail(
-                    SPF,
-                    &label,
-                    "spf_present",
-                    Some("no v=spf1 TXT record".into()),
-                    "Publish an SPF (v=spf1) TXT record authorizing your sending sources.",
-                )];
-            }
-            let mut out = vec![CheckResult::pass(
+    let txts = match dns.txt(domain).await {
+        Ok(txts) => txts,
+        Err(e) => {
+            return vec![CheckResult::unknown(
                 SPF,
                 &label,
                 "spf_present",
-                Some(spf[0].clone()),
-            )];
-            if spf.len() > 1 {
-                out.push(CheckResult::fail(
-                    SPF, &label, "spf_multi", Some(format!("{} v=spf1 records", spf.len())),
-                    "Multiple SPF records are RFC-invalid; merge them into exactly one v=spf1 record.",
-                ));
+                Some(e.0),
+                "SPF TXT lookup failed (error/timeout); retry or check the resolver.",
+            )]
+        }
+    };
+    let spf = spf_records(&txts);
+    let Some(record) = spf.first() else {
+        return vec![CheckResult::fail(
+            SPF,
+            &label,
+            "spf_present",
+            Some("no v=spf1 TXT record".into()),
+            "Publish an SPF (v=spf1) TXT record authorizing your sending sources.",
+        )];
+    };
+    let mut out = vec![CheckResult::pass(
+        SPF,
+        &label,
+        "spf_present",
+        Some(record.clone()),
+    )];
+    if spf.len() > 1 {
+        out.push(CheckResult::fail(
+            SPF,
+            &label,
+            "spf_multi",
+            Some(format!("{} v=spf1 records", spf.len())),
+            "Multiple SPF records are RFC-invalid; merge them into exactly one v=spf1 record.",
+        ));
+        return out;
+    }
+    let ips: BTreeSet<IpAddr> = egress_ips
+        .iter()
+        .filter_map(|ip| ip.parse().ok())
+        .filter(|ip| is_public(*ip))
+        .collect();
+    if !ips.is_empty() {
+        out.push(authorizes(dns, domain, &ips).await);
+    }
+    out
+}
+
+/// Whether the domain's only SPF record allows all of `ips`.
+async fn authorizes(dns: &dyn DnsProbe, domain: &str, ips: &BTreeSet<IpAddr>) -> CheckResult {
+    const NAME: &str = "spf_authorizes_ip";
+    let mut evaluator = Evaluator::new(dns);
+    let (mut refused, mut unsure) = (vec![], None);
+    for ip in ips {
+        match evaluator.verdict(domain, *ip).await {
+            SpfVerdict::Authorized => {}
+            SpfVerdict::NotAuthorized => refused.push(ip.to_string()),
+            SpfVerdict::Unsure(why) => unsure = Some(why),
+            SpfVerdict::Invalid(why) => {
+                return CheckResult::fail(
+                    SPF,
+                    domain,
+                    NAME,
+                    Some(format!("the record is not valid: {why}")),
+                    "Correct the SPF record; receivers do not accept it as it is.",
+                )
             }
-            if !egress_ips.is_empty() {
-                let record = spf[0].to_ascii_lowercase();
-                let authorized = egress_ips.iter().any(|ip| {
-                    record.contains(&format!("ip4:{}", ip.to_ascii_lowercase()))
-                        || record.contains(&format!("ip6:{}", ip.to_ascii_lowercase()))
-                });
-                if authorized {
-                    out.push(CheckResult::pass(
-                        SPF,
-                        &label,
-                        "spf_authorizes_ip",
-                        Some("egress IP found in ip4/ip6".into()),
-                    ));
-                } else {
-                    out.push(CheckResult::warn(
-                        SPF, &label, "spf_authorizes_ip", Some("egress IP not directly in ip4:/ip6:".into()),
-                        "The SPF record doesn't directly list the egress IP (it may be covered by an include:); verify the include chain authorizes it.",
-                    ));
-                }
-            }
-            out
         }
     }
+    if !refused.is_empty() {
+        return CheckResult::warn(
+            SPF,
+            domain,
+            NAME,
+            Some(format!("not allowed: {}", refused.join(", "))),
+            "Add these egress IPs to the SPF record if they send mail for this domain.",
+        );
+    }
+    if let Some(why) = unsure {
+        return CheckResult::unknown(
+            SPF,
+            domain,
+            NAME,
+            Some(why),
+            "Iris could not evaluate the whole SPF record.",
+        );
+    }
+    CheckResult::pass(SPF, domain, NAME, Some("all egress IPs are allowed".into()))
+}
+
+/// MX of a sending domain: replies and bounces need it, and some receivers check it.
+pub async fn check_domain_mx(dns: &dyn DnsProbe, domain: &str) -> CheckResult {
+    match dns.mx(domain).await {
+        Ok(hosts) if hosts.iter().any(|h| h != ".") => {
+            CheckResult::pass(DNS, domain, "domain_mx", Some(hosts.join(", ")))
+        }
+        Ok(_) => CheckResult::warn(
+            DNS,
+            domain,
+            "domain_mx",
+            Some("no MX record".into()),
+            "Publish an MX record: without one, replies may not arrive, and some receivers refuse the domain.",
+        ),
+        Err(e) => CheckResult::unknown(
+            DNS,
+            domain,
+            "domain_mx",
+            Some(e.0),
+            "MX lookup failed (error/timeout); retry or check the resolver.",
+        ),
+    }
+}
+
+/// DMARC of a sending domain, or of a parent domain, which counts for it as well.
+pub async fn check_dmarc(dns: &dyn DnsProbe, domain: &str) -> Vec<CheckResult> {
+    let result = |status, detail: String, hint: &str| {
+        vec![CheckResult::non_pass(
+            CheckCategory::Dmarc,
+            domain,
+            "dmarc_present",
+            status,
+            Some(detail),
+            hint,
+        )]
+    };
+    let mut at = domain.trim_end_matches('.');
+    // Never a top-level domain.
+    while at.contains('.') {
+        let name = format!("_dmarc.{at}");
+        let txts = match dns.txt(&name).await {
+            Ok(txts) => txts,
+            Err(e) => {
+                let hint = "DMARC TXT lookup failed (error/timeout); retry or check the resolver.";
+                return result(CheckStatus::Unknown, e.0, hint);
+            }
+        };
+        let is_dmarc = |t: &&String| tag(t, "v").is_some_and(|v| v == "DMARC1");
+        let records: Vec<_> = txts.iter().filter(is_dmarc).collect();
+        match records[..] {
+            [] => {}
+            [record] => {
+                let inherited = at.len() != domain.trim_end_matches('.').len();
+                let policy = tag(record, "sp")
+                    .filter(|_| inherited)
+                    .or_else(|| tag(record, "p"))
+                    .map(|p| p.to_ascii_lowercase());
+                if !matches!(policy.as_deref(), Some("none" | "quarantine" | "reject")) {
+                    let hint = "Set p= to none, quarantine or reject; receivers ignore the record as it is.";
+                    let detail = format!("{name} has no valid policy: {record}");
+                    return result(CheckStatus::Fail, detail, hint);
+                }
+                return vec![CheckResult::pass(
+                    CheckCategory::Dmarc,
+                    domain,
+                    "dmarc_present",
+                    Some(format!("{name}: {record}")),
+                )];
+            }
+            _ => {
+                let detail = format!("{} records at {name}", records.len());
+                let hint = "Keep exactly one DMARC record; receivers ignore all of them.";
+                return result(CheckStatus::Fail, detail, hint);
+            }
+        }
+        at = at.split_once('.').map_or("", |(_, parent)| parent);
+    }
+    let detail = "no DMARC record".to_string();
+    let hint = "Publish a DMARC record; large receivers require one. Start with p=none to only get reports.";
+    result(CheckStatus::Warn, detail, hint)
+}
+
+/// The value of `name=` in a record such as `v=DMARC1; p=none`.
+fn tag<'a>(record: &'a str, name: &str) -> Option<&'a str> {
+    record.split(';').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+    })
 }

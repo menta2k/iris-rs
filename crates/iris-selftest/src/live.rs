@@ -6,6 +6,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
+use hickory_resolver::error::{ResolveError, ResolveErrorKind};
+use hickory_resolver::proto::op::ResponseCode;
+use hickory_resolver::proto::rr::rdata::TXT;
+use hickory_resolver::system_conf::read_system_conf;
 use hickory_resolver::TokioAsyncResolver;
 
 use crate::probe::{DnsProbe, ProbeError, ProbeResult, TlsInspection, TlsProbe};
@@ -23,9 +27,12 @@ impl std::fmt::Debug for LiveDns {
 
 impl LiveDns {
     pub fn from_system() -> Self {
-        let resolver = TokioAsyncResolver::tokio_from_system_conf()
-            .unwrap_or_else(|_| TokioAsyncResolver::tokio(Default::default(), Default::default()));
-        Self { resolver }
+        let (config, mut opts) = read_system_conf().unwrap_or_default();
+        // An operator who has just changed a record wants to see the new one.
+        opts.cache_size = 0;
+        Self {
+            resolver: TokioAsyncResolver::tokio(config, opts),
+        }
     }
 }
 
@@ -35,47 +42,53 @@ impl Default for LiveDns {
     }
 }
 
+/// The dot keeps the search domains of this machine out of it.
+fn absolute(name: &str) -> String {
+    format!("{}.", name.trim_end_matches('.'))
+}
+
+/// That there is no such record is an answer, not an error.
+fn answer<T, R: Default>(found: Result<T, ResolveError>, read: impl Fn(T) -> R) -> ProbeResult<R> {
+    match found {
+        Ok(found) => Ok(read(found)),
+        Err(e) => match e.kind() {
+            ResolveErrorKind::NoRecordsFound {
+                response_code: ResponseCode::NXDomain | ResponseCode::NoError,
+                ..
+            } => Ok(R::default()),
+            _ => Err(ProbeError::new(e.to_string())),
+        },
+    }
+}
+
 #[async_trait]
 impl DnsProbe for LiveDns {
     async fn lookup_ip(&self, host: &str) -> ProbeResult<Vec<IpAddr>> {
-        self.resolver
-            .lookup_ip(host)
-            .await
-            .map(|l| l.iter().collect())
-            .map_err(|e| ProbeError::new(e.to_string()))
+        let found = self.resolver.lookup_ip(absolute(host)).await;
+        answer(found, |l| l.iter().collect())
     }
 
     async fn reverse(&self, ip: IpAddr) -> ProbeResult<Vec<String>> {
-        self.resolver
-            .reverse_lookup(ip)
-            .await
-            .map(|l| l.iter().map(|n| n.to_string()).collect())
-            .map_err(|e| ProbeError::new(e.to_string()))
+        let found = self.resolver.reverse_lookup(ip).await;
+        answer(found, |l| l.iter().map(ToString::to_string).collect())
     }
 
     async fn mx(&self, domain: &str) -> ProbeResult<Vec<String>> {
-        self.resolver
-            .mx_lookup(domain)
-            .await
-            .map(|l| l.iter().map(|r| r.exchange().to_string()).collect())
-            .map_err(|e| ProbeError::new(e.to_string()))
+        let found = self.resolver.mx_lookup(absolute(domain)).await;
+        answer(found, |l| {
+            l.iter().map(|r| r.exchange().to_string()).collect()
+        })
     }
 
     async fn txt(&self, name: &str) -> ProbeResult<Vec<String>> {
-        self.resolver
-            .txt_lookup(name)
-            .await
-            .map(|l| {
-                l.iter()
-                    .map(|rec| {
-                        // A TXT RR may carry multiple character-strings; concatenate them.
-                        rec.iter()
-                            .map(|d| String::from_utf8_lossy(d).to_string())
-                            .collect::<String>()
-                    })
-                    .collect()
-            })
-            .map_err(|e| ProbeError::new(e.to_string()))
+        let found = self.resolver.txt_lookup(absolute(name)).await;
+        // A TXT record may consist of several strings, which belong together.
+        let text = |rec: &TXT| {
+            rec.iter()
+                .map(|d| String::from_utf8_lossy(d).to_string())
+                .collect::<String>()
+        };
+        answer(found, |l| l.iter().map(text).collect())
     }
 }
 

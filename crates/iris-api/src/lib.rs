@@ -189,6 +189,20 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::deliverability::list_tls).post(handlers::deliverability::upsert_tls),
         )
         .route(
+            "/dkim-domains/:id/rotation",
+            post(handlers::domains::start).delete(handlers::domains::end),
+        )
+        .route(
+            "/dkim-domains/:id/rotation/switch",
+            post(handlers::domains::switch),
+        )
+        .route("/domains/health", get(handlers::domains::health))
+        .route("/domains/:domain/check", post(handlers::domains::check))
+        .route(
+            "/domains/:domain/health/changes",
+            get(handlers::domains::changes),
+        )
+        .route(
             "/bounce-rules",
             get(handlers::bounce_rules::list).post(handlers::bounce_rules::create),
         )

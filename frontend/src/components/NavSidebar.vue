@@ -85,6 +85,7 @@ const allGroups: NavGroup[] = [
     title: 'Deliverability',
     icon: 'deliverability',
     items: [
+      { label: 'Domain Health', to: '/domain-safety/health', permission: 'dkim:read' },
       { label: 'DKIM Domains', to: '/domain-safety/dkim', permission: 'dkim:read' },
       { label: 'Suppressions', to: '/domain-safety/suppressions', permission: 'suppression:read' },
       { label: 'TLS Policy', to: '/domain-safety/tls', permission: 'dkim:read' },

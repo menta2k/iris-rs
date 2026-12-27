@@ -1,5 +1,28 @@
 # Release notes
 
+## Unreleased: domain health and suppression center (spec 018)
+
+**What changes for existing installations**
+
+- **Your bounce rules now take effect.** Until now they were stored but never used. Look
+  through **Operations → Bounce Rules** before you upgrade. The three built-in rules are
+  removed; without own rules Iris decides as before. The action `retry` is now *Count as an
+  unclear failure*, and `POST /bounce-rules/reset` is gone.
+- **Self Test** checks DMARC as well and evaluates SPF as receivers do, including `include`,
+  `redirect`, `a`, `mx` and the limit of 10 lookups. Missing DNS records are now reported as
+  missing; before, they were shown as "unknown". Expect new warnings.
+- New DKIM selectors must be valid DNS names.
+
+**What is new**
+
+- **Deliverability → Suppressions** explains why an address is suppressed, filters the list,
+  and imports and exports CSV files.
+- **Deliverability → Domain Health** checks DKIM, SPF, DMARC and MX of every sending domain
+  at least every 6 hours, shows the record to publish, and keeps a history of changes.
+- **DKIM keys can be replaced without a gap** on the same page; see
+  [Per-domain settings](per-domain.md#replacing-a-dkim-key).
+- Creating, switching and replacing DKIM keys, suppressions and bounce rules are in the audit log.
+
 ## Unreleased: maintenance and applying node by node (spec 017)
 
 - **Operations → Cluster Health → Start maintenance** takes a node out of service: it

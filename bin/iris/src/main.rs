@@ -351,7 +351,18 @@ async fn main() -> anyhow::Result<()> {
         simulated: cfg.integration_settings().mailbox_status().mode
             == iris_core::IntegrationMode::Simulated,
     };
+    let dkim_rotations = Arc::new(iris_db::PgDkimRotationRepository::new(pool.clone()));
+    let domain_health = Arc::new(iris_db::PgDomainHealthRepository::new(pool.clone()));
+    let domain_checker = Arc::new(iris_workers::DomainChecker::new(
+        dkim.clone(),
+        outbound.clone(),
+        domain_health.clone(),
+        Arc::new(iris_selftest::live::LiveDns::from_system()),
+    ));
     let services = Services {
+        dkim_rotations: dkim_rotations.clone(),
+        domain_health,
+        domain_checker: domain_checker.clone(),
         messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
         analytics: analytics.clone(),
         queues: queues.clone(),
@@ -442,6 +453,14 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(RetentionJob::new(retention.clone())),
         leadership.clone(),
     )));
+    workers::spawn_domains(
+        &cfg,
+        &supervisor,
+        domain_checker,
+        dkim_rotations,
+        config_state.clone(),
+        leadership.clone(),
+    );
     workers::spawn_certificates(
         &cfg,
         &supervisor,

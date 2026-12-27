@@ -27,8 +27,8 @@ async fn self_test_empty_config_is_healthy() {
     let groups = data["groups"].as_array().expect("groups array");
     assert_eq!(
         groups.len(),
-        4,
-        "one group per category (dns, dkim, spf, tls)"
+        5,
+        "one group per category (dns, dkim, spf, dmarc, tls)"
     );
     for g in groups {
         assert!(

@@ -15,6 +15,7 @@ iris-acme = { workspace = true }
 iris-mta = { workspace = true }
 iris-cluster = { workspace = true }
 iris-policy = { workspace = true }
+iris-selftest = { workspace = true }
 futures = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

@@ -9,6 +9,8 @@ pub mod certificate;
 pub mod config_history;
 pub mod deliverability;
 pub mod deployment;
+pub mod dkim_rotation;
+pub mod domain_health;
 mod domain_name;
 pub mod egress;
 pub mod entity;
@@ -53,6 +55,8 @@ pub use deliverability::{
     VERP_DEFAULT_HMAC_LEN,
 };
 pub use deployment::{DeploymentRepository, MaintenanceRepository};
+pub use dkim_rotation::DkimRotationRepository;
+pub use domain_health::DomainHealthRepository;
 pub use domain_name::is_valid_domain;
 pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{

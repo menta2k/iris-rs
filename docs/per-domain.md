@@ -14,3 +14,48 @@ iris-rs tracks deliverability posture per recipient/sending domain.
   ARF reports are ingested and classified.
 - **DMARC** — aggregate XML reports are decompressed, parsed, and surfaced with
   per-domain stats.
+
+## Domain health
+
+**Deliverability → Domain Health** asks the DNS about every enabled DKIM domain at least
+every 6 hours, or when you press **Check now**:
+
+| Check | Failing | Warning |
+|---|---|---|
+| DKIM | the record is missing or has another key | |
+| SPF | no record, several, or one that receivers reject | an egress IP is not allowed |
+| DMARC | several records, or no valid policy | no record |
+| MX | | no record |
+
+If the DNS does not answer, the check is *unknown*, the last known result stays visible, and
+nothing is recorded as a change. Private egress IPs are left out of the SPF check, because
+receivers see another address. Changes are kept for 400 days.
+
+API: `GET /api/v1/domains/health`, `GET /api/v1/domains/{domain}/health/changes`
+(`dkim:read`), `POST /api/v1/domains/{domain}/check` (`dkim:write`).
+
+## Replacing a DKIM key
+
+1. **Make a new key** (Domain Health → *Key and history*). Mail is still signed with the old one.
+2. Publish the TXT record shown, and leave the old one in place.
+3. **Check the record and use the new key.** Iris refuses as long as the DNS does not show
+   exactly the new key.
+4. **Apply the configuration.** From then on mail is signed with the new key.
+5. After 7 days Iris deletes the old private key from the database and from every node. The
+   page then says which record you can remove from the DNS. If the switch was never applied,
+   the old key stays.
+
+If a key may have been stolen, choose *Delete the old key now* after the apply, and remove
+its record from the DNS at once: as long as it is published, mail signed with the stolen key
+is accepted.
+
+API: `POST` and `DELETE /api/v1/dkim-domains/{id}/rotation`, `POST .../rotation/switch`.
+
+## Suppressions and bounce rules
+
+- **Look up** a whole address to see whether mail to it is refused, and the bounce that
+  caused it (needs `mail:read` as well).
+- **Import** takes CSV files up to 20 MB with the columns `address`, `mailclass`, `reason`
+  and `expires_at`; only the address is required. Bad lines are reported and skipped.
+- **Bounce rules** decide what a refusal means. The first that matches counts; without a
+  match Iris decides. Try an answer on the page before you rely on a rule.

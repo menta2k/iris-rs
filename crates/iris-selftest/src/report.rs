@@ -24,6 +24,7 @@ pub enum CheckCategory {
     Dns,
     Dkim,
     Spf,
+    Dmarc,
     Tls,
 }
 

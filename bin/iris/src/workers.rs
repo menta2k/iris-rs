@@ -149,6 +149,26 @@ pub fn spawn_probes(
     supervisor.spawn(Arc::new(LeaderOnly::new(job, leadership)));
 }
 
+/// Check the sending domains and end key rotations (spec 018): one node does it, but every
+/// node deletes its own old key files.
+pub fn spawn_domains(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    checker: Arc<iris_workers::DomainChecker>,
+    rotations: Arc<dyn iris_core::DkimRotationRepository>,
+    applied: Arc<dyn iris_core::ConfigStateRepository>,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) {
+    let checks = Arc::new(iris_workers::DomainHealthJob::new(checker));
+    supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));
+    let retire = Arc::new(iris_workers::RetireKeysJob::new(rotations.clone(), applied));
+    supervisor.spawn(Arc::new(LeaderOnly::new(retire, leadership)));
+    let policy = cfg.kumomta.config_path.clone().into();
+    let files = Arc::new(iris_workers::KeyFilesJob::new(rotations, policy));
+    let everywhere = Arc::new(iris_cluster::PermanentLeader::new(status_node_id(cfg)));
+    supervisor.spawn(Arc::new(LeaderOnly::new(files, everywhere)));
+}
+
 /// Obtain certificates on one node and install them on every node (spec 010 US3).
 pub fn spawn_certificates(
     cfg: &Config,

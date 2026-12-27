@@ -181,7 +181,7 @@ fn separator(data: &[u8]) -> u8 {
     let first = data.split(|b| *b == b'\n').next().unwrap_or_default();
     let count = |s: u8| first.iter().filter(|b| **b == s).count();
     // The last of equals wins, so a comma if there is none at all.
-    [b'\t', b';', b',']
+    (*b"\t;,")
         .into_iter()
         .max_by_key(|s| count(*s))
         .unwrap_or(b',')

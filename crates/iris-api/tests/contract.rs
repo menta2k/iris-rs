@@ -18,6 +18,8 @@ mod cluster;
 mod config_versions;
 #[path = "contract/deliverability.rs"]
 mod deliverability;
+#[path = "contract/domains.rs"]
+mod domains;
 #[path = "contract/inbound.rs"]
 mod inbound;
 #[path = "contract/injection.rs"]

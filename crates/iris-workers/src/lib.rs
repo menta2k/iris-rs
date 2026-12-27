@@ -7,7 +7,9 @@ pub mod cert_files;
 pub mod certificates;
 pub mod config_reconcile;
 mod deployment;
+pub mod dkim_rotation;
 pub mod dmarc;
+pub mod domain_health;
 pub mod dsn;
 pub mod errlog;
 pub mod fbl;
@@ -32,7 +34,9 @@ pub use config_reconcile::{
 // The trait moved to iris-core (shared by the reconcile worker and the standalone
 // apply path); keep re-exporting it here for callers that used iris_workers::SecretMaterializer.
 pub use deployment::DeploymentJob;
+pub use dkim_rotation::{old_key_path, KeyFilesJob, RetireKeysJob};
 pub use dmarc::{DmarcIngestor, DmarcWorker};
+pub use domain_health::{DomainChecker, DomainHealthJob};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;
 pub use fbl::{FblIngestor, FblOutcome};

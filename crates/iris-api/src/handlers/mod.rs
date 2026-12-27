@@ -9,6 +9,7 @@ pub mod cluster;
 pub mod config_versions;
 pub mod deliverability;
 pub mod domain_check;
+pub mod domains;
 pub mod inbound;
 pub mod injection;
 pub mod integrations;
