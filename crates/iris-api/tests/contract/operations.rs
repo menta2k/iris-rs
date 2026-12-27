@@ -175,26 +175,12 @@ async fn retention_monitor_and_tools() {
         .await;
     assert_eq!(status, 200);
 
-    // System monitor test sends via the stub notifier.
-    let (status, _) = h
-        .request(
-            "PUT",
-            "/api/v1/system-monitor",
-            Some(&t),
-            Some(json!({
-                "enabled": true, "notify_email": "ops@example.com"
-            })),
-        )
-        .await;
-    assert_eq!(status, 200);
+    // Simulated here, and it says so.
     let (status, body) = h
         .request("POST", "/api/v1/system-monitor/test", Some(&t), None)
         .await;
     assert_eq!(status, 200, "{body}");
-    assert!(body["data"]["summary"]
-        .as_str()
-        .unwrap()
-        .contains("ops@example.com"));
+    assert_eq!(body["data"]["simulated"], true);
 
     // Tools.
     let (status, body) = h

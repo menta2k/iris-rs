@@ -62,6 +62,8 @@ const NON_DESCRIPTOR_BODIES = new Set<string>([
   // Global settings + system monitor — custom console pages/operations/Operations.vue
   'SettingsBody',
   'MonitorBody',
+  // Notification channels — custom page pages/operations/Notifications.vue
+  'ChannelBody',
   // Certificates — custom page pages/operations/Certificates.vue
   'CertBody',
   'AcmeAccountBody',

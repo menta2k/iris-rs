@@ -47,7 +47,7 @@ pub use integration::{
 pub use logrecord::{is_delivery, is_expiration, is_hard_bounce, parse_record};
 pub use model::{Email, Page, Pagination};
 pub use notification::{NewNotificationChannel, NotificationChannel, NotificationRepository};
-pub use notify::{Notifier, StubNotifier};
+pub use notify::{Destination, Notification, Notifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
 pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
 pub use repo::{

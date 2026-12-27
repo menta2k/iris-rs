@@ -106,6 +106,7 @@ const allGroups: NavGroup[] = [
       { label: 'Subject Classifications', to: '/operations/classifications', permission: 'settings:read' },
       { label: 'Event Processors', to: '/operations/event-processors', permission: 'settings:read' },
       { label: 'TLS Certificates', to: '/operations/certificates', permission: 'settings:read' },
+      { label: 'Notifications', to: '/operations/notifications', permission: 'settings:read' },
       { label: 'Retention', to: '/operations/retention', permission: 'settings:read' },
     ],
   },

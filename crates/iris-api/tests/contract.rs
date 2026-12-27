@@ -24,6 +24,8 @@ mod monitoring;
 mod negative;
 #[path = "contract/node_identity.rs"]
 mod node_identity;
+#[path = "contract/notifications.rs"]
+mod notifications;
 #[path = "contract/observe.rs"]
 mod observe;
 #[path = "contract/operations.rs"]

@@ -379,21 +379,6 @@ pub async fn update_monitor(
     Ok(Json(json!({ "data": m })))
 }
 
-pub async fn test_monitor(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SettingsWrite)?;
-    let svc = s.services()?;
-    let settings = svc.monitor.get().await?;
-    let summary = svc
-        .notifier
-        .send_test(
-            &settings.notify_email,
-            "iris system monitor test",
-            "This is a test notification.",
-        )
-        .await?;
-    Ok(Json(json!({ "data": { "summary": summary } })))
-}
-
 // ---- Tools ----
 
 #[derive(Debug, Deserialize)]

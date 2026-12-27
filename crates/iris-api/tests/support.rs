@@ -151,7 +151,11 @@ impl Harness {
         let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
         let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
         let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
-        let notifier = Arc::new(iris_core::StubNotifier::new());
+        let notifier = Arc::new(iris_notify::LiveNotifier {
+            allow_http: true,
+            allow_private: true,
+            ..Default::default()
+        });
         let injection = Arc::new(PgInjectionRepository::new(pool.clone()));
 
         let streams = Arc::new(std::sync::Mutex::new(Ok(Vec::new())));

@@ -9,6 +9,7 @@ use iris_core::repo::OutboundRepository;
 use iris_core::{IntegrationMode, IntegrationStatus};
 use iris_monitoring::{MailboxFetcher, ProtocolFetcher, StubFetcher};
 use iris_mta::{Destination, SmtpSubmitter, StubSubmitter, Submitter, Target};
+use iris_notify::LiveNotifier;
 use iris_workers::DnsProviders;
 
 /// How injected messages and probes reach the mail server.
@@ -83,6 +84,16 @@ pub fn authority(cfg: &Config) -> anyhow::Result<AcmeClient> {
 pub fn dns_providers(cfg: &Config) -> DnsProviders {
     let url = cfg.integrations.cloudflare_api_url.clone();
     Arc::new(move |token| Ok(Box::new(Cloudflare::new(&url, token)?)))
+}
+
+/// Delivers notifications.
+pub fn notifier(cfg: &Config) -> anyhow::Result<LiveNotifier> {
+    Ok(LiveNotifier {
+        extra_ca: extra_ca(cfg)?,
+        allow_http: cfg.integrations.webhook_allow_http,
+        allow_private: cfg.integrations.webhook_allow_private,
+        ..LiveNotifier::default()
+    })
 }
 
 /// Say at startup what is real, so that a simulation is never a surprise.

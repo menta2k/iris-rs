@@ -70,10 +70,10 @@ description: "Task list for 010-live-integrations"
 
 **Goal**: messages arrive. **Independent test**: quickstart step 8.
 
-- [ ] T032 [P] [US4] Failing tests in `crates/iris-notify/tests/`: SMTP accept and reject, webhook signature, redirect refused, private target refused, timeout
-- [ ] T033 [US4] Implement email and webhook in `crates/iris-notify/src/` and replace `send_test` in `crates/iris-core/src/notify.rs` (FR-014)
-- [ ] T034 [US4] Contract tests, then channel storage and endpoints in `crates/iris-db/src/repo/notifications.rs` and `crates/iris-api/src/handlers/notifications.rs` with data-model.md `NotificationChannel.name`, `NotificationChannel.kind`, `NotificationChannel.target`, `NotificationChannel.config`, `NotificationChannel.enabled` and `NotificationChannel.secret_enc`
-- [ ] T035 [US4] Notification channels page `frontend/src/pages/operations/Notifications.vue` with a test button, and tests in `frontend/tests/`
+- [X] T032 [P] [US4] Failing tests in `crates/iris-notify/tests/`: SMTP accept and reject, webhook signature, redirect refused, private target refused, timeout
+- [X] T033 [US4] Implement email and webhook in `crates/iris-notify/src/` and replace `send_test` in `crates/iris-core/src/notify.rs` (FR-014)
+- [X] T034 [US4] Contract tests, then channel storage and endpoints in `crates/iris-db/src/repo/notifications.rs` and `crates/iris-api/src/handlers/notifications.rs` with data-model.md `NotificationChannel.name`, `NotificationChannel.kind`, `NotificationChannel.target`, `NotificationChannel.config`, `NotificationChannel.enabled` and `NotificationChannel.secret_enc`
+- [X] T035 [US4] Notification channels page `frontend/src/pages/operations/Notifications.vue` with a test button, and tests in `frontend/tests/`
 
 ## Phase 7: User Story 5 - Retention (P3)
 

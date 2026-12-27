@@ -264,7 +264,7 @@ async fn main() -> anyhow::Result<()> {
     let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
     let submitter = integrations::submitter(&cfg, outbound.clone());
     integrations::log_modes(&cfg);
-    let notifier = Arc::new(iris_core::StubNotifier::new());
+    let notifier = Arc::new(integrations::notifier(&cfg)?);
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
     // working for known credentials during a Postgres outage (US1 / research D6).

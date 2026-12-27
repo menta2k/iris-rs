@@ -57,8 +57,14 @@ async fn from_nothing_to_a_queued_certificate() {
     assert_eq!(status, 409, "no account yet");
 
     let (status, body) = call("GET", ACCOUNT.into(), None).await;
-    assert_eq!((status, &body["data"]), (200.try_into().unwrap(), &Value::Null));
-    for (email, url) in [("nobody", "https://ca.test/dir"), ("a@b.c", "http://ca.test/dir")] {
+    assert_eq!(
+        (status, &body["data"]),
+        (200.try_into().unwrap(), &Value::Null)
+    );
+    for (email, url) in [
+        ("nobody", "https://ca.test/dir"),
+        ("a@b.c", "http://ca.test/dir"),
+    ] {
         let body = json!({ "email": email, "directory_url": url });
         assert_eq!(call("PUT", ACCOUNT.into(), Some(body)).await.0, 400);
     }
@@ -74,15 +80,25 @@ async fn from_nothing_to_a_queued_certificate() {
     let (status, body) = call("POST", CERTIFICATES.into(), Some(request.clone())).await;
     assert_eq!(status, 202, "{body}");
     let c = &body["data"];
-    assert_eq!((&c["status"], &c["domain"]), (&json!("pending"), &json!("mx.example.com")));
+    assert_eq!(
+        (&c["status"], &c["domain"]),
+        (&json!("pending"), &json!("mx.example.com"))
+    );
     assert_eq!(c["cert_path"], "/tls/mx.example.com/fullchain.pem");
     assert_eq!(c["key_path"], "/tls/mx.example.com/key.pem");
     assert!(c.get("simulated").is_none());
     let path = format!("{CERTIFICATES}/{}", c["id"].as_str().unwrap());
-    assert_eq!(call("POST", CERTIFICATES.into(), Some(request)).await.0, 409);
+    assert_eq!(
+        call("POST", CERTIFICATES.into(), Some(request)).await.0,
+        409
+    );
 
     assert_eq!(call("POST", format!("{path}/renew"), None).await.0, 202);
-    assert_eq!(call("DELETE", provider_path.clone(), None).await.0, 409, "in use");
+    assert_eq!(
+        call("DELETE", provider_path.clone(), None).await.0,
+        409,
+        "in use"
+    );
     assert_eq!(call("DELETE", path.clone(), None).await.0, 204);
     assert_eq!(call("POST", format!("{path}/renew"), None).await.0, 404);
     assert_eq!(call("DELETE", provider_path, None).await.0, 204);
@@ -139,7 +155,9 @@ async fn the_test_button_reports_what_the_provider_says() {
 
 #[tokio::test]
 async fn reading_is_not_enough_to_change() {
-    let Some(h) = Harness::setup().await else { return };
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
     let t = h.token_for_role("viewer").await;
     let id = uuid::Uuid::new_v4();
     for (method, path) in [

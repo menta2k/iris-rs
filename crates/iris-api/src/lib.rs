@@ -287,7 +287,20 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/system-monitor/test",
-            post(handlers::operations::test_monitor),
+            post(handlers::notifications::test_all),
+        )
+        .route(
+            "/notification-channels",
+            get(handlers::notifications::list).post(handlers::notifications::create),
+        )
+        .route(
+            "/notification-channels/:id",
+            axum::routing::put(handlers::notifications::update)
+                .delete(handlers::notifications::delete),
+        )
+        .route(
+            "/notification-channels/:id/test",
+            post(handlers::notifications::test),
         )
         .route(
             "/acme/certificates",

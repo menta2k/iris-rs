@@ -1836,6 +1836,7 @@ dependencies = [
  "iris-doctor",
  "iris-monitoring",
  "iris-mta",
+ "iris-notify",
  "iris-policy",
  "iris-redis",
  "iris-secrets",
@@ -1890,6 +1891,7 @@ dependencies = [
  "iris-db",
  "iris-monitoring",
  "iris-mta",
+ "iris-notify",
  "iris-policy",
  "iris-secrets",
  "iris-selftest",
@@ -2061,6 +2063,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
