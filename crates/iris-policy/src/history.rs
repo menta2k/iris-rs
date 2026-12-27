@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use iris_core::{
-    revision_changed, stored_snapshot, ConfigCatalog, ConfigVersion, ConfigVersionInfo,
-    DomainError, DomainResult, ErrorKind, Page, Pagination, RestoreChange, RestoreDecision,
-    Revision, VersionId,
+    revision_changed, stored_snapshot, AppliedConfig, ClusterNode, ConfigCatalog, ConfigVersion,
+    ConfigVersionInfo, DomainError, DomainResult, ErrorKind, Page, Pagination, RestoreChange,
+    RestoreDecision, Revision, VersionId,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -14,7 +14,8 @@ use serde_json::{json, Value};
 use crate::apply::{Pending, PolicyService};
 use crate::checksum::sha256_hex;
 use crate::diff::{diff, policy_diff, Difference, Entity};
-use crate::node_identity::has_node_scope;
+use crate::node_identity::{decode_snapshot, has_node_scope, node_identity, peer_proxies};
+use crate::render::render_for_node;
 use crate::restore_plan::{plan_restore, touched, RestorePlan};
 
 /// One side of a comparison.
@@ -23,6 +24,21 @@ pub enum Side {
     Version(VersionId),
     /// What is saved, but not necessarily applied.
     Pending,
+}
+
+/// A configuration whose policy can be simulated (spec 019).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Active,
+    Pending,
+    Version(VersionId),
+}
+
+#[derive(Debug, Clone)]
+pub struct SimulatedPolicy {
+    pub revision: Revision,
+    /// Without credentials.
+    pub content: String,
 }
 
 struct Loaded {
@@ -112,6 +128,18 @@ pub(crate) fn stored_policy(stored: &serde_json::Value) -> DomainResult<String> 
     Ok(crate::render(&snapshot)?.content)
 }
 
+/// The policy of the node `me` for a snapshot without credentials.
+fn policy_for(
+    me: &ClusterNode,
+    nodes: &[ClusterNode],
+    stored: &serde_json::Value,
+) -> DomainResult<String> {
+    let snapshot = decode_snapshot(&stored.to_string(), me, nodes)?;
+    let proxies = peer_proxies(nodes, &me.node_id);
+    let identity = node_identity(me, &snapshot, &proxies);
+    Ok(render_for_node(&snapshot, &identity)?.content)
+}
+
 impl PolicyService {
     pub async fn versions(&self, page: Pagination) -> DomainResult<Page<ConfigVersionInfo>> {
         self.state.versions(page).await
@@ -143,6 +171,42 @@ impl PolicyService {
                 }
             }
         })
+    }
+
+    /// The policy of `target`, in a cluster as the node `me` gets it. `None` if nothing
+    /// was applied yet. `own` is what `me` uses if that is not the active configuration.
+    pub async fn policy_of(
+        &self,
+        target: Target,
+        me: Option<&ClusterNode>,
+        nodes: &[ClusterNode],
+        own: Option<&AppliedConfig>,
+    ) -> DomainResult<Option<SimulatedPolicy>> {
+        if let (Target::Active, Some(me), Some(own)) = (target, me, own) {
+            // Read once to leave out the credentials, which it still has.
+            let stored = stored_snapshot(&decode_snapshot(&own.snapshot, me, nodes)?)?;
+            return Ok(Some(SimulatedPolicy {
+                revision: Revision(own.checksum.clone()),
+                content: policy_for(me, nodes, &stored)?,
+            }));
+        }
+        let side = match target {
+            Target::Pending => Side::Pending,
+            Target::Version(id) => Side::Version(id),
+            Target::Active => match self.state.active_version().await? {
+                Some(active) => Side::Version(active.info.version),
+                None => return Ok(None),
+            },
+        };
+        let loaded = self.load(side).await?;
+        let content = match me {
+            None => loaded.content,
+            Some(me) => policy_for(me, nodes, &loaded.snapshot)?,
+        };
+        Ok(Some(SimulatedPolicy {
+            revision: loaded.revision,
+            content,
+        }))
     }
 
     pub async fn compare(&self, from: Side, to: Side) -> DomainResult<Comparison> {

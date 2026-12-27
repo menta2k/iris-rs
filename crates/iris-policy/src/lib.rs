@@ -16,7 +16,7 @@ pub mod snapshot;
 pub use apply::{ApplyRequest, Pending, PolicyService, PolicyStatus, Preview, PublishOutcome};
 pub use checksum::{checksums, init_block, publish_checksum, sha256_hex};
 pub use diff::{diff, policy_diff, summary, Change, Difference, Entity, FieldChange};
-pub use history::{Comparison, Side};
+pub use history::{Comparison, Side, SimulatedPolicy, Target};
 pub use lint::lint;
 pub use node_identity::{
     decode_snapshot, has_node_scope, node_effects, node_identity, peer_proxies, NodeEffect,

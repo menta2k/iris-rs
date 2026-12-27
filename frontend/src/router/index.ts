@@ -53,6 +53,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/domain-safety/suppressions', component: () => import('../pages/domain-safety/Suppressions.vue') },
   { path: '/domain-safety/tls', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'tls' } },
   { path: '/domain-safety/domain-check', component: () => import('../pages/domain-safety/DomainCheck.vue') },
+  { path: '/tools/simulator', component: () => import('../pages/tools/Simulator.vue') },
   { path: '/tools/self-test', component: () => import('../pages/tools/SelfTest.vue') },
   { path: '/operations/bounces', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'bounces' } },
   { path: '/operations/alerts', component: () => import('../pages/operations/Alerts.vue') },

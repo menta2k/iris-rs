@@ -56,6 +56,8 @@ mod security_leak;
 mod self_test;
 #[path = "contract/settings.rs"]
 mod settings;
+#[path = "contract/simulator.rs"]
+mod simulator;
 #[path = "contract/suppressions.rs"]
 mod suppressions;
 #[path = "contract/users.rs"]

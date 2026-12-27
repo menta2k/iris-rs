@@ -387,6 +387,7 @@ async fn main() -> anyhow::Result<()> {
         messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
         analytics: analytics.clone(),
         warmups: warmups.clone(),
+        policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
         ip_health: ip_health.clone(),
         ip_checks: ip_checks.clone(),
         queues: queues.clone(),

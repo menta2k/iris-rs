@@ -30,6 +30,7 @@ pub mod provider;
 pub mod queue;
 pub mod repo;
 pub mod retention;
+pub mod simulation;
 pub mod snapshot;
 pub mod suppression_import;
 pub mod suppression_list;

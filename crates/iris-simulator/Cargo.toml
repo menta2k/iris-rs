@@ -1,0 +1,18 @@
+[package]
+name = "iris-simulator"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+iris-core = { workspace = true }
+mlua = { workspace = true }
+ipnet = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+iris-policy = { workspace = true }
+uuid = { workspace = true }

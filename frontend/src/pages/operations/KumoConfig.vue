@@ -15,6 +15,7 @@ import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
 import ConfigDiff from '../../components/ConfigDiff.vue'
 import DeploymentPanel from '../../components/DeploymentPanel.vue'
+import { fetchTests, outcomeText, runTests, type TestRun } from '../../services/simulator'
 
 const DEFAULT_SOAK_SECS = 30
 const REFRESH_MS = 3000
@@ -31,6 +32,12 @@ const oneByOne = ref(false)
 const soakSecs = ref(DEFAULT_SOAK_SECS)
 const first = ref('')
 const deploying = ref(false)
+/** The saved tests with what is shown here. Null without tests. */
+const tests = ref<TestRun | null>(null)
+const testsError = ref('')
+let refreshing: Promise<void> = Promise.resolve()
+let latest = 0
+const failedTests = computed(() => (tests.value?.data ?? []).filter((t) => !t.passed))
 const panel = ref<{ load: () => Promise<void> } | null>(null)
 
 const nodeIds = computed(() => (preview.value?.nodes ?? []).map((n) => n.node_id))
@@ -67,14 +74,49 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : 'Unexpected error'
 }
 
-async function refresh(): Promise<void> {
+/** Runs the saved tests for what is shown, if there are any. */
+async function test(turn: number): Promise<void> {
+  tests.value = null
+  testsError.value = ''
+  if (!auth.can('routing:read')) return
+  let run: TestRun | null = null
+  let problem = ''
+  try {
+    run = (await fetchTests()).length ? await runTests('pending') : null
+    if (run && run.revision !== preview.value?.revision) {
+      problem = 'the configuration changed meanwhile. Reload this page'
+    }
+  } catch (e: unknown) {
+    problem = messageOf(e)
+  }
+  if (turn !== latest) return
+  tests.value = problem ? null : run
+  testsError.value = problem
+}
+
+/** What to ask before Apply, if anything. */
+function doubt(): string {
+  if (testsError.value) return 'The saved tests could not be run. Apply anyway?'
+  const failed = failedTests.value.length
+  if (!failed) return ''
+  return `${failed} of ${tests.value?.data.length} saved tests give another result than expected. Apply anyway?`
+}
+
+async function load(turn: number): Promise<void> {
   error.value = ''
   try {
     preview.value = await previewConfig()
+    await test(turn)
     status.value = (await configStatus()).data
   } catch (e: unknown) {
     error.value = messageOf(e)
   }
+}
+
+function refresh(): Promise<void> {
+  latest += 1
+  refreshing = load(latest)
+  return refreshing
 }
 
 async function apply(): Promise<void> {
@@ -84,6 +126,9 @@ async function apply(): Promise<void> {
   lastApply.value = null
   busy.value = true
   try {
+    await refreshing
+    const question = doubt()
+    if (question && !window.confirm(question)) return
     lastApply.value = await applyConfig(preview.value.revision, note.value.trim(), rollout())
     note.value = ''
     await Promise.all([refresh(), panel.value?.load()])
@@ -224,6 +269,30 @@ onMounted(refresh)
         </ul>
       </div>
 
+      <div v-if="tests || testsError">
+        <h3>Saved tests</h3>
+        <p v-if="testsError" class="error" role="alert">They could not be run: {{ testsError }}</p>
+        <p v-else-if="tests && !failedTests.length" class="tests">
+          <span class="badge badge-ok">All {{ tests.data.length }} as expected</span>
+        </p>
+        <template v-else-if="tests">
+          <p class="tests">
+            <span class="badge badge-bad">{{ failedTests.length }} of {{ tests.data.length }} not as expected</span>
+            <router-link to="/tools/simulator">Policy Simulator</router-link>
+          </p>
+          <ul class="failed">
+            <li v-for="t in failedTests" :key="t.id">
+              <strong>{{ t.name }}</strong
+              >: expected {{ outcomeText(t.expected) }}, but
+              {{ t.actual ? `it is ${outcomeText(t.actual)}` : 'there was no time to run it' }}
+            </li>
+          </ul>
+        </template>
+        <p v-if="tests && !tests.suppressions_checked" class="tests soft">
+          Suppressions were not checked, because you may not see them.
+        </p>
+      </div>
+
       <label v-if="auth.can('vmta:write')" class="note">
         Note (optional)
         <input v-model="note" type="text" maxlength="500" placeholder="Why this change is made" />
@@ -305,6 +374,24 @@ section > .card {
   padding: 0;
   list-style: none;
   font-size: 0.875rem;
+}
+.tests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.failed {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+  list-style: disc;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.soft {
+  margin-top: 0.4rem;
+  color: var(--color-ink-soft);
 }
 .note {
   display: grid;

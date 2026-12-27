@@ -50,6 +50,8 @@ const NON_DESCRIPTOR_BODIES = new Set<string>([
   'IncidentNoteBody', // Incident.vue
   'SilenceBody', // SilenceForm.vue
   'WarmupBody', // Warmup.vue
+  'RunBody', // Simulator.vue
+  'RunTestsBody', // Simulator.vue
   'WarmupPlanBody', // Warmup.vue
   'BounceRuleBody', // BounceRules.vue
   'RotationBody', // DkimRotation.vue

@@ -186,6 +186,34 @@ a number of messages for each day (1 to 90 days, never falling); *Propose* makes
 **Sending → Sending IPs** shows for each VMTA how receivers take its mail, the blocklists that
 have it, and whether its reverse DNS leads back to it. Lists and DNS are asked every 4 hours.
 
+## Policy simulator
+
+**Tools → Policy Simulator** answers what KumoMTA would do with a message. You describe it:
+recipient, sender, headers, listener, client address, login and what the spam scan says. Iris
+runs the generated policy itself for it, and says step by step why.
+
+- Choose the **active** configuration, the one **not applied yet** or an earlier version, and
+  compare two of them. In a cluster, choose the node.
+- **Nothing is sent or written.** The policy runs without files, network and commands, for at
+  most 2 seconds and with at most 64 MB.
+- Real data is used for suppressions and the present numbers of warm-ups. Those who may not see
+  suppressions (`suppression:read`) are told that they were not checked, and those who may not
+  see inbound routes (`webhook:read`) do not see where these lead. Whether an SMTP user exists
+  can be found out with `routing:read`.
+- A cluster node that still uses an earlier configuration is simulated with that one.
+- Assumed: the password of the login is right, the scanner says what you chose, and no limit is
+  reached yet. DNS is not asked, so the receiving server is not shown. Traffic shaping
+  automation is not simulated; the result says so if it is on.
+- If the policy uses something that the simulator does not know, the result is "Not known"
+  with its name.
+
+**Saved tests.** Save a message with the result you expect, up to 200. **KumoMTA Config** runs
+them for what is not applied yet, lists those that give another result, and asks before Apply.
+Only the page does this: Apply through the API does not run them.
+
+API: `POST /simulator/run`, `/simulator/tests` and `/simulator/tests/run`, with `routing:read`,
+and `routing:write` to change tests.
+
 ## Allowed From domains (submission guardrail, spec 007)
 
 A submission listener MAY carry an optional `allowed_from_domains` list. When it is

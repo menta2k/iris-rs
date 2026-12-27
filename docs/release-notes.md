@@ -1,5 +1,20 @@
 # Release notes
 
+## Unreleased: policy simulator (spec 019)
+
+- **Tools → Policy Simulator** shows what KumoMTA would do with a message, and why: accepted
+  or refused, inbound route, queue, VMTA group and addresses. It runs the generated policy
+  itself, and compares the active configuration with the one that is not applied yet. Nothing
+  is sent. See [kumomta-config.md](./kumomta-config.md#policy-simulator).
+- **Messages can be saved as tests.** **KumoMTA Config** runs them, lists those with another
+  result than expected, and asks before it applies such a configuration.
+- **Forwarded mail uses the VMTA group of its routing rule.** Rules had no effect on inbound
+  routes of the type "forward". If a rule matches such mail, check that the addresses of its
+  group can reach the destination. The queue is then named `group@iris_route_N` instead of
+  `iris_route_N`: suspend it again under the new name if it was suspended.
+- The generated policy looks a little different, so the configuration is shown as not applied
+  after the update, without a changed entry. Apply it once.
+
 ## Unreleased: IP reputation and warm-up (spec 016)
 
 **What changes for existing installations**

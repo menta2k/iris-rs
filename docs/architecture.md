@@ -16,6 +16,7 @@ TimescaleDB to power the logs/bounces/feedback/DMARC/dashboard views.
 | `iris-db` | sqlx repositories + migrations (Postgres/TimescaleDB) |
 | `iris-redis` | Streams consumer groups + suppression cache |
 | `iris-policy` | Typed snapshot → minijinja Lua render + full_moon lint + dual checksums |
+| `iris-simulator` | Runs a generated policy for a described message in a Lua sandbox |
 | `iris-mta` | kumod adapter (`MtaAdapter`) + stub |
 | `iris-rspamd` | rspamd client + stub |
 | `iris-acme` | Certificate issuance/renewal (`CertificateManager`) + stub |

@@ -17,6 +17,7 @@ members = [
     "crates/iris-auth",
     "crates/iris-api",
     "crates/iris-selftest",
+    "crates/iris-simulator",
     "crates/iris-workers",
     "crates/iris-testkit",
     "crates/iris-doctor",
@@ -46,6 +47,7 @@ iris-llm = { path = "crates/iris-llm" }
 iris-auth = { path = "crates/iris-auth" }
 iris-api = { path = "crates/iris-api" }
 iris-selftest = { path = "crates/iris-selftest" }
+iris-simulator = { path = "crates/iris-simulator" }
 iris-workers = { path = "crates/iris-workers" }
 iris-testkit = { path = "crates/iris-testkit" }
 
@@ -96,6 +98,9 @@ quick-xml = { version = "0.37", features = ["serialize"] }
 # Policy engine
 minijinja = "2"
 full_moon = "1"
+# Runs the generated policy in the simulator. The same library and Lua version as kumod.
+mlua = { version = "0.12", features = ["lua54", "vendored", "serde"] }
+ipnet = "2"
 sha2 = "0.10"
 similar = "2"
 hmac = "0.12"

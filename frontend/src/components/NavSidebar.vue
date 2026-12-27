@@ -123,7 +123,10 @@ const allGroups: NavGroup[] = [
   {
     title: 'Tools',
     icon: 'tools',
-    items: [{ label: 'Self Test', to: '/tools/self-test', permission: 'tools:read' }],
+    items: [
+      { label: 'Policy Simulator', to: '/tools/simulator', permission: 'routing:read' },
+      { label: 'Self Test', to: '/tools/self-test', permission: 'tools:read' },
+    ],
   },
   {
     title: 'Access & Security',

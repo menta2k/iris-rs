@@ -97,6 +97,17 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::warmup::events),
         )
         .route("/warmup/stats", get(handlers::warmup::stats))
+        // ---- Policy simulator (routing:*) ----
+        .route("/simulator/run", post(handlers::simulator::run))
+        .route(
+            "/simulator/tests",
+            get(handlers::simulator::list).post(handlers::simulator::create),
+        )
+        .route("/simulator/tests/run", post(handlers::simulator::run_tests))
+        .route(
+            "/simulator/tests/:id",
+            put(handlers::simulator::update).delete(handlers::simulator::delete),
+        )
         .route("/sending-ips", get(handlers::sending_ips::list))
         .route("/sending-ips/:vmta_id", get(handlers::sending_ips::get))
         .route(

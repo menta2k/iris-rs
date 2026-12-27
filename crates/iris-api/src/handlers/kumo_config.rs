@@ -30,7 +30,7 @@ pub(super) async fn cluster_nodes(svc: &Services) -> Result<Vec<ClusterNode>, Ap
 }
 
 /// The nodes that do not use the active configuration.
-async fn behind(svc: &Services, nodes: &[ClusterNode]) -> Result<Vec<String>, ApiError> {
+pub(super) async fn behind(svc: &Services, nodes: &[ClusterNode]) -> Result<Vec<String>, ApiError> {
     let active = svc.policy.applied().await?;
     if nodes.is_empty() || active.checksum.is_empty() {
         return Ok(vec![]);

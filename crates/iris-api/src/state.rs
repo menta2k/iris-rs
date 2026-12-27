@@ -29,6 +29,7 @@ pub struct Services {
     pub messages: Arc<dyn MessageRepository>,
     pub analytics: Arc<dyn iris_core::AnalyticsRepository>,
     pub warmups: Arc<dyn iris_core::WarmupRepository>,
+    pub policy_tests: Arc<dyn iris_core::simulation::PolicyTestRepository>,
     pub ip_health: Arc<dyn iris_core::IpHealthRepository>,
     pub ip_checks: Arc<iris_workers::IpHealthJob>,
     /// Queues of all nodes (spec 014).

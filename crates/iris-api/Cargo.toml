@@ -19,6 +19,7 @@ iris-selftest = { workspace = true }
 iris-cluster = { workspace = true }
 iris-auth = { workspace = true }
 iris-policy = { workspace = true }
+iris-simulator = { workspace = true }
 iris-secrets = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-acme = { workspace = true }

@@ -554,22 +554,28 @@ kumo.on('smtp_server_message_received', function(msg)
 {%- if r.match_conditions.any %}
 {%- for c in r.match_conditions.any %}
   if msg:get_meta('tenant') == nil and msg:get_first_named_header_value({{ c.header | lua_str }}) == {{ c.value | lua_str }} then msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
-{%- endfor %}
+{% endfor %}
 {%- else %}
   if msg:get_meta('tenant') == nil and msg:get_first_named_header_value({{ r.match_header | lua_str }}) == {{ r.match_conditions.equals | lua_str }} then msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
-{%- endif %}
+{% endif %}
 {%- elif r.match_type == 'recipient_email' %}
   if msg:get_meta('tenant') == nil and string.lower(msg:recipient().user .. '@' .. msg:recipient().domain) == {{ r.match_recipient | lower | lua_str }} then msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
-{%- elif r.match_type == 'recipient_domain' or (r.match_type == '' and r.match_recipient) %}
+{% elif r.match_type == 'recipient_domain' or (r.match_type == '' and r.match_recipient) %}
   if msg:get_meta('tenant') == nil and msg:recipient().domain == {{ r.match_recipient | lower | lua_str }} then msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
-{%- elif r.match_type == 'sender_ip' or (r.match_type == '' and r.match_sender_ip) %}
+{% elif r.match_type == 'sender_ip' or (r.match_type == '' and r.match_sender_ip) %}
   if msg:get_meta('tenant') == nil and ((msg:get_meta('received_from') or ''):match('^[^:]+')) == {{ r.match_sender_ip | lua_str }} then msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
-{%- endif %}
+{% endif %}
 {%- endif %}
 {%- endfor %}
 {%- if global.pinned_pools %}
 
   do local _t = msg:get_meta('tenant'); if _t and _t ~= '' then msg:set_meta('tenant', iris_pin_pool(_t, msg:id())) end end
+{% endif %}
+{%- if inbound_routes | selectattr('kind', 'equalto', 'forward') | list %}
+  -- KumoMTA knows the group of a queue only by the name of the queue.
+  if msg:get_meta('iris_route_kind') == 'forward' and (msg:get_meta('tenant') or '') ~= '' then
+    msg:set_meta('queue', msg:get_meta('tenant') .. '@' .. msg:get_meta('queue'))
+  end
 {% endif %}
 {%- for d in dkim_signers %}
   msg:dkim_sign(kumo.dkim.rsa_sha256_signer {

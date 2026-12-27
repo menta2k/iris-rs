@@ -171,6 +171,7 @@ impl Harness {
         let ip_health = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
         let mut services = Services {
             warmups: Arc::new(iris_db::PgWarmupRepository::new(pool.clone())),
+            policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
             ip_checks: Arc::new(iris_workers::IpHealthJob::new(
                 ip_health.clone(),
                 Arc::new(iris_api::Blocklists::new(vec![], Arc::new(NoDns))),

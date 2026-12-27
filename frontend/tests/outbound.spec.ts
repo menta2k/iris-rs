@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 
 // Mock the outbound service so the component tests don't hit the network.
+vi.mock('../src/services/simulator', () => ({ fetchTests: vi.fn(async () => []) }))
 vi.mock('../src/services/outbound', () => ({
   previewConfig: vi.fn(),
   configStatus: vi.fn(),
