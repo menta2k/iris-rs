@@ -36,7 +36,7 @@ const healthy: Processing = {
 function reply(processing: Processing): void {
   vi.mocked(apiFetch).mockImplementation(async (path: string) => {
     if (path === '/workers') return { data: processing }
-    if (path === '/worker-errors') return { data: [], meta: {} }
+    if (path.startsWith('/worker-errors?')) return { data: [], meta: {} }
     if (path === '/dashboard/summary') {
       return {
         data: { total_messages: 0, bounces: 0, suppressions: 0, probes: 0, workers_healthy: processing.healthy },

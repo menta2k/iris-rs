@@ -92,50 +92,85 @@ export interface WorkerError {
   occurred_at: string
 }
 
-export async function listWorkerErrors(): Promise<{ data: WorkerError[]; meta: PageMeta }> {
-  return apiFetch('/worker-errors')
-}
+import { listPage, type ListParams } from './paging'
 
-/**
- * Subscribe to the live event stream. Returns an abort function. `onEvent` is
- * called with each parsed JSON event payload.
- */
+export const listWorkerErrors = (params: ListParams) => listPage<WorkerError>('/worker-errors', params)
+
+export type StreamState = 'off' | 'connecting' | 'live' | 'retrying' | 'unauthorized' | 'forbidden' | 'failed'
+
 export function streamEvents(
   onEvent: (event: Record<string, unknown>) => void,
+  onState: (state: StreamState) => void,
 ): () => void {
   const controller = new AbortController()
-  const token = getToken()
+  const { signal } = controller
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let delay = 1000
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
 
-  void (async () => {
+  async function connect() {
+    onState('connecting')
+    let opened: number | undefined
     try {
+      const token = getToken()
       const response = await fetch('/api/v1/events/stream', {
         headers: token ? { authorization: `Bearer ${token}` } : {},
-        signal: controller.signal,
+        signal,
       })
-      if (!response.body) return
-      const reader = response.body.getReader()
+      const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+      if (signal.aborted || !response.ok || mime !== 'text/event-stream' || !response.body) {
+        void response.body?.cancel().catch(() => {})
+        if (signal.aborted) return
+        if (response.status === 401 || response.status === 403) {
+          onState(response.status === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
+        if (response.status !== 429 && response.status < 500) {
+          onState('failed')
+          return
+        }
+        throw new Error('Temporary stream failure')
+      }
+      reader = response.body.getReader()
+      opened = Date.now()
+      onState('live')
       const decoder = new TextDecoder()
       let buffer = ''
-      for (;;) {
+      while (!signal.aborted) {
         const { done, value } = await reader.read()
-        if (done) break
+        if (done || signal.aborted) break
         buffer += decoder.decode(value, { stream: true })
-        const frames = buffer.split('\n\n')
+        const frames = buffer.split(/\r?\n\r?\n/)
         buffer = frames.pop() ?? ''
         for (const frame of frames) {
-          const line = frame.split('\n').find((l) => l.startsWith('data:'))
-          if (!line) continue
+          const line = frame.split('\n').find(l => l.startsWith('data:'))
+          if (!line || signal.aborted) continue
           try {
-            onEvent(JSON.parse(line.slice('data:'.length).trim()))
+            const event = JSON.parse(line.slice(5))
+            if (event?.topic === 'mail') onEvent(event)
           } catch {
-            // ignore keep-alive / non-JSON frames
+            // Ignore malformed frames.
           }
         }
       }
     } catch {
-      // aborted or network error — the caller re-subscribes on remount
+      // Transport failures and clean EOF both require a fresh connection.
+    } finally {
+      reader?.releaseLock()
+      reader = undefined
     }
-  })()
+    if (signal.aborted) return
+    if (opened !== undefined && Date.now() - opened >= 30000) delay = 1000
+    onState('retrying')
+    timer = setTimeout(connect, delay)
+    delay = Math.min(delay * 2, 30000)
+  }
 
-  return () => controller.abort()
+  void connect()
+  return () => {
+    clearTimeout(timer)
+    controller.abort()
+    void reader?.cancel().catch(() => {})
+    onState('off')
+  }
 }

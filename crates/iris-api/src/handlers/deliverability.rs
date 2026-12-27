@@ -18,6 +18,7 @@ use super::domains::rotation_json;
 use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::pagination::AdminQuery;
 use crate::state::AppState;
 
 pub(super) fn id(s: &str) -> Result<Uuid, DomainError> {
@@ -153,10 +154,10 @@ pub async fn upsert_tls(
 pub async fn list_dsn(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<PageQ>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let page = s.services()?.dsn.list_dsn(q.p()).await?;
+    let page = s.services()?.dsn.search_dsn(q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|d| json!({
             "id": d.id, "verp": d.verp, "recipient": d.recipient,
@@ -208,14 +209,14 @@ pub async fn ingest_dsn(
 pub async fn list_bounces(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<PageQ>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let filter = iris_core::MailRecordFilter {
         kind: Some("Bounce".into()),
         ..Default::default()
     };
-    let page = s.services()?.mail.list(filter, q.p()).await?;
+    let page = s.services()?.mail.search(filter, q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "recipient": r.recipient, "domain": r.domain,
@@ -279,10 +280,10 @@ pub async fn verify_feedback_loop(
 pub async fn list_feedback_reports(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<PageQ>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let page = s.services()?.feedback.list_reports(q.p()).await?;
+    let page = s.services()?.feedback.search_reports(q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "feedback_type": r.feedback_type, "original_rcpt": r.original_rcpt,
@@ -322,10 +323,10 @@ pub async fn ingest_feedback_report(
 pub async fn list_dmarc_reports(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<PageQ>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let page = s.services()?.dmarc.list_reports(q.p()).await?;
+    let page = s.services()?.dmarc.search_reports(q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "org_name": r.org_name, "report_id": r.report_id, "domain": r.domain,

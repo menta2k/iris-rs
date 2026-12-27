@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { listMail, streamEvents, type MailFilter, type MailRecord } from '../../services/observe'
+import { listMail, streamEvents, type MailFilter, type MailRecord, type StreamState } from '../../services/observe'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 import MessageTimeline from '../../components/MessageTimeline.vue'
@@ -11,7 +11,17 @@ const route = useRoute()
 const rows = ref<MailRecord[]>([])
 const selected = ref<MailRecord | null>(null)
 const error = ref('')
-const live = ref(true)
+const state = ref<StreamState>('off')
+const labels = {
+  off: 'Live off', connecting: 'Connecting…', retrying: 'Retrying…',
+  unauthorized: 'Live stopped. Sign in again.', forbidden: 'Live stopped. Mail access denied.',
+  live: 'Live', failed: 'Live unavailable. Click to retry.',
+}
+let generation = 0
+let loading = false
+let pending = false
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+
 const liveCount = ref(0)
 // Dashboard charts drill down here via ?kind=&domain=&recipient= query params.
 const qp = (k: string): string => {
@@ -23,6 +33,8 @@ const filter = reactive<MailFilter>({
   domain: qp('domain'),
   recipient: qp('recipient'),
 })
+/** What the list shows. Live updates must not use what is still being typed. */
+let applied: MailFilter = { ...filter }
 const page = ref(1)
 const pageSize = ref(25)
 const total = ref(0)
@@ -34,25 +46,37 @@ function messageOf(e: unknown): string {
 }
 
 async function refresh(): Promise<void> {
+  const request = ++generation
+  loading = true
+  pending = false
+  clearTimeout(refreshTimer)
+  refreshTimer = undefined
   error.value = ''
   try {
     const clean: MailFilter = {
-      kind: filter.kind || undefined,
-      domain: filter.domain || undefined,
-      recipient: filter.recipient || undefined,
+      kind: applied.kind || undefined,
+      domain: applied.domain || undefined,
+      recipient: applied.recipient || undefined,
       page: page.value,
       page_size: pageSize.value,
     }
     const reply = await listMail(clean)
+    if (request !== generation) return
     rows.value = reply.data
     total.value = reply.meta.total
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    if (request === generation) error.value = messageOf(e)
+  } finally {
+    if (request === generation) {
+      loading = false
+      if (pending) queueRefresh()
+    }
   }
 }
 
 /** Reset to page 1 and reload — used by the filter form and page-size change. */
 function search(): void {
+  applied = { ...filter }
   page.value = 1
   void refresh()
 }
@@ -68,31 +92,42 @@ function onPageSize(n: number): void {
   void refresh()
 }
 
-function startLive(): void {
-  stopStream = streamEvents((event) => {
-    if (event.topic !== 'mail') return
-    liveCount.value += 1
-    // A live event signals new data; refresh the list (debounce-free for now).
-    void refresh()
+function queueRefresh() {
+  pending = true
+  if (!loading && refreshTimer === undefined) refreshTimer = setTimeout(refresh, 150)
+}
+
+function startLive() {
+  stopStream = streamEvents(() => {
+    liveCount.value++
+    queueRefresh()
+  }, next => {
+    state.value = next
+    if (next === 'live') queueRefresh()
+    if (next === 'unauthorized' || next === 'forbidden' || next === 'failed') stopStream = null
   })
 }
 
-function toggleLive(): void {
-  live.value = !live.value
-  if (live.value) {
-    startLive()
-  } else if (stopStream) {
-    stopStream()
-    stopStream = null
-  }
+function stopLive() {
+  stopStream?.()
+  stopStream = null
+  pending = false
+  clearTimeout(refreshTimer)
+  refreshTimer = undefined
+}
+
+function toggleLive() {
+  if (stopStream) stopLive()
+  else startLive()
 }
 
 onMounted(() => {
   void refresh()
-  if (live.value) startLive()
+  startLive()
 })
 onUnmounted(() => {
-  if (stopStream) stopStream()
+  generation++
+  stopLive()
 })
 </script>
 
@@ -103,8 +138,8 @@ onUnmounted(() => {
       description="Delivery, bounce and feedback events as they happen. Click a row for the full record."
     >
       <template #actions>
-        <button type="button" :class="live ? 'btn-live' : 'btn-ghost'" @click="toggleLive">
-          {{ live ? `● Live (${liveCount})` : 'Live off' }}
+        <button type="button" :class="state === 'live' ? 'btn-live' : 'btn-ghost'" @click="toggleLive">
+          {{ state === 'live' ? `● Live (${liveCount})` : labels[state] }}
         </button>
       </template>
     </PageHeader>

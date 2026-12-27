@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use iris_core::entity::{MonitoringAccount, ProbeEvent};
-use iris_core::model::{Page, Pagination};
+use iris_core::model::{Page, Search};
 use iris_core::repo::NewMonitoringAccount;
 use iris_core::{DomainError, DomainResult, MonitoringProbe, MonitoringRepository, ProbeStep};
 use serde_json::Value;
@@ -23,10 +23,20 @@ impl PgMonitoringRepository {
 }
 
 /// With the error, if that is the last thing that happened.
-const LIST_PROBES: &str = "SELECT p.*, (
+const LIST_PROBES: &str = "SELECT p.id, p.account_id, p.subject, p.token, p.status,
+        p.placement, p.sent_at, p.fetched_at, (
         SELECT e.detail->>'error' FROM monitoring_probe_events e
-        WHERE e.probe_id = p.id ORDER BY e.occurred_at DESC LIMIT 1
+        WHERE e.probe_id = p.id ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1
     ) AS reason FROM monitoring_probes p";
+
+/// A text search examines reasons across the entire result set. Join the
+/// latest events once instead of looking up each probe twice for count/page.
+const SEARCH_PROBES: &str = "SELECT p.id, p.account_id, p.subject, p.token, p.status,
+        p.placement, p.sent_at, p.fetched_at, latest.reason FROM monitoring_probes p
+        LEFT JOIN (
+            SELECT DISTINCT ON (probe_id) probe_id, detail->>'error' AS reason
+            FROM monitoring_probe_events ORDER BY probe_id, occurred_at DESC, id DESC
+        ) latest ON latest.probe_id = p.id";
 
 fn row_to_account(r: &sqlx::postgres::PgRow) -> MonitoringAccount {
     MonitoringAccount {
@@ -121,49 +131,28 @@ impl MonitoringRepository for PgMonitoringRepository {
         .fetch_one(&self.pool).await.map_err(map_sqlx)?;
         Ok(row_to_probe(&r))
     }
-    async fn list_probes(
+    async fn search_probes(
         &self,
         account_id: Option<Uuid>,
-        page: Pagination,
+        search: Search,
     ) -> DomainResult<Page<MonitoringProbe>> {
-        let p = page.clamped();
-        let (total, rows) = if let Some(aid) = account_id {
-            let total: i64 =
-                sqlx::query("SELECT count(*) AS n FROM monitoring_probes WHERE account_id=$1")
-                    .bind(aid)
-                    .fetch_one(&self.pool)
-                    .await
-                    .map_err(map_sqlx)?
-                    .get("n");
-            let rows = sqlx::query(&format!(
-                "{LIST_PROBES} WHERE account_id=$1 ORDER BY sent_at DESC LIMIT $2 OFFSET $3"
-            ))
-            .bind(aid)
-            .bind(p.limit() as i64)
-            .bind(p.offset() as i64)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-            (total, rows)
-        } else {
-            let total: i64 = sqlx::query("SELECT count(*) AS n FROM monitoring_probes")
-                .fetch_one(&self.pool)
-                .await
-                .map_err(map_sqlx)?
-                .get("n");
-            let rows = sqlx::query(&format!(
-                "{LIST_PROBES} ORDER BY sent_at DESC LIMIT $1 OFFSET $2"
-            ))
-            .bind(p.limit() as i64)
-            .bind(p.offset() as i64)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-            (total, rows)
-        };
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            if search.query().is_some() { SEARCH_PROBES } else { LIST_PROBES },
+            &["subject", "status", "CASE placement WHEN 'missing' THEN 'Missing: did not arrive within 24 hours'
+                 WHEN 'unknown' THEN 'Arrived; POP3 cannot tell inbox from spam' ELSE placement END", "reason"],
+            Some("sent_at"),
+            |sql| {
+                if let Some(id) = account_id {
+                    sql.push(" AND account_id = ").push_bind(id);
+                }
+            },
+        ).await?;
         Ok(Page {
             items: rows.iter().map(row_to_probe).collect(),
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })

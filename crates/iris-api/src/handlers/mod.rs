@@ -32,3 +32,12 @@ pub mod suppressions;
 pub mod users;
 pub mod warmup;
 pub mod workers;
+
+/// External credentials use their provider's password policy. Preserve the
+/// exact value when the operator supplied a nonblank secret.
+fn credential_password(password: &str) -> iris_core::DomainResult<&str> {
+    if password.trim().is_empty() {
+        return Err(iris_core::DomainError::validation("password is required"));
+    }
+    Ok(password)
+}

@@ -11,6 +11,9 @@ use utoipa::OpenApi;
 
 use crate::state::AppState;
 
+mod admin_contract;
+use admin_contract::AdminContract;
+
 /// Liveness probe.
 #[utoipa::path(get, path = "/health", responses((status = 200, description = "Service is up")))]
 pub async fn health() -> &'static str {
@@ -21,6 +24,7 @@ pub async fn health() -> &'static str {
 #[derive(Debug, OpenApi)]
 #[openapi(
     info(title = "iris-rs Admin API", version = "0.1.0"),
+    modifiers(&AdminContract),
     paths(
         health,
         crate::handlers::workers::list,
@@ -133,16 +137,21 @@ pub async fn openapi_json() -> impl IntoResponse {
     Json(ApiDoc::openapi())
 }
 
-/// Server-sent events for live views (mail logs, config status, …). Requires a
-/// valid session (bearer): the frontend streams via `fetch` so it can send the
-/// Authorization header that native `EventSource` cannot.
+/// Authenticated mail updates. The broadcast bus also carries service controls.
 pub async fn sse_stream(
     State(state): State<AppState>,
-    _user: crate::auth::AuthUser,
-) -> impl IntoResponse {
+    user: crate::auth::AuthUser,
+) -> Result<impl IntoResponse, crate::error::ApiError> {
+    user.require(iris_core::Permission::MailRead)?;
     let rx = state.events.subscribe();
     let stream = BroadcastStream::new(rx)
         .filter_map(Result::ok)
+        .filter(|msg| {
+            serde_json::from_str::<serde_json::Value>(msg)
+                .is_ok_and(|event| event["topic"] == "mail")
+        })
         .map(|msg| Ok::<Event, std::convert::Infallible>(Event::default().data(msg)));
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    // Flush headers through buffering proxies even when the mail queue is idle.
+    let ready = tokio_stream::once(Ok(Event::default().comment("connected")));
+    Ok(Sse::new(ready.chain(stream)).keep_alive(KeepAlive::default()))
 }

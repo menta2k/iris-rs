@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use iris_core::entity::{
     DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, TlsPolicy,
 };
-use iris_core::model::{Page, Pagination};
+use iris_core::model::{Page, Search};
 use iris_core::repo::{
     DkimRepository, DmarcRepository, DsnRepository, FeedbackRepository, NewDkimDomain,
     NewFeedbackReport, TlsPolicyRepository,
@@ -159,20 +159,17 @@ impl PgDsnRepository {
 }
 #[async_trait]
 impl DsnRepository for PgDsnRepository {
-    async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>> {
-        let p = page.clamped();
-        let total: i64 = sqlx::query("SELECT count(*) AS n FROM dsn_messages")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-        let rows =
-            sqlx::query("SELECT * FROM dsn_messages ORDER BY occurred_at DESC LIMIT $1 OFFSET $2")
-                .bind(p.limit() as i64)
-                .bind(p.offset() as i64)
-                .fetch_all(&self.pool)
-                .await
-                .map_err(map_sqlx)?;
+    async fn search_dsn(&self, search: Search) -> DomainResult<Page<DsnMessage>> {
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT id,verp,recipient,classification,diagnostic,occurred_at FROM dsn_messages",
+            &["recipient", "classification", "diagnostic"],
+            Some("occurred_at"),
+            |_| {},
+        )
+        .await?;
         Ok(Page {
             items: rows
                 .iter()
@@ -185,7 +182,7 @@ impl DsnRepository for PgDsnRepository {
                     occurred_at: r.get("occurred_at"),
                 })
                 .collect(),
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })
@@ -249,21 +246,16 @@ impl FeedbackRepository for PgFeedbackRepository {
             .ok_or_else(|| DomainError::not_found("feedback loop not found"))?;
         Ok(row_to_loop(&r))
     }
-    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>> {
-        let p = page.clamped();
-        let total: i64 = sqlx::query("SELECT count(*) AS n FROM feedback_reports")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-        let rows = sqlx::query(
-            "SELECT * FROM feedback_reports ORDER BY occurred_at DESC LIMIT $1 OFFSET $2",
-        )
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
+    async fn search_reports(&self, search: Search) -> DomainResult<Page<FeedbackReport>> {
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT id,feedback_type,original_rcpt,user_agent,verified,occurred_at FROM feedback_reports",
+            &["feedback_type", "original_rcpt", "CASE WHEN verified THEN 'yes' ELSE 'no' END"],
+            Some("occurred_at"),
+            |_| {},
+        ).await?;
         Ok(Page {
             items: rows
                 .iter()
@@ -276,7 +268,7 @@ impl FeedbackRepository for PgFeedbackRepository {
                     occurred_at: r.get("occurred_at"),
                 })
                 .collect(),
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })
@@ -361,51 +353,57 @@ impl DmarcRepository for PgDmarcRepository {
         tx.commit().await.map_err(map_sqlx)?;
         Ok(())
     }
-    async fn list_reports(&self, page: Pagination) -> DomainResult<Page<DmarcReport>> {
-        let p = page.clamped();
-        let total: i64 = sqlx::query("SELECT count(*) AS n FROM dmarc_reports")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-        let reports = sqlx::query(
-            "SELECT id, org_name, report_id, domain, received_at FROM dmarc_reports
-             ORDER BY received_at DESC LIMIT $1 OFFSET $2",
+    async fn search_reports(&self, search: Search) -> DomainResult<Page<DmarcReport>> {
+        let p = search.page();
+        let (total, reports) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT id,org_name,report_id,domain,received_at FROM dmarc_reports",
+            &["org_name", "domain", "report_id"],
+            Some("received_at"),
+            |_| {},
         )
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-
+        .await?;
+        // Fetch only the selected parents' children, using one round trip per page.
+        let ids: Vec<Uuid> = reports.iter().map(|report| report.get("id")).collect();
+        let mut children = std::collections::HashMap::<Uuid, Vec<DmarcRecord>>::new();
+        if !ids.is_empty() {
+            let records = sqlx::query(
+                "SELECT report_id, source_ip, count, disposition, dkim_result, spf_result
+                 FROM dmarc_records WHERE report_id = ANY($1) ORDER BY report_id, id",
+            )
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+            for row in records {
+                children
+                    .entry(row.get("report_id"))
+                    .or_default()
+                    .push(DmarcRecord {
+                        source_ip: row.get("source_ip"),
+                        count: row.get("count"),
+                        disposition: row.get("disposition"),
+                        dkim_result: row.get("dkim_result"),
+                        spf_result: row.get("spf_result"),
+                    });
+            }
+        }
         let mut items = Vec::with_capacity(reports.len());
         for rep in &reports {
             let id: Uuid = rep.get("id");
-            let recs = sqlx::query(
-                "SELECT source_ip, count, disposition, dkim_result, spf_result FROM dmarc_records WHERE report_id = $1",
-            )
-            .bind(id).fetch_all(&self.pool).await.map_err(map_sqlx)?;
             items.push(DmarcReport {
                 id,
                 org_name: rep.get("org_name"),
                 report_id: rep.get("report_id"),
                 domain: rep.get("domain"),
                 received_at: rep.get("received_at"),
-                records: recs
-                    .iter()
-                    .map(|r| DmarcRecord {
-                        source_ip: r.get("source_ip"),
-                        count: r.get("count"),
-                        disposition: r.get("disposition"),
-                        dkim_result: r.get("dkim_result"),
-                        spf_result: r.get("spf_result"),
-                    })
-                    .collect(),
+                records: children.remove(&id).unwrap_or_default(),
             });
         }
         Ok(Page {
             items,
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })

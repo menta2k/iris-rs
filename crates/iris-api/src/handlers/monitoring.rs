@@ -5,7 +5,6 @@
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
-use iris_core::model::Pagination;
 use iris_core::repo::NewMonitoringAccount;
 use iris_core::{DomainError, Permission};
 use iris_monitoring::MailboxCredentials;
@@ -17,6 +16,7 @@ use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::handlers::integrations::{mark_simulated, require_enabled};
+use crate::pagination::AdminQuery;
 use crate::state::AppState;
 
 fn id(s: &str) -> Result<Uuid, DomainError> {
@@ -93,7 +93,10 @@ pub async fn create_account(
         return Err(DomainError::validation("protocol must be imap or pop3").into());
     }
     let svc = s.services()?;
-    let password_enc = svc.auth.cipher().encrypt_str(&b.password)?;
+    let password_enc = svc
+        .auth
+        .cipher()
+        .encrypt_str(super::credential_password(&b.password)?)?;
     let a = svc
         .monitoring
         .create_account(NewMonitoringAccount {
@@ -128,7 +131,10 @@ pub async fn set_password(
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::MonitoringWrite)?;
     let svc = s.services()?;
-    let enc = svc.auth.cipher().encrypt_str(&b.password)?;
+    let enc = svc
+        .auth
+        .cipher()
+        .encrypt_str(super::credential_password(&b.password)?)?;
     svc.monitoring.set_password(id(&pid)?, &enc).await?;
     let action = "monitoring_account.set_password";
     record_action(svc, &u, action, (ACCOUNT, pid), true, json!({})).await;
@@ -217,6 +223,7 @@ pub async fn send_probe(
 #[derive(Debug, Default, Deserialize)]
 pub struct ProbeQ {
     pub account_id: Option<String>,
+    pub q: Option<String>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
 }
@@ -234,12 +241,14 @@ pub async fn list_probes(
     let page = s
         .services()?
         .monitoring
-        .list_probes(
+        .search_probes(
             account_id,
-            Pagination {
-                page: q.page.unwrap_or(1),
-                page_size: q.page_size.unwrap_or(50),
-            },
+            AdminQuery {
+                page: q.page,
+                page_size: q.page_size,
+                q: q.q,
+            }
+            .search(),
         )
         .await?;
     Ok(Json(json!({
@@ -264,7 +273,10 @@ pub async fn probe_events(
     Path(pid): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MonitoringRead)?;
-    let events = s.services()?.monitoring.list_events(id(&pid)?).await?;
+    let monitoring = &s.services()?.monitoring;
+    let probe_id = id(&pid)?;
+    monitoring.get_probe(probe_id).await?;
+    let events = monitoring.list_events(probe_id).await?;
     Ok(Json(json!({
         "data": events.iter().map(|e| json!({
             "id": e.id, "event": e.event, "detail": e.detail, "occurred_at": e.occurred_at.to_rfc3339(),

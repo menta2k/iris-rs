@@ -120,3 +120,9 @@ export interface ServiceControlReply {
 export async function serviceControl(action: 'reload' | 'restart'): Promise<ServiceControlReply> {
   return apiFetch<ServiceControlReply>('/service-control', { method: 'POST', body: { action } })
 }
+
+export function setSigning(id: string, enabled: boolean) {
+  return apiFetch<{ data: { id: string; enabled: boolean } }>(`/dkim-domains/${id}/enabled`, {
+    method: 'PATCH', body: { enabled },
+  })
+}

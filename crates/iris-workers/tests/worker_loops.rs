@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use iris_core::entity::{DmarcReport, RspamdResult};
-use iris_core::model::{Page, Pagination};
+use iris_core::model::Page;
 use iris_core::{DmarcRepository, DomainError, DomainResult, RspamdRepository};
 use iris_redis::{connect, Consumer, StreamProducer};
 use iris_testkit::{test_redis_url, unique};
@@ -60,7 +60,7 @@ impl RspamdRepository for FakeRspamd {
             .push((id.to_string(), score, action.to_string()));
         Ok(())
     }
-    async fn list(&self, _: Pagination) -> DomainResult<Page<RspamdResult>> {
+    async fn search(&self, _: iris_core::model::Search) -> DomainResult<Page<RspamdResult>> {
         Err(DomainError::internal("unused"))
     }
 }
@@ -101,7 +101,7 @@ impl DmarcRepository for FakeDmarc {
         self.stored.lock().unwrap().push(report.clone());
         Ok(())
     }
-    async fn list_reports(&self, _: Pagination) -> DomainResult<Page<DmarcReport>> {
+    async fn search_reports(&self, _: iris_core::model::Search) -> DomainResult<Page<DmarcReport>> {
         Err(DomainError::internal("x"))
     }
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>> {

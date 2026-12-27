@@ -65,7 +65,10 @@ pub async fn create_credential(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::InjectionWrite)?;
     let svc = s.services()?;
-    let password_enc = svc.auth.cipher().encrypt_str(&b.password)?;
+    let password_enc = svc
+        .auth
+        .cipher()
+        .encrypt_str(super::credential_password(&b.password)?)?;
     let c = svc
         .injection
         .create(NewInjectionCredential {
@@ -94,7 +97,10 @@ pub async fn set_password(
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::InjectionWrite)?;
     let svc = s.services()?;
-    let enc = svc.auth.cipher().encrypt_str(&b.password)?;
+    let enc = svc
+        .auth
+        .cipher()
+        .encrypt_str(super::credential_password(&b.password)?)?;
     svc.injection.set_password(id(&pid)?, &enc).await?;
     let action = "injection_credential.set_password";
     record_action(svc, &u, action, (TARGET, pid), true, json!({})).await;

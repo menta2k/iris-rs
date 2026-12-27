@@ -66,3 +66,21 @@ mod users;
 mod warmup;
 #[path = "contract/workers.rs"]
 mod workers;
+
+#[path = "contract/admin_parity.rs"]
+mod admin_parity;
+
+#[path = "contract/admin_search.rs"]
+mod admin_search;
+
+#[path = "contract/admin_access.rs"]
+mod admin_access;
+
+#[path = "contract/admin_config.rs"]
+mod admin_config;
+
+#[path = "contract/admin_monitor.rs"]
+mod admin_monitor;
+
+#[path = "contract/mail_stream.rs"]
+mod mail_stream;

@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use iris_core::entity::WorkerError;
-use iris_core::model::{Page, Pagination};
+use iris_core::model::{Page, Search};
 use iris_core::repo::WorkerErrorRepository;
 use iris_core::DomainResult;
 use serde_json::Value;
@@ -36,24 +36,17 @@ impl WorkerErrorRepository for PgWorkerErrorRepository {
         Ok(())
     }
 
-    async fn list(&self, page: Pagination) -> DomainResult<Page<WorkerError>> {
-        let p = page.clamped();
-        let total: i64 = sqlx::query("SELECT count(*) AS n FROM worker_error_logs")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(map_sqlx)?
-            .get("n");
-
-        let rows = sqlx::query(
-            "SELECT occurred_at, id, worker, error, context
-             FROM worker_error_logs ORDER BY occurred_at DESC LIMIT $1 OFFSET $2",
+    async fn search(&self, search: Search) -> DomainResult<Page<WorkerError>> {
+        let p = search.page();
+        let (total, rows) = super::admin_search::rows(
+            &self.pool,
+            &search,
+            "SELECT * FROM worker_error_logs",
+            &["worker", "error"],
+            Some("occurred_at"),
+            |_| {},
         )
-        .bind(p.limit() as i64)
-        .bind(p.offset() as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-
+        .await?;
         Ok(Page {
             items: rows
                 .iter()
@@ -65,7 +58,7 @@ impl WorkerErrorRepository for PgWorkerErrorRepository {
                     occurred_at: r.get("occurred_at"),
                 })
                 .collect(),
-            total: total as u64,
+            total,
             page: p.page,
             page_size: p.page_size,
         })

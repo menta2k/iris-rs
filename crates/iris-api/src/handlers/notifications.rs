@@ -295,11 +295,29 @@ pub async fn test(
 pub async fn test_all(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
     let svc = s.services()?;
-    if integrations::require_enabled(&integrations::notifications(svc).await?)? {
-        let data = json!({ "summary": "simulated: nothing was sent", "simulated": true });
-        return Ok(Json(json!({ "data": data })));
-    }
     let channels = svc.notifications.list().await?;
+    let count = channels.iter().filter(|c| c.enabled).count();
+    let status = svc.integrations.notifications_status(count > 0);
+    let mode = integrations::require_enabled(&status);
+    let simulated = matches!(mode, Ok(true));
+    let result = match mode {
+        Ok(true) => Ok(json!({ "summary": "simulated: nothing was sent", "simulated": true })),
+        Ok(false) => deliver_tests(svc, &channels).await,
+        Err(error) => Err(error),
+    };
+    record_action(
+        svc,
+        &u,
+        "notification_channel.test",
+        (TARGET, "all".into()),
+        result.is_ok(),
+        json!({"simulated": simulated, "channels": count}),
+    )
+    .await;
+    Ok(Json(json!({"data": result?})))
+}
+
+async fn deliver_tests(svc: &Services, channels: &[NotificationChannel]) -> DomainResult<Value> {
     let sends = channels.iter().filter(|c| c.enabled).map(|c| async move {
         let result = send_test(svc, c).await;
         (c.name.as_str(), result)
@@ -314,19 +332,8 @@ pub async fn test_all(State(s): State<AppState>, u: AuthUser) -> Result<Json<Val
         })
         .collect();
     let summary = lines.join("; ");
-    let detail = json!({ "channels": results.len() });
-    let target = (TARGET, "all".to_string());
-    record_action(
-        svc,
-        &u,
-        "notification_channel.test",
-        target,
-        !failed,
-        detail,
-    )
-    .await;
     if failed {
-        return Err(DomainError::upstream(summary).into());
+        return Err(DomainError::upstream(summary));
     }
-    Ok(Json(json!({ "data": { "summary": summary } })))
+    Ok(json!({ "summary": summary }))
 }

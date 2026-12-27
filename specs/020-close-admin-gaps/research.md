@@ -1,0 +1,10 @@
+# Research decisions
+
+| Decision | Evidence and rationale | Alternative considered |
+| --- | --- | --- |
+| Preserve existing routes and add targeted validation | In iris-auth/src/usecase.rs the personal password validator counts Unicode scalar values. handlers/users.rs hashes directly on create/reset. repo/user.rs can silently omit unknown role names. Validate before mutation. Existing signed sessions can retain claims, so verify role changes on fresh login. | Client-only checks leave direct clients inconsistent. |
+| Search at the repository boundary | iris-api/src/pagination.rs materializes rows and defaults to 25. The nine handlers already page at 50 in storage. Filter count and page consistently. Use EXISTS for role names, derive the latest probe reason once and page parent reports before loading records. | Fetching every page wastes bandwidth and can mix snapshots. |
+| Extract actions and list state | CrudList.vue is 768 lines. It assumes POST for actions and discards metadata through listResource. Separate typed operations, dialogs and paging logic keep existing forms working. | Adding special cases to the shared drawer risks changing unrelated forms and exceeding 800 lines. |
+| Distinguish testing from delivery | handlers/operations.rs returns conflict for an existing processor test. Monitor settings are persisted. handlers/notifications.rs tests enabled channels and can simulate. | A generic success toast would imply delivery or active threshold enforcement. |
+| Reconnect and refresh | routes.rs broadcasts without replay. iris-workers/src/log_stream.rs includes recipient data in mail events. Restrict subscriptions to mail readers and reload filtered results on connection. | Native EventSource cannot attach the existing bearer header. A retry alone misses records. |
+| Check interfaces at both ends | routes.rs lists only part of the router. frontend/package.json generates from the original 001 document. descriptor-drift.spec.ts checks field presence only. | Relying on either source alone misses method, requiredness and response drift. Compare the served OpenAPI subset with exercised requests and fixtures. |

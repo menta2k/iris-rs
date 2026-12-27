@@ -10,7 +10,7 @@ use base64::Engine;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use iris_core::entity::{DmarcReport, WorkerError};
-use iris_core::model::{Page, Pagination};
+use iris_core::model::Page;
 use iris_core::{DmarcRepository, DomainError, DomainResult, WorkerErrorRepository};
 use iris_workers::dmarc::DmarcIngestor;
 use iris_workers::errlog::DbErrorSink;
@@ -32,7 +32,7 @@ impl DmarcRepository for FakeDmarc {
             .push(report.domain.clone().unwrap_or_default());
         Ok(())
     }
-    async fn list_reports(&self, _: Pagination) -> DomainResult<Page<DmarcReport>> {
+    async fn search_reports(&self, _: iris_core::model::Search) -> DomainResult<Page<DmarcReport>> {
         Err(DomainError::internal("x"))
     }
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>> {
@@ -53,7 +53,7 @@ impl WorkerErrorRepository for FakeWorkerErrors {
             .push((worker.to_string(), error.to_string()));
         Ok(())
     }
-    async fn list(&self, _: Pagination) -> DomainResult<Page<WorkerError>> {
+    async fn search(&self, _: iris_core::model::Search) -> DomainResult<Page<WorkerError>> {
         Err(DomainError::internal("x"))
     }
 }

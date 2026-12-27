@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::pagination::AdminQuery;
 use crate::state::AppState;
 
 #[derive(Debug, Default, Deserialize)]
@@ -100,10 +101,10 @@ pub async fn next_attempt(
 pub async fn list_worker_errors(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<MailQuery>,
+    Query(q): Query<AdminQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::WorkerLogsRead)?;
-    let page = s.services()?.worker_errors.list(q.pagination()).await?;
+    let page = s.services()?.worker_errors.search(q.search()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|e| json!({
             "id": e.id,

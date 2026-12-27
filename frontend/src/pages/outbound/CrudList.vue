@@ -3,7 +3,6 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute } from 'vue-router'
 import {
   createResource,
-  deleteResource,
   listResource,
   runResourceAction,
   updateResource,
@@ -18,7 +17,10 @@ import {
   type SelectOption,
 } from './resources'
 import { useAuthStore } from '../../stores/auth'
-import { ApiError, apiFetch } from '../../services/http'
+import ReportEvidence from '../../components/ReportEvidence.vue'
+import DomainCounts from '../../components/DomainCounts.vue'
+import ResourceActions from '../../components/ResourceActions.vue'
+import { ApiError } from '../../services/http'
 import IntegrationBadge from '../../components/IntegrationBadge.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import ConditionsEditor, { type Condition } from './ConditionsEditor.vue'
@@ -27,11 +29,19 @@ type Row = Record<string, unknown>
 
 const route = useRoute()
 const auth = useAuthStore()
-const rows = ref<Row[]>([])
-const error = ref('')
+import Pager from '../../components/Pager.vue'
+import { usePagedList } from '../../composables/usePagedList'
+import { listPage } from '../../services/paging'
+
 const spec = ref<ResourceSpec>(resolveSpec())
 const form = reactive<Row>({})
-const query = ref('')
+const {rows, query, page, pageSize, total, error, loading, refresh, reset} = usePagedList<Row>(
+  async params => spec.value.paged ? listPage<Row>(spec.value.path, params)
+    : {data: await listResource<Row>(spec.value.path)},
+  () => !!spec.value.paged,
+)
+let generation = 0
+const saving = ref(false)
 const showAdd = ref(false)
 /** Row id currently being edited; null means the drawer is in create mode. */
 const editingId = ref<string | null>(null)
@@ -105,9 +115,10 @@ const visibleFields = computed<FieldSpec[]>(() => spec.value.fields.filter(isVis
 const loadedOptions = ref<Partial<Record<OptionsSource, SelectOption[]>>>({})
 
 async function loadFieldOptions(): Promise<void> {
+  const turn = generation
   const sources = new Set(spec.value.fields.flatMap((f) => f.optionsSource ?? []))
   const loaded = await Promise.all([...sources].map(async (s) => [s, await loadOptions(s)]))
-  loadedOptions.value = Object.fromEntries(loaded)
+  if (turn === generation) loadedOptions.value = Object.fromEntries(loaded)
 }
 
 /** Resolve a select field's choices, expanding a dynamic `optionsSource`. */
@@ -139,17 +150,19 @@ async function runHeaderAction(): Promise<void> {
   if (!action || actionBusy.value) return
   error.value = ''
   actionNote.value = ''
+  const turn = generation
   actionBusy.value = true
   try {
     const result = await runResourceAction(action.path)
-    const count = result.policies
+    if (turn !== generation) return
+    const count = result.created
     actionNote.value =
-      typeof count === 'number' ? `${action.label} complete — ${count} policies applied.` : `${action.label} complete.`
+      typeof count === 'number' ? `Default blueprints · ${count} created` : `${action.label} complete.`
     await refresh()
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    if (turn === generation) error.value = messageOf(e)
   } finally {
-    actionBusy.value = false
+    if (turn === generation) actionBusy.value = false
   }
 }
 const canEdit = computed(() => Boolean(spec.value.editable) && canWrite.value)
@@ -158,7 +171,17 @@ const canRunRowAction = computed(() => {
   const action = spec.value.rowAction
   return action !== undefined && auth.can(action.permission)
 })
-const canAct = computed(() => canEdit.value || canDelete.value || canRunRowAction.value)
+const selected = ref<Row | null>(null)
+const reports = computed(() => spec.value.path === '/dmarc/reports' && auth.can('mail:read'))
+const probes = computed(() => spec.value.path === '/monitoring/probes' && auth.can('monitoring:read'))
+watch(rows, () => { selected.value = null })
+async function missing() {
+  selected.value = null
+  const turn = generation
+  await refresh()
+  if (turn === generation && !error.value) error.value = 'This record is no longer available.'
+}
+const canAct = computed(() => reports.value || probes.value || canEdit.value || canDelete.value || canRunRowAction.value || (spec.value.signing && canWrite.value))
 const singular = computed(
   () => spec.value.singular ?? spec.value.title.replace(/s$/, '').toLowerCase(),
 )
@@ -200,7 +223,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 const filteredRows = computed<Row[]>(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return rows.value
+  if (!q || spec.value.paged) return rows.value
   return rows.value.filter((row) =>
     spec.value.columns.some((c) => display(row[c], c).toLowerCase().includes(q)),
   )
@@ -253,49 +276,24 @@ function resetForm(): void {
   }
 }
 
-async function removeRow(row: Row): Promise<void> {
-  const rid = String(row.id ?? '')
-  if (!rid) return
-  const label = String(row.address ?? row.name ?? row.domain ?? row.username ?? rid)
-  if (!window.confirm(`Delete ${singular.value} “${label}”? This cannot be undone.`)) return
-  error.value = ''
-  try {
-    await deleteResource(spec.value.path, rid)
-    await refresh()
-  } catch (e: unknown) {
-    error.value = messageOf(e)
-  }
+async function changed(note?: {ok:boolean; text:string}) {
+  const turn = generation
+  actionNote.value = note?.ok ? note.text : ''
+  await refresh()
+  if (turn === generation && note && !note.ok) error.value = note.text
 }
 
-async function runRowAction(row: Row): Promise<void> {
-  const action = spec.value.rowAction
-  const rid = String(row.id ?? '')
-  if (!action || !rid || (action.confirm && !window.confirm(action.confirm))) return
-  error.value = ''
+async function failed(e: unknown) {
+  const turn = generation
+  if (e instanceof ApiError && e.status === 404) await refresh()
+  if (turn !== generation) return
   actionNote.value = ''
-  try {
-    const reply = await apiFetch<{ data?: Row } | undefined>(`${spec.value.path}/${encodeURIComponent(rid)}/${action.suffix}`, {
-      method: 'POST',
-    })
-    await refresh()
-    const note = action.note?.(reply?.data ?? {})
-    if (note?.ok) actionNote.value = note.text
-    else if (note) error.value = note.text
-  } catch (e: unknown) {
-    error.value = messageOf(e)
-  }
-}
-
-async function refresh(): Promise<void> {
-  error.value = ''
-  try {
-    rows.value = await listResource<Row>(spec.value.path)
-  } catch (e: unknown) {
-    error.value = messageOf(e)
-  }
+  error.value = messageOf(e)
 }
 
 async function submit(): Promise<void> {
+  if (saving.value) return
+  const turn = generation
   error.value = ''
   // Client-side validation first: show inline errors + a focusable summary and
   // stop before any request so the user isn't bounced to a bare top error.
@@ -305,6 +303,7 @@ async function submit(): Promise<void> {
     return
   }
   try {
+    saving.value = true
     const body = buildBody()
     if (spec.value.upsert) {
       // Single endpoint handles both create and edit (keyed on a body field).
@@ -314,12 +313,15 @@ async function submit(): Promise<void> {
     } else {
       await createResource(spec.value.path, body)
     }
+    if (turn !== generation) return
     editingId.value = null
     resetForm()
     showAdd.value = false
     await refresh()
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    if (turn === generation) error.value = messageOf(e)
+  } finally {
+    if (turn === generation) saving.value = false
   }
 }
 
@@ -375,6 +377,10 @@ function display(value: unknown, column?: string): string {
   return String(value)
 }
 
+watch(showAdd, open => {
+  if (!open) resetForm()
+})
+onUnmounted(() => { generation++ })
 onMounted(() => {
   spec.value = resolveSpec()
   resetForm()
@@ -388,7 +394,10 @@ watch(
   () => {
     spec.value = resolveSpec()
     resetForm()
-    query.value = ''
+    generation++
+    reset()
+    loadedOptions.value = {}
+    actionBusy.value = saving.value = false
     showAdd.value = false
     editingId.value = null
     actionNote.value = ''
@@ -520,17 +529,21 @@ watch(
           </div>
           <div class="drawer-foot">
             <button type="button" class="btn-ghost" @click="showAdd = false">Cancel</button>
-            <button type="submit">{{ editingId ? 'Save' : 'Create' }} {{ singular }}</button>
+            <button type="submit" :disabled="saving">{{ editingId ? 'Save' : 'Create' }} {{ singular }}</button>
           </div>
         </form>
       </aside>
     </Teleport>
 
+    <DomainCounts v-if="reports" />
+    <ReportEvidence v-if="selected && (reports || probes)" :row="selected" :probe="probes"
+      @close="selected = null" @missing="missing" />
     <div class="toolbar">
       <input v-model="query" type="search" class="search" :placeholder="`Search ${spec.title.toLowerCase()}…`" />
-      <span class="count">{{ filteredRows.length }} of {{ rows.length }}</span>
+      <span v-if="!spec.paged" class="count">{{ filteredRows.length }} of {{ rows.length }}</span>
     </div>
 
+    <Pager v-if="spec.paged" v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <div class="card table-card table-scroll">
       <table>
         <thead>
@@ -540,36 +553,16 @@ watch(
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, i) in filteredRows" :key="i">
+          <tr v-for="(row, i) in filteredRows" :key="spec.path + String(row.id ?? i)">
             <td v-for="c in spec.columns" :key="c">{{ display(row[c], c) }}</td>
             <td v-if="canAct" class="actions-cell">
-              <button
-                v-if="canEdit"
-                type="button"
-                class="btn-ghost small"
-                @click="openEdit(row)"
-              >
-                Edit
-              </button>
-              <button
-                v-if="canRunRowAction && !(spec.rowAction!.doneKey && row[spec.rowAction!.doneKey])"
-                type="button"
-                class="btn-ghost small"
-                @click="runRowAction(row)"
-              >
-                {{ spec.rowAction!.label }}
-              </button>
-              <button
-                v-if="canDelete"
-                type="button"
-                class="btn-ghost small danger"
-                @click="removeRow(row)"
-              >
-                Delete
-              </button>
+              <button v-if="reports || probes" type="button" class="btn-ghost small" @click="selected = row">Details</button>
+              <ResourceActions :spec="spec" :row="row" :singular="singular"
+                @edit="openEdit(row)" @changed="changed" @failed="failed" />
             </td>
           </tr>
-          <tr v-if="rows.length === 0">
+          <tr v-if="loading || error && !rows.length"><td :colspan="spec.columns.length + 1">{{ loading ? 'Loading…' : 'Records unavailable' }}</td></tr>
+          <tr v-else-if="rows.length === 0 && !query">
             <td :colspan="canAct ? spec.columns.length + 1 : spec.columns.length" class="empty">
               Nothing here yet.
               <template v-if="canWrite">Use <strong>+ New</strong> above to add the first one.</template>

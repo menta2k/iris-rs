@@ -24,7 +24,7 @@ use iris_db::{
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_secrets::Cipher;
-use iris_testkit::{base_database_url, TestDb};
+use iris_testkit::TestDb;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -34,15 +34,7 @@ pub const OWNER_EMAIL: &str = "owner@example.com";
 pub const OWNER_PASSWORD: &str = "correct horse battery staple"; // >= 12 chars
 
 pub async fn storage_available() -> bool {
-    sqlx::postgres::PgPoolOptions::new()
-        .max_connections(1)
-        .connect(&base_database_url())
-        .await
-        .map(|p| {
-            drop(p);
-            true
-        })
-        .unwrap_or(false)
+    iris_testkit::postgres_available().await
 }
 
 #[allow(missing_debug_implementations)]
@@ -356,6 +348,7 @@ impl Harness {
             serde_json::from_slice(&bytes)
                 .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into())
         };
+        assert_admin_shape(method, uri, status, &json);
         (status, json)
     }
 }
@@ -384,5 +377,129 @@ struct NoDns;
 impl iris_api::AddressLookup for NoDns {
     async fn addresses(&self, _: &str) -> iris_core::DomainResult<Vec<std::net::IpAddr>> {
         Err(iris_core::DomainError::dependency("no DNS in tests"))
+    }
+}
+
+/// Test claims for permission-only requests that must stop before a repository call.
+pub fn limited_session(permissions: &[&str]) -> String {
+    let claims = iris_auth::SessionClaims::new(
+        "00000000-0000-0000-0000-000000000001",
+        "limited@example.test",
+        vec![],
+        permissions.iter().map(|p| p.to_string()).collect(),
+        true,
+        Duration::from_secs(60),
+    );
+    iris_auth::issue(SESSION_SECRET, &claims).unwrap()
+}
+
+impl Harness {
+    /// Check public audit rows without logging the content of sensitive values on failure.
+    pub async fn assert_audit(&self, owner: &str, action: &str, success: bool, secrets: &[&str]) {
+        let (status, log) = self
+            .request("GET", "/api/v1/audit", Some(owner), None)
+            .await;
+        assert_eq!(status, 200);
+        let rows = log["data"].as_array().unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row["action"] == action && row["success"] == success),
+            "missing audit event {action} with success={success}"
+        );
+        let text = log.to_string();
+        let stored: Vec<Value> = sqlx::query_scalar("SELECT detail FROM audit_entries")
+            .fetch_all(self.db.pool())
+            .await
+            .unwrap();
+        let detail = Value::Array(stored).to_string();
+        assert!(
+            secrets
+                .iter()
+                .all(|secret| !text.contains(secret) && !detail.contains(secret)),
+            "audit stored or exposed a test secret"
+        );
+    }
+}
+
+/// Check the subset of OpenAPI 3.1 used by the inline admin response schemas.
+pub fn matches_schema(schema: &Value, value: &Value) -> bool {
+    let kind = &schema["type"];
+    if let Some(alternatives) = kind.as_array() {
+        return alternatives
+            .iter()
+            .any(|t| matches_schema(&serde_json::json!({"type":t}), value));
+    }
+    match kind.as_str() {
+        Some("object") => {
+            let Some(object) = value.as_object() else {
+                return false;
+            };
+            let present = schema["required"].as_array().is_none_or(|fields| {
+                fields
+                    .iter()
+                    .all(|key| object.contains_key(key.as_str().unwrap()))
+            });
+            present
+                && object.iter().all(|(key, item)| {
+                    schema["properties"]
+                        .get(key)
+                        .is_none_or(|field| matches_schema(field, item))
+                })
+        }
+        Some("array") => value.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .all(|item| matches_schema(&schema["items"], item))
+        }),
+        Some("string") => value.is_string(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        Some("number") => value.is_number(),
+        Some("null") => value.is_null(),
+        Some("boolean") => value.is_boolean(),
+        None => schema.is_object(),
+        Some(other) => panic!("unsupported admin response type {other}"),
+    }
+}
+
+/// Apply the same served contract to the real results exercised by domain tests.
+fn assert_admin_shape(method: &str, uri: &str, status: StatusCode, body: &Value) {
+    use utoipa::OpenApi;
+    static DOC: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    if !status.is_success() {
+        return;
+    }
+    let doc =
+        DOC.get_or_init(|| serde_json::to_value(iris_api::routes::ApiDoc::openapi()).unwrap());
+    let path = uri
+        .split('?')
+        .next()
+        .unwrap()
+        .split('/')
+        .map(|part| {
+            if uuid::Uuid::try_parse(part).is_ok() {
+                "{id}"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let op = &doc["paths"][&path][method.to_lowercase()];
+    if op.get("x-permission").is_none() {
+        return;
+    }
+    let reply = &op["responses"][status.as_str()];
+    assert!(
+        reply.is_object(),
+        "undocumented status {status} for {method} {path}"
+    );
+    if status == StatusCode::NO_CONTENT {
+        assert!(body.is_null(), "unexpected body for {method} {path}");
+    } else {
+        let schema = &reply["content"]["application/json"]["schema"];
+        assert!(
+            matches_schema(schema, body),
+            "response disagrees with OpenAPI for {method} {path}"
+        );
     }
 }

@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import Pager from '../../components/Pager.vue'
+import { usePagedList } from '../../composables/usePagedList'
 import { onMounted, ref } from 'vue'
 import {
-  createUser,
+  createUser, resetPassword,
   listRoles,
   listUsers,
   updateUser,
@@ -12,10 +14,19 @@ import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 
+import PasswordForm from '../../components/PasswordForm.vue'
+import { useRouter } from 'vue-router'
+
+const router = useRouter()
 const auth = useAuthStore()
-const users = ref<User[]>([])
+const {rows:users, query, page, pageSize, total, loading, error, refresh} = usePagedList(listUsers)
 const roles = ref<Role[]>([])
-const error = ref('')
+
+
+/** Only those with full access may give it, or change someone who has it. */
+const full = (name: string) => roles.value.find(r => r.name === name)?.permissions.includes('*') ?? name === 'owner'
+const mayGive = (name: string) => auth.can('*') || !full(name)
+const mayManage = (user: User) => user.roles.every(mayGive)
 
 const newEmail = ref('')
 const newPassword = ref('')
@@ -26,19 +37,53 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : 'Unexpected error'
 }
 
-async function refresh(): Promise<void> {
-  error.value = ''
+async function loadRoles() {
   try {
-    const [u, r] = await Promise.all([listUsers(), listRoles()])
-    users.value = u.data
-    roles.value = r
-  } catch (e: unknown) {
+    roles.value = await listRoles()
+  } catch (e) {
     error.value = messageOf(e)
+  }
+}
+
+const busy = ref(false)
+const target = ref<User | null>(null)
+const chosen = ref<string[]>([])
+const resetting = ref(false)
+const problem = ref('')
+
+function edit(user: User, reset: boolean) {
+  target.value = user
+  chosen.value = [...user.roles]
+  resetting.value = reset
+  problem.value = ''
+}
+
+async function changeRoles() {
+  const user = target.value
+  if (busy.value || !user || !window.confirm(`Replace roles for ${user.email}?`)) return
+  busy.value = true
+  try {
+    await updateUser(user.id, {roles: chosen.value})
+    target.value = null
+    if (user.id === auth.user?.id) {
+      auth.logout()
+      await router.replace('/login')
+    } else await refresh()
+  } catch (e) {
+    problem.value = messageOf(e)
+  } finally {
+    busy.value = false
   }
 }
 
 async function addUser(): Promise<void> {
   error.value = ''
+  if (busy.value) return
+  if (Array.from(newPassword.value).length < 12) {
+    error.value = 'Use at least 12 characters.'
+    return
+  }
+  busy.value = true
   try {
     await createUser({
       email: newEmail.value,
@@ -50,20 +95,27 @@ async function addUser(): Promise<void> {
     await refresh()
   } catch (e: unknown) {
     error.value = messageOf(e)
+  } finally {
+    busy.value = false
   }
 }
 
 async function toggleEnabled(user: User): Promise<void> {
   error.value = ''
+  if (busy.value || !window.confirm(`${user.enabled ? 'Disable' : 'Enable'} ${user.email}?`)) return
+  busy.value = true
   try {
     await updateUser(user.id, { enabled: !user.enabled })
     await refresh()
   } catch (e: unknown) {
     error.value = messageOf(e)
+  } finally {
+    busy.value = false
   }
 }
 
 onMounted(refresh)
+onMounted(loadRoles)
 </script>
 
 <template>
@@ -71,6 +123,8 @@ onMounted(refresh)
     <PageHeader title="Users" description="Operator accounts, their roles, and MFA status. Disable an account to revoke access." />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
+    <input v-model="query" type="search" placeholder="Search users…" />
+    <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <div class="card table-card">
       <table>
         <thead>
@@ -95,12 +149,16 @@ onMounted(refresh)
               <span :class="['badge', u.mfa_confirmed ? 'badge-ok' : 'badge-off']">{{ u.mfa_confirmed ? 'on' : 'off' }}</span>
             </td>
             <td v-if="auth.can('user:write')" class="actions-cell">
-              <button type="button" class="btn-ghost small" @click="toggleEnabled(u)">
+              <template v-if="mayManage(u)">
+              <button type="button" class="btn-ghost small" :disabled="busy" @click="edit(u, false)">Edit roles</button>
+              <button v-if="u.id !== auth.user?.id" type="button" class="btn-ghost small" :disabled="busy" @click="edit(u, true)">Reset password</button>
+              <button type="button" :disabled="busy" class="btn-ghost small"  @click="toggleEnabled(u)">
                 {{ u.enabled ? 'Disable' : 'Enable' }}
               </button>
+              </template>
             </td>
           </tr>
-          <tr v-if="users.length === 0">
+          <tr v-if="!error && !loading && users.length === 0">
             <td colspan="5" class="empty">No users.</td>
           </tr>
         </tbody>
@@ -113,15 +171,33 @@ onMounted(refresh)
         <input v-model="newEmail" type="email" placeholder="email" required />
         <input v-model="newPassword" type="password" placeholder="password (12+ chars)" required />
         <select v-model="newRole">
-          <option v-for="r in roles" :key="r.id" :value="r.name">{{ r.name }}</option>
+          <option v-for="r in roles" :key="r.id" :value="r.name" :disabled="!mayGive(r.name)">{{ r.name }}</option>
         </select>
-        <button type="submit">Create</button>
+        <button type="submit" :disabled="busy">Create</button>
       </div>
     </form>
+    <Teleport to="body">
+      <div v-if="target" class="drawer-scrim" />
+      <aside v-if="target" v-focus-trap="{ onClose: () => { if (!busy) target = null } }"
+        class="drawer" role="dialog" aria-modal="true" :aria-label="target.email">
+        <h3>{{ target.email }}</h3>
+        <PasswordForm v-if="resetting" :target="target.email"
+          :save="password => resetPassword(target!.id, password)" @saved="target = null" />
+        <form v-else @submit.prevent="changeRoles">
+          <p v-if="problem" role="alert" class="error">{{ problem }}</p>
+          <label v-for="r in roles" :key="r.id" class="role">
+            <input v-model="chosen" type="checkbox" :value="r.name" :disabled="!mayGive(r.name)" /> {{ r.name }}
+          </label>
+          <button type="submit" :disabled="busy">Save roles</button>
+        </form>
+        <button type="button" class="btn-ghost" :disabled="busy" @click="target = null">Close</button>
+      </aside>
+    </Teleport>
   </section>
 </template>
 
 <style scoped>
+.role {display:flex; gap:.6rem; margin:.8rem 0;}
 .table-card {
   padding: 0;
   overflow: hidden;
