@@ -299,47 +299,6 @@ pub async fn test_event_processor(
     .into())
 }
 
-// ---- Retention ----
-
-pub async fn list_retention(
-    State(s): State<AppState>,
-    u: AuthUser,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SettingsRead)?;
-    let items = s.services()?.retention.list().await?;
-    Ok(Json(json!({ "data": items })))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RetentionBody {
-    pub table_name: String,
-    pub compress_after_days: i32,
-    pub drop_after_days: i32,
-}
-
-pub async fn upsert_retention(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<RetentionBody>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SettingsWrite)?;
-    let p = s
-        .services()?
-        .retention
-        .upsert(&b.table_name, b.compress_after_days, b.drop_after_days)
-        .await?;
-    Ok(Json(json!({ "data": p })))
-}
-
-pub async fn run_retention(
-    State(s): State<AppState>,
-    u: AuthUser,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SettingsWrite)?;
-    let count = s.services()?.retention.list().await?.len();
-    Ok(Json(json!({ "data": { "ran": true, "policies": count } })))
-}
-
 // ---- System monitor ----
 
 pub async fn get_monitor(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {

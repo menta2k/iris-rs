@@ -25,7 +25,10 @@ use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
-use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, StatusPublisher, Supervisor};
+use iris_workers::{
+    ConfigReconciler, DbErrorSink, LeaderOnly, RetentionJob, SettingsProvider, StatusPublisher,
+    Supervisor,
+};
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
@@ -367,7 +370,7 @@ async fn main() -> anyhow::Result<()> {
         global_settings,
         classifications,
         event_processors,
-        retention,
+        retention: retention.clone(),
         monitor,
         certificates: certificates.clone(),
         notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
@@ -416,6 +419,10 @@ async fn main() -> anyhow::Result<()> {
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
     }
+    supervisor.spawn(Arc::new(LeaderOnly::new(
+        Arc::new(RetentionJob::new(retention.clone())),
+        leadership.clone(),
+    )));
     workers::spawn_certificates(
         &cfg,
         &supervisor,

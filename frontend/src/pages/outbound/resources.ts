@@ -668,7 +668,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   retention: {
     title: 'Retention Policies',
-    description: 'Per-table TimescaleDB compression and drop policies for observability data.',
+    description: 'How long recorded data is kept before it is compressed and deleted.',
     path: '/retention',
     columns: ['table_name', 'compress_after_days', 'drop_after_days'],
     fields: [
@@ -689,14 +689,14 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         label: 'Compress after (days)',
         type: 'number',
         default: 7,
-        placeholder: '0 = never compress',
+        placeholder: '1 or more',
       },
       {
         key: 'drop_after_days',
-        label: 'Drop after (days)',
+        label: 'Delete after (days)',
         type: 'number',
         default: 90,
-        placeholder: '0 = keep forever',
+        placeholder: '1 to 36500',
       },
     ],
     writePermission: 'settings:write',
@@ -704,12 +704,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     upsert: true,
     keyField: 'table_name',
     singular: 'retention policy',
-    action: {
-      label: 'Run now',
-      busyLabel: 'Running…',
-      path: '/retention/run',
-      permission: 'settings:write',
-    },
   },
   // US8 injection (password is write-only; never shown)
   injectionCredentials: {

@@ -79,9 +79,9 @@ description: "Task list for 010-live-integrations"
 
 **Goal**: old data is removed, safely. **Independent test**: quickstart step 9.
 
-- [ ] T036 [P] [US5] Failing tests in `crates/iris-db/tests/retention.rs`: old chunks dropped, recent kept, unconfirmed deletes nothing, unknown table rejected
-- [ ] T037 [US5] Implement `crates/iris-db/src/repo/retention.rs` and `crates/iris-workers/src/retention.rs`, enforcing data-model.md `RetentionPolicy.table_name`, `RetentionPolicy.compress_after_days`, `RetentionPolicy.drop_after_days` and `RetentionState.confirmed_at`, and recording `RetentionState.last_run_at` and `RetentionState.last_result`; replace the planner in `periodic.rs` (FR-015)
-- [ ] T038 [US5] Contract tests, then retention endpoints in `crates/iris-api/src/handlers/retention.rs`, and the confirmation step on the Retention page
+- [X] T036 [P] [US5] Failing tests in `crates/iris-db/tests/retention.rs`: old chunks dropped, recent kept, unconfirmed deletes nothing, unknown table rejected
+- [X] T037 [US5] Implement `crates/iris-db/src/repo/retention.rs` and `crates/iris-workers/src/retention.rs`, enforcing data-model.md `RetentionPolicy.table_name`, `RetentionPolicy.compress_after_days`, `RetentionPolicy.drop_after_days` and `RetentionState.confirmed_at`, and recording `RetentionState.last_run_at` and `RetentionState.last_result`; replace the planner in `periodic.rs` (FR-015)
+- [X] T038 [US5] Contract tests, then retention endpoints in `crates/iris-api/src/handlers/retention.rs`, and the confirmation step on the Retention page
 
 ## Phase 8: Polish
 

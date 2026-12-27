@@ -2,13 +2,11 @@
 //! processors, retention, system monitor and dashboard aggregates.
 
 use async_trait::async_trait;
-use iris_core::entity::{
-    EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy, SubjectClassification,
-};
+use iris_core::entity::{EventProcessor, GlobalSettings, MonitorSettings, SubjectClassification};
 use iris_core::repo::{
     ClassificationRepository, DashboardRepository, DashboardStats, DashboardSummary,
     EventProcessorRepository, GlobalSettingsRepository, LabeledCount, MonitorRepository,
-    OutcomeBreakdown, RetentionRepository, SizeBin, VolumeBucket,
+    OutcomeBreakdown, SizeBin, VolumeBucket,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -34,7 +32,6 @@ macro_rules! pg_repo {
 pg_repo!(PgGlobalSettingsRepository);
 pg_repo!(PgClassificationRepository);
 pg_repo!(PgEventProcessorRepository);
-pg_repo!(PgRetentionRepository);
 pg_repo!(PgMonitorRepository);
 pg_repo!(PgDashboardRepository);
 
@@ -189,49 +186,6 @@ impl EventProcessorRepository for PgEventProcessorRepository {
             .await
             .map_err(map_sqlx)?;
         Ok(())
-    }
-}
-
-#[async_trait]
-impl RetentionRepository for PgRetentionRepository {
-    async fn list(&self) -> DomainResult<Vec<RetentionPolicy>> {
-        let rows = sqlx::query("SELECT * FROM retention_policies ORDER BY table_name")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows
-            .iter()
-            .map(|r| RetentionPolicy {
-                id: r.get("id"),
-                table_name: r.get("table_name"),
-                compress_after_days: r.get("compress_after_days"),
-                drop_after_days: r.get("drop_after_days"),
-            })
-            .collect())
-    }
-    async fn upsert(
-        &self,
-        table_name: &str,
-        compress: i32,
-        drop: i32,
-    ) -> DomainResult<RetentionPolicy> {
-        if compress < 0 || drop < 0 {
-            return Err(DomainError::validation("retention days must be >= 0"));
-        }
-        let r = sqlx::query(
-            "INSERT INTO retention_policies (table_name, compress_after_days, drop_after_days)
-             VALUES ($1,$2,$3)
-             ON CONFLICT (table_name) DO UPDATE SET compress_after_days=$2, drop_after_days=$3, updated_at=now()
-             RETURNING *",
-        )
-        .bind(table_name).bind(compress).bind(drop)
-        .fetch_one(&self.pool).await.map_err(map_sqlx)?;
-        Ok(RetentionPolicy {
-            id: r.get("id"),
-            table_name: r.get("table_name"),
-            compress_after_days: r.get("compress_after_days"),
-            drop_after_days: r.get("drop_after_days"),
-        })
     }
 }
 

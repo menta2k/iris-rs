@@ -722,9 +722,7 @@ pub struct NewMonitoringAccount {
 
 // ---- US7: operations repositories ----
 
-use crate::entity::{
-    EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy, SubjectClassification,
-};
+use crate::entity::{EventProcessor, GlobalSettings, MonitorSettings, SubjectClassification};
 
 /// Global-settings read/write (singleton).
 #[async_trait]
@@ -758,18 +756,6 @@ pub trait EventProcessorRepository: Send + Sync {
         endpoint: &str,
     ) -> DomainResult<EventProcessor>;
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
-}
-
-/// Retention-policy CRUD + manual run.
-#[async_trait]
-pub trait RetentionRepository: Send + Sync {
-    async fn list(&self) -> DomainResult<Vec<RetentionPolicy>>;
-    async fn upsert(
-        &self,
-        table_name: &str,
-        compress_after_days: i32,
-        drop_after_days: i32,
-    ) -> DomainResult<RetentionPolicy>;
 }
 
 /// System-monitor settings (singleton).

@@ -32,6 +32,8 @@ mod observe;
 mod operations;
 #[path = "contract/outbound.rs"]
 mod outbound;
+#[path = "contract/retention.rs"]
+mod retention;
 #[path = "contract/security_leak.rs"]
 mod security_leak;
 #[path = "contract/self_test.rs"]

@@ -278,9 +278,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/retention",
-            get(handlers::operations::list_retention).put(handlers::operations::upsert_retention),
+            get(handlers::retention::list).put(handlers::retention::upsert),
         )
-        .route("/retention/run", post(handlers::operations::run_retention))
+        .route("/retention/state", get(handlers::retention::state))
+        .route("/retention/confirm", post(handlers::retention::confirm))
+        .route("/retention/run", post(handlers::retention::run))
         .route(
             "/system-monitor",
             get(handlers::operations::get_monitor).put(handlers::operations::update_monitor),

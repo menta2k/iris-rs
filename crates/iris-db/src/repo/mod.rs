@@ -12,6 +12,7 @@ mod monitoring;
 mod notifications;
 mod operations;
 mod outbound;
+mod retention;
 mod role;
 mod suppression;
 mod suppression_sync;
@@ -34,9 +35,10 @@ pub use monitoring::PgMonitoringRepository;
 pub use notifications::PgNotificationRepository;
 pub use operations::{
     PgClassificationRepository, PgDashboardRepository, PgEventProcessorRepository,
-    PgGlobalSettingsRepository, PgMonitorRepository, PgRetentionRepository,
+    PgGlobalSettingsRepository, PgMonitorRepository,
 };
 pub use outbound::{PgConfigStateRepository, PgOutboundRepository};
+pub use retention::PgRetentionRepository;
 pub use role::PgRoleRepository;
 pub use suppression::PgSuppressionRepository;
 pub use suppression_sync::PgSuppressionSync;

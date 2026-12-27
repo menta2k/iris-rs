@@ -17,6 +17,7 @@ pub mod notify;
 pub mod permission;
 pub mod probe;
 pub mod repo;
+pub mod retention;
 pub mod snapshot;
 pub mod worker_status;
 
@@ -58,10 +59,14 @@ pub use repo::{
     MailRecordRepository, MonitorRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
     NewDkimDomain, NewDsn, NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord,
     NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup,
-    NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, PublishedConfig,
-    RetentionRepository, RoleRecord, RoleRepository, RspamdRepository, SuppressionProjection,
-    SuppressionRepository, TlsPolicyRepository, UserCredentials, UserRecord, UserRepository,
-    UserUpdate, WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
+    NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, PublishedConfig, RoleRecord,
+    RoleRepository, RspamdRepository, SuppressionProjection, SuppressionRepository,
+    TlsPolicyRepository, UserCredentials, UserRecord, UserRepository, UserUpdate,
+    WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
+};
+pub use retention::{
+    check_retention, RetentionRepository, RetentionResult, RetentionState, MAX_RETENTION_DAYS,
+    RETENTION_TABLES,
 };
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,
