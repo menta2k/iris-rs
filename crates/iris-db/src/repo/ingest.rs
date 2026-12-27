@@ -141,4 +141,16 @@ impl IngestRepository for PgIngestRepository {
         let inserted = insert_dsn(&mut *tx, &dsn).await?;
         self.finish(tx, inserted, Utc::now(), effect).await
     }
+
+    async fn message_recipient(&self, message_id: &str) -> DomainResult<Option<String>> {
+        sqlx::query_scalar(
+            "SELECT recipient FROM mail_records
+             WHERE kumo_id = $1 AND recipient IS NOT NULL
+             ORDER BY occurred_at LIMIT 1",
+        )
+        .bind(message_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)
+    }
 }

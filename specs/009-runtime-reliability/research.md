@@ -99,3 +99,11 @@ For DSNs only the `Status` and `Diagnostic-Code` fields are read, not the body.
 **Known gap**: Microsoft answers 5.4.1 for some unknown recipients and for some policy blocks. It is treated as unclear, so such addresses are suppressed at the soft-bounce threshold instead of at once.
 
 **Unchanged**: the stored `classification` values, because the dashboard groups by them.
+
+## D13. Whom a bounce message is about
+
+**Finding** (security review, present before this spec): the return address is signed, but the signature covers only the message id. The address to suppress came from the body of the bounce, which its sender writes. Every recipient of one mail could therefore suppress any address.
+
+**Decision**: look the recipient up in `mail_records` by the signed message id. Without `IRIS_VERP_SECRET`, bounces from the network have no effect. If the record is missing, the entry stays pending for up to 5 minutes, counted from the first attempt, because after an outage the log stream may be behind.
+
+**Alternative**: include the recipient in the signature: rejected, since it changes the return address of all mail, and bounces to addresses already sent would no longer verify.

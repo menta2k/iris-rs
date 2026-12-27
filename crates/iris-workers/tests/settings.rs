@@ -24,6 +24,9 @@ impl Effects {
 
 #[async_trait]
 impl IngestRepository for Effects {
+    async fn message_recipient(&self, _: &str) -> DomainResult<Option<String>> {
+        Ok(None)
+    }
     async fn ingest_mail(&self, _: NewMailRecord, e: IngestEffect) -> DomainResult<IngestOutcome> {
         self.0.lock().unwrap().push(e);
         Ok(IngestOutcome::default())

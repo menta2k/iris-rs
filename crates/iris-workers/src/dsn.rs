@@ -1,8 +1,10 @@
-//! The `dsn` worker (spec FR-030): consume async DSNs, VERP-decode the
-//! recipient, classify, capture the message, and suppress a bad recipient.
+//! The `dsn` worker (spec FR-030): consume async DSNs, find out
+//! whom they are about, classify, capture the message, and suppress a bad recipient.
 //! Ingestion is factored into [`DsnIngestor`] for dependency-injected testing.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use iris_core::{
@@ -11,9 +13,10 @@ use iris_core::{
     NewDsn,
 };
 use iris_redis::StreamMessage;
+use tokio::time::Instant;
 
 use crate::settings::{failure_effect, SettingsProvider};
-use crate::stream_loop::{consume, EntryHandler, StreamSource};
+use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
 
 /// Result of ingesting one DSN.
@@ -24,18 +27,48 @@ pub struct DsnOutcome {
     pub suppressed: bool,
 }
 
+/// How long a bounce waits for the record of its message. After an outage both
+/// streams have a backlog, and bounces may well be read first.
+const RECORD_WAIT: Duration = Duration::from_secs(300);
+
+/// How much longer waiting entries are remembered when they are not seen again.
+const FORGET_AFTER: Duration = Duration::from_secs(3_600);
+
+/// What can prove that a bounce message is genuine.
+#[derive(Clone)]
+enum Proof {
+    /// Nothing: bounces are recorded, but have no effect.
+    None,
+    /// A return address signed with this secret (spec 004 US1).
+    Signature { secret: String, hmac_len: usize },
+    /// Whoever hands it over was authorised to suppress addresses.
+    Caller,
+}
+
+/// Whom a bounce message is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Subject {
+    /// Known for certain, so there may be consequences.
+    Proven(String),
+    /// The return address is genuine, but its message is not in Mail Logs.
+    Unrecorded(Option<String>),
+    /// Only claimed by the bounce message, which anyone can write.
+    Claimed(Option<String>),
+}
+
 /// Parses + classifies + captures + auto-suppresses a single DSN.
+///
+/// A signed return address proves which message bounced, not whom it was sent
+/// to: everyone who received a mail knows one. So the recipient is looked up in
+/// Mail Logs, and what the bounce message says about it is only recorded.
 #[derive(Clone)]
 pub struct DsnIngestor {
     repo: Arc<dyn IngestRepository>,
     settings: Arc<SettingsProvider>,
-    /// When set (spec 004 US1), the return-path is an HMAC VERP address: it is
-    /// verified before the bounce can suppress anyone (a forged return-path never
-    /// correlates — SC-002), and the failed recipient is recovered from the DSN
-    /// body's `Final-Recipient`. When `None`, the legacy recipient-embedded VERP
-    /// decode is used.
-    verp_secret: Option<String>,
-    verp_hmac_len: usize,
+    proof: Proof,
+    record_wait: Duration,
+    /// Stream entries waiting for the record of their message, since when.
+    waiting: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
 impl std::fmt::Debug for DsnIngestor {
@@ -45,53 +78,73 @@ impl std::fmt::Debug for DsnIngestor {
 }
 
 impl DsnIngestor {
+    /// For bounce messages from the network. They suppress nobody until
+    /// [`Self::with_verp_secret`] makes it possible to tell genuine ones.
     #[must_use]
     pub fn new(repo: Arc<dyn IngestRepository>, settings: Arc<SettingsProvider>) -> Self {
         Self {
             repo,
             settings,
-            verp_secret: None,
-            verp_hmac_len: iris_core::VERP_DEFAULT_HMAC_LEN,
+            proof: Proof::None,
+            record_wait: RECORD_WAIT,
+            waiting: Arc::default(),
         }
     }
 
-    /// Enable HMAC VERP verification (spec 004 US1). A bounce whose return-path
-    /// does not verify against `secret` is recorded but NEVER suppresses anyone
-    /// (SC-002). Builder-style, immutable.
+    /// For bounce messages handed over by someone who may suppress addresses. The
+    /// recipient is the one encoded in the return address (`x+user=domain@…`).
     #[must_use]
-    pub fn with_verp_secret(mut self, secret: impl Into<String>, hmac_len: usize) -> Self {
-        self.verp_secret = Some(secret.into());
-        self.verp_hmac_len = hmac_len;
-        self
-    }
-
-    /// Recover the failed recipient from the return-path + DSN body, returning
-    /// `(recipient, authentic)`. With an HMAC VERP secret configured, `authentic`
-    /// is false unless the return-path verifies, and the recipient comes from the
-    /// DSN body's `Final-Recipient`. Without a secret, the legacy decode is used
-    /// and `authentic` is true (back-compat).
-    fn recover_recipient(&self, verp: Option<&str>, raw: &str) -> (Option<String>, bool) {
-        match &self.verp_secret {
-            Some(secret) => {
-                let verified = verp.and_then(|v| {
-                    verify_verp_return_path(v, secret.as_bytes(), self.verp_hmac_len)
-                });
-                if verified.is_none() {
-                    // Forged / non-VERP / tampered return-path: do not suppress.
-                    return (parse_final_recipient(raw), false);
-                }
-                // Authentic bounce: recover the failed address from the body,
-                // falling back to a legacy VERP decode of the return-path.
-                let recipient = parse_final_recipient(raw).or_else(|| verp.and_then(decode_verp));
-                (recipient, true)
-            }
-            None => (verp.and_then(decode_verp), true),
+    pub fn trusted(repo: Arc<dyn IngestRepository>, settings: Arc<SettingsProvider>) -> Self {
+        Self {
+            proof: Proof::Caller,
+            ..Self::new(repo, settings)
         }
     }
 
-    /// Ingest a raw DSN. `verp` is the envelope return-path (for recipient
-    /// recovery), `raw` the whole message, and `stream_id` the stream entry it
-    /// came from, so that a redelivered entry is stored once.
+    /// Accept return addresses signed with `secret`. A bounce to any other
+    /// address is recorded but NEVER suppresses anyone (spec 004 SC-002).
+    #[must_use]
+    pub fn with_verp_secret(self, secret: impl Into<String>, hmac_len: usize) -> Self {
+        Self {
+            proof: Proof::Signature {
+                secret: secret.into(),
+                hmac_len,
+            },
+            ..self
+        }
+    }
+
+    /// Change how long a bounce waits for the record of its message.
+    #[must_use]
+    pub fn with_record_wait(self, record_wait: Duration) -> Self {
+        Self {
+            record_wait,
+            ..self
+        }
+    }
+
+    async fn subject(&self, verp: Option<&str>, raw: &str) -> DomainResult<Subject> {
+        let claimed = || parse_final_recipient(raw).or_else(|| verp.and_then(decode_verp));
+        match &self.proof {
+            Proof::Caller => Ok(verp
+                .and_then(decode_verp)
+                .map_or(Subject::Claimed(None), Subject::Proven)),
+            Proof::None => Ok(Subject::Claimed(claimed())),
+            Proof::Signature { secret, hmac_len } => {
+                let message_id = verp
+                    .and_then(|path| verify_verp_return_path(path, secret.as_bytes(), *hmac_len));
+                let Some(message_id) = message_id else {
+                    return Ok(Subject::Claimed(claimed()));
+                };
+                let recipient = self.repo.message_recipient(&message_id).await?;
+                Ok(recipient.map_or_else(|| Subject::Unrecorded(claimed()), Subject::Proven))
+            }
+        }
+    }
+
+    /// Ingest a raw DSN. `verp` is the envelope return-path, `raw` the whole
+    /// message, and `stream_id` the stream entry it came from, so that a
+    /// redelivered entry is stored once.
     ///
     /// # Errors
     /// Propagates persistence errors.
@@ -101,14 +154,23 @@ impl DsnIngestor {
         raw: &str,
         stream_id: Option<&str>,
     ) -> DomainResult<DsnOutcome> {
+        let subject = self.subject(verp, raw).await?;
+        self.store(subject, verp, raw, stream_id).await
+    }
+
+    async fn store(
+        &self,
+        subject: Subject,
+        verp: Option<&str>,
+        raw: &str,
+        stream_id: Option<&str>,
+    ) -> DomainResult<DsnOutcome> {
         // Postgres cannot store NUL, and a bounce with one is still a bounce.
         let raw = &raw.replace('\0', "");
-        let (recipient, authentic) = self.recover_recipient(verp, raw);
         let classification = classify_bounce(raw).to_string();
-
         let settings = self.settings.current().await?;
-        let effect = match &recipient {
-            Some(address) if authentic && dsn_is_final_failure(raw) => failure_effect(
+        let effect = match &subject {
+            Subject::Proven(address) if dsn_is_final_failure(raw) => failure_effect(
                 &settings,
                 bounce_fault(&dsn_failure_text(raw)),
                 address.clone(),
@@ -116,6 +178,10 @@ impl DsnIngestor {
                 "dsn",
             ),
             _ => IngestEffect::None,
+        };
+        let recipient = match subject {
+            Subject::Proven(address) => Some(address),
+            Subject::Unrecorded(claimed) | Subject::Claimed(claimed) => claimed,
         };
         let dsn = NewDsn {
             stream_id: stream_id.map(str::to_string),
@@ -131,15 +197,43 @@ impl DsnIngestor {
             suppressed: outcome.suppressed,
         })
     }
+
+    /// Whether the entry should wait (longer) for the record of its message.
+    fn should_wait(&self, id: &str) -> bool {
+        let mut waiting = self.waiting();
+        // Entries that another node finished are never seen here again. This one
+        // must keep its start time, or it would wait for ever.
+        waiting.retain(|other, since| {
+            other == id || since.elapsed() < self.record_wait + FORGET_AFTER
+        });
+        let since = *waiting.entry(id.to_string()).or_insert_with(Instant::now);
+        since.elapsed() < self.record_wait
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
+        // Every update leaves the map consistent, so a poisoned lock is usable.
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 #[async_trait]
 impl EntryHandler for DsnIngestor {
     /// Entries carry `verp` and `raw` fields.
-    async fn handle(&self, entry: &StreamMessage) -> DomainResult<()> {
+    async fn handle(&self, entry: &StreamMessage) -> DomainResult<Handled> {
         let verp = entry.fields.get("verp").map(String::as_str);
         let raw = entry.fields.get("raw").map_or("", String::as_str);
-        self.ingest(verp, raw, Some(&entry.id)).await.map(|_| ())
+        let subject = self.subject(verp, raw).await?;
+        // Other messages have no consequences, so there is nothing to wait for.
+        let unrecorded = matches!(subject, Subject::Unrecorded(_)) && dsn_is_final_failure(raw);
+        if unrecorded && self.should_wait(&entry.id) {
+            return Ok(Handled::NotYet);
+        }
+        if unrecorded {
+            tracing::info!(id = %entry.id, "bounce without effect: its message is not in Mail Logs");
+        }
+        self.store(subject, verp, raw, Some(&entry.id)).await?;
+        self.waiting().remove(&entry.id);
+        Ok(Handled::Done)
     }
 }
 

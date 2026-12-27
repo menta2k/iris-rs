@@ -509,6 +509,8 @@ pub trait IngestRepository: Send + Sync {
         effect: IngestEffect,
     ) -> DomainResult<IngestOutcome>;
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome>;
+    /// Whom the message was sent to, if Mail Logs (still) know it.
+    async fn message_recipient(&self, message_id: &str) -> DomainResult<Option<String>>;
 }
 
 /// Keeps the fast suppression lookup equal to the durable list (spec 009 D2).

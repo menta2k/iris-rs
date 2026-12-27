@@ -17,7 +17,7 @@ use iris_redis::StreamMessage;
 use serde_json::Value;
 
 use crate::settings::{failure_effect, SettingsProvider};
-use crate::stream_loop::{consume, EntryHandler, StreamSource};
+use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
 
 /// A fire-and-forget sink for live mail-record events (wired to the SSE topic in
@@ -114,14 +114,14 @@ fn effect_of(rec: &NewMailRecord, settings: &GlobalSettings) -> IngestEffect {
 #[async_trait]
 impl EntryHandler for LogIngestor {
     /// The record is a JSON string in the entry's `record` field.
-    async fn handle(&self, entry: &StreamMessage) -> DomainResult<()> {
+    async fn handle(&self, entry: &StreamMessage) -> DomainResult<Handled> {
         let raw = entry
             .fields
             .get("record")
             .ok_or_else(|| DomainError::validation("log entry has no record field"))?;
         let value = serde_json::from_str::<Value>(raw)
             .map_err(|e| DomainError::validation(format!("bad log json: {e}")))?;
-        self.ingest(&value).await.map(|_| ())
+        self.ingest(&value).await.map(|_| Handled::Done)
     }
 }
 

@@ -61,10 +61,19 @@ impl StreamSource {
     }
 }
 
+/// What became of an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Handled {
+    Done,
+    /// Something it needs has not arrived. It stays pending and is delivered
+    /// again, which is not a failure.
+    NotYet,
+}
+
 /// Stores one entry. A validation error means it can never be stored.
 #[async_trait]
 pub(crate) trait EntryHandler: Send + Sync {
-    async fn handle(&self, entry: &StreamMessage) -> DomainResult<()>;
+    async fn handle(&self, entry: &StreamMessage) -> DomainResult<Handled>;
 }
 
 /// Read `source` and pass each entry to `handler`, until something fails that
@@ -113,11 +122,14 @@ async fn process(
     let mut last_progress = Instant::now();
     for entry in batch {
         let result = match handler.handle(entry).await {
-            Err(e) if e.kind() == ErrorKind::Validation => set_aside(consumer, entry, &e).await,
+            Err(e) if e.kind() == ErrorKind::Validation => {
+                set_aside(consumer, entry, &e).await.map(|()| Handled::Done)
+            }
             other => other,
         };
         match result {
-            Ok(()) => {
+            Ok(Handled::NotYet) => last_progress = Instant::now(),
+            Ok(Handled::Done) => {
                 last_progress = Instant::now();
                 outcome.done.push(entry.id.clone());
             }

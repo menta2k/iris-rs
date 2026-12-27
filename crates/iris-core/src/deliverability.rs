@@ -244,11 +244,9 @@ pub fn verify_verp_return_path(
     let rest = local.strip_prefix(VERP_PREFIX)?;
     // Authenticator is exactly `n` hex chars, then `.`, then the msgid (which may
     // itself contain dots — split by the fixed authenticator length, not on `.`).
-    if rest.len() < n + 1 {
-        return None;
-    }
-    let (auth, dot_msgid) = rest.split_at(n);
-    let msgid = dot_msgid.strip_prefix('.')?;
+    // `get`, because the address may hold multibyte characters.
+    let auth = rest.get(..n)?;
+    let msgid = rest.get(n..)?.strip_prefix('.')?;
     if msgid.is_empty() {
         return None;
     }

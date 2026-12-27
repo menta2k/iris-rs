@@ -26,6 +26,9 @@ fn settings() -> Arc<SettingsProvider> {
     ))))
 }
 
+const SECRET: &str = "recovery-test-verp-secret";
+const LEN: usize = iris_core::VERP_DEFAULT_HMAC_LEN;
+
 /// Recipient of records that always fail, for a reason not known as permanent.
 const POISON: &str = "poison@example.com";
 
@@ -46,6 +49,10 @@ impl Switchable {
 
 #[async_trait]
 impl IngestRepository for Switchable {
+    async fn message_recipient(&self, message_id: &str) -> DomainResult<Option<String>> {
+        self.check()?;
+        self.repo.message_recipient(message_id).await
+    }
     async fn ingest_mail(&self, r: NewMailRecord, s: IngestEffect) -> DomainResult<IngestOutcome> {
         self.check()?;
         if r.recipient.as_deref() == Some(POISON) {
@@ -110,14 +117,35 @@ impl Env {
         Self::supervisor().spawn(Arc::new(LogStreamWorker::new(self.source(), ingestor)))
     }
 
-    fn start_dsn_worker(&self) -> JoinHandle<()> {
-        let ingestor = DsnIngestor::new(self.repo.clone(), settings());
+    fn start_dsn_worker(&self, record_wait: Duration) -> JoinHandle<()> {
+        let ingestor = DsnIngestor::new(self.repo.clone(), settings())
+            .with_verp_secret(SECRET, LEN)
+            .with_record_wait(record_wait);
         Self::supervisor().spawn(Arc::new(DsnWorker::new(self.source(), ingestor)))
     }
 
     async fn produce(&self, fields: &[(&str, &str)]) {
         StreamProducer::new(self.redis.clone(), &self.stream)
             .produce(fields)
+            .await
+            .unwrap();
+    }
+
+    /// A bounce message for the message `id`.
+    async fn bounce(&self, id: &str) {
+        let path = iris_core::encode_verp_return_path(id, SECRET.as_bytes(), "b.test", LEN);
+        let raw = "Status: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 user unknown\r\n";
+        self.produce(&[("verp", &path), ("raw", raw)]).await;
+    }
+
+    /// Store the message `id` in Mail Logs, as sent to joe@example.com.
+    async fn log(&self, id: &str) {
+        let rec =
+            serde_json::json!({ "type": "Delivery", "id": id, "recipient": "joe@example.com" });
+        let rec = iris_core::parse_record(&rec).unwrap();
+        self.repo
+            .repo
+            .ingest_mail(rec, IngestEffect::None)
             .await
             .unwrap();
     }
@@ -222,10 +250,9 @@ async fn a_dsn_is_retried_after_a_temporary_failure_and_stored_once() {
         return;
     };
     env.repo.down.store(true, Ordering::SeqCst);
-    let worker = env.start_dsn_worker();
-    let raw = "Status: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 user unknown\r\n";
-    env.produce(&[("verp", "b+joe=example.com@s.com"), ("raw", raw)])
-        .await;
+    env.log("m-1").await;
+    let worker = env.start_dsn_worker(Duration::from_secs(60));
+    env.bounce("m-1").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     env.repo.down.store(false, Ordering::SeqCst);
     env.settles_at("dsn_messages", 1).await;
@@ -247,6 +274,48 @@ async fn a_dsn_is_retried_after_a_temporary_failure_and_stored_once() {
             .unwrap()
             .inserted
     );
+    worker.abort();
+}
+
+/// After an outage both streams have a backlog, and nothing says that the log is
+/// processed first.
+#[tokio::test]
+async fn a_bounce_waits_for_the_record_of_its_message() {
+    let Some(env) = Env::new(RedisProxy::started().await).await else {
+        return;
+    };
+    let worker = env.start_dsn_worker(Duration::from_secs(60));
+    env.bounce("late").await;
+    env.log("other").await;
+    env.bounce("other").await; // not held up by the one before it
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while env.rows("suppression_entries").await == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the second bounce is processed");
+    assert_eq!(env.rows("dsn_messages").await, 1);
+    sqlx::query("DELETE FROM suppression_entries")
+        .execute(env.db.pool())
+        .await
+        .unwrap();
+
+    env.log("late").await;
+    env.settles_at("dsn_messages", 2).await;
+    assert_eq!(env.rows("suppression_entries").await, 1);
+    worker.abort();
+}
+
+#[tokio::test]
+async fn a_bounce_does_not_wait_for_ever() {
+    let Some(env) = Env::new(RedisProxy::started().await).await else {
+        return;
+    };
+    let worker = env.start_dsn_worker(Duration::from_secs(1));
+    env.bounce("purged").await;
+    env.settles_at("dsn_messages", 1).await;
+    assert_eq!(env.rows("suppression_entries").await, 0);
     worker.abort();
 }
 

@@ -112,7 +112,7 @@ the background workers of every node and what is waiting on the event streams:
 | `iris_worker_up{node,worker}` | 0 for 2 minutes |
 | `iris_worker_restarts_total{node,worker}` | increases steadily |
 | `iris_stream_waiting{stream}`, `iris_stream_unacknowledged{stream}` | keeps growing |
-| `iris_stream_oldest_age_seconds{stream}` | above 300 |
+| `iris_stream_oldest_age_seconds{stream}` | above 600 (a bounce may wait 5 minutes for the record of its message) |
 | `iris_suppression_sync_pending` | above 0 for 5 minutes |
 
 ## Validating locally

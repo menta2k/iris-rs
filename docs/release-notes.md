@@ -19,6 +19,18 @@ Read this before upgrading: some settings that were stored but ignored now work.
   is on, which is the default. Before, a complaint for a domain without a loop
   suppressed as well. Check **Feedback Loops** and use **Verify** on the loops you
   trust, or turn the setting off. Complaints are recorded either way.
+- **Forged bounces no longer suppress.** Anyone who had received a mail could make up
+  a bounce that suppressed any address. Now only the recipient of the original
+  message, as recorded in Mail Logs, is suppressed. A bounce whose message is no
+  longer there has no effect, so keep mail records for at least a week.
+- **Bounce messages need `IRIS_VERP_SECRET`** in the environment of Iris and of
+  KumoMTA, with the same value. Without it they are recorded but suppress nobody.
+  Rejections during delivery are not affected, nor is `POST /dsn-messages/ingest`,
+  whose callers need the `suppression:write` permission.
+  In a cluster, set it on every node: they share the work. Until all nodes run this
+  version, the old ones still accept forged bounces.
+- A bounce to a malformed return address could crash the bounce worker over and
+  over. It is now just recorded.
 - Suppressions that existed only in Redis are imported and become visible on the
   Suppressions page.
 

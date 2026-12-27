@@ -261,7 +261,7 @@ pub async fn ingest_dsn(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SuppressionWrite)?;
     let svc = s.services()?;
-    let ingestor = iris_workers::DsnIngestor::new(svc.ingest.clone(), live_settings(svc));
+    let ingestor = iris_workers::DsnIngestor::trusted(svc.ingest.clone(), live_settings(svc));
     let outcome = ingestor.ingest(b.verp.as_deref(), &b.raw, None).await?;
     Ok(Json(json!({
         "recipient": outcome.recipient,

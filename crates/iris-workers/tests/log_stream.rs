@@ -23,6 +23,9 @@ struct FakeRepo {
 
 #[async_trait]
 impl IngestRepository for FakeRepo {
+    async fn message_recipient(&self, _: &str) -> DomainResult<Option<String>> {
+        Ok(None)
+    }
     async fn ingest_mail(
         &self,
         rec: NewMailRecord,

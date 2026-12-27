@@ -16,7 +16,8 @@
 # What it proves end-to-end, WITHOUT a live external receiver: a genuine async
 # bounce — one whose VERP return-path verifies against the server secret — lands on
 # the iris.dsn.events stream (where the generated policy's DSN catcher XADDs it),
-# is correlated to its recipient, and auto-suppresses that recipient; while a FORGED
+# is correlated to the recipient of the original message in Mail Logs, and
+# auto-suppresses that recipient, whoever the bounce itself names; while a FORGED
 # return-path (wrong HMAC) is recorded but never suppresses anyone (SC-002). The
 # kumod-side set_sender rewrite + bounce-domain capture are covered statically by
 # validate_policy.sh; here we drive the stream the catcher feeds.
@@ -55,15 +56,23 @@ xadd() {  # xadd <verp> <raw>
   docker exec "$VALKEY_CTR" valkey-cli XADD "$STREAM" '*' verp "$1" raw "$2" >/dev/null
 }
 
+log_sent() {  # log_sent <message-id> <recipient>: the delivery record of the original
+  docker exec "$VALKEY_CTR" valkey-cli XADD iris.mail.events '*' record \
+    "{\"type\":\"Delivery\",\"id\":\"$1\",\"recipient\":\"$2\"}" >/dev/null
+}
+
 suppressed_pg() { iris_get "suppressions" 2>/dev/null | grep -q "$1"; }
 
 GOOD_RCPT="victim@sink.test"
 FORGED_RCPT="phantom@sink.test"
+NAMED_RCPT="bystander@sink.test"
 
 echo "M6: authentic VERP bounce must auto-suppress its recipient"
 GOOD_VERP="$(verp_for "e2e-verp-good" 1)"
 echo "  authentic return-path: $GOOD_VERP"
-xadd "$GOOD_VERP" "$(dsn_raw "$GOOD_RCPT")"
+log_sent "e2e-verp-good" "$GOOD_RCPT"
+# The body names somebody else, as a forger would.
+xadd "$GOOD_VERP" "$(dsn_raw "$NAMED_RCPT")"
 
 ok=0
 for _ in $(seq 1 20); do
@@ -71,6 +80,11 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 [ "$ok" = 1 ] || { echo "  FAIL: authentic bounce did not suppress $GOOD_RCPT" >&2; exit 1; }
+
+if suppressed_pg "$NAMED_RCPT"; then
+  echo "  FAIL: the address named in the bounce was suppressed" >&2; exit 1
+fi
+echo "  ok: the address named in the bounce is not trusted"
 
 echo "M6: forged VERP bounce must NOT suppress (SC-002)"
 FORGED_VERP="$(verp_for "e2e-verp-forged" 0)"

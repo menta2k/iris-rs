@@ -217,3 +217,11 @@ fn parses_dmarc_aggregate_report() {
     assert_eq!(rec.dkim_result.as_deref(), Some("pass"));
     assert_eq!(rec.spf_result.as_deref(), Some("fail"));
 }
+
+/// Anyone can send to the bounce domain, with any address.
+#[test]
+fn a_return_path_with_multibyte_characters_is_refused() {
+    let path = format!("b+{}é.x@bounce.example.com", "a".repeat(15));
+    let refused = iris_core::verify_verp_return_path(&path, b"secret", 16);
+    assert_eq!(refused, None);
+}

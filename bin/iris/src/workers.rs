@@ -72,10 +72,9 @@ pub fn spawn_log_stream(
     )));
 }
 
-/// Ingest bounce messages (spec 004 US1). With VERP enabled, a bounce whose
-/// return-path does not verify against the secret is recorded but never
-/// suppresses (SC-002); with VERP disabled, the legacy recipient-embedded decode
-/// is used.
+/// Ingest bounce messages (spec 004 US1). They suppress only with a return address
+/// signed with `IRIS_VERP_SECRET`, and only the recipient of the signed message;
+/// anything else could be forged, and is just recorded.
 pub fn spawn_dsn(
     cfg: &Config,
     supervisor: &Supervisor,
@@ -83,11 +82,8 @@ pub fn spawn_dsn(
     settings: Arc<SettingsProvider>,
 ) {
     let mut ingestor = DsnIngestor::new(repo, settings);
-    // The VERP authenticator key is operator-set (FR-008): iris reads it from its
-    // own environment to VERIFY incoming bounce return-paths — the same key kumod
-    // reads from `IRIS_VERP_SECRET` to GENERATE them. It is never stored in config
-    // nor rendered into the policy. Absent key with VERP enabled => bounces are
-    // still processed, but the forged-bounce check is off (logged).
+    // Operator-set (FR-008), the same value kumod signs with. It is never stored
+    // in the configuration nor rendered into the policy.
     let verp_secret = std::env::var("IRIS_VERP_SECRET")
         .ok()
         .filter(|s| !s.is_empty());
@@ -96,9 +92,9 @@ pub fn spawn_dsn(
             Some(secret) => {
                 ingestor = ingestor.with_verp_secret(secret, usize::from(cfg.verp.hmac_len));
             }
-            None => tracing::warn!(
-                "verp enabled but IRIS_VERP_SECRET is unset; bounce-authenticator \
-                 verification is disabled (forged bounces will not be rejected)"
+            None => tracing::error!(
+                "verp is enabled but IRIS_VERP_SECRET is not set: bounce messages are \
+                 recorded but suppress nobody, because they could be forged"
             ),
         }
     }
