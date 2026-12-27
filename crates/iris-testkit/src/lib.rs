@@ -75,6 +75,9 @@ impl TestDb {
                 Box::pin(async move {
                     conn.execute(format!("SET search_path TO \"{schema}\", public").as_str())
                         .await?;
+                    // Tells the cleanup which connections belong to this test.
+                    conn.execute(format!("SET application_name TO '{schema}'").as_str())
+                        .await?;
                     Ok(())
                 })
             })
@@ -122,6 +125,16 @@ impl Drop for TestDb {
             };
             rt.block_on(async move {
                 if let Ok(admin) = PgPoolOptions::new().max_connections(1).connect(&dsn).await {
+                    // A transaction that failed last may still be open: its rollback is
+                    // queued on the runtime of the test, which waits for this thread.
+                    // Without this, dropping the schema would wait for its locks forever.
+                    let _ = sqlx::query(
+                        "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+                         WHERE application_name = $1",
+                    )
+                    .bind(&schema)
+                    .execute(&admin)
+                    .await;
                     let _ = admin
                         .execute(format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE").as_str())
                         .await;
