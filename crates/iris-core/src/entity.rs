@@ -25,6 +25,8 @@ pub struct ClusterNode {
     pub adopted_checksum: String,
     pub policy_format_supported: i32,
     pub last_seen: chrono::DateTime<chrono::Utc>,
+    /// Set while the node takes no new mail (spec 017).
+    pub maintenance: Option<crate::deployment::Maintenance>,
 }
 
 /// The self-declared facts a node proposes to the leader at registration (spec

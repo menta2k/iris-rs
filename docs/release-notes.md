@@ -1,5 +1,18 @@
 # Release notes
 
+## Unreleased: maintenance and applying node by node (spec 017)
+
+- **Operations → Cluster Health → Start maintenance** takes a node out of service: it
+  refuses new mail with a temporary error, sends what it has, and the page says when it
+  is empty. See [deploy-bare-metal-cluster.md](./deploy-bare-metal-cluster.md#11-day-2-operations).
+- **KumoMTA Config can install a configuration on one node after the other.** The next
+  node follows when KumoMTA on the one before answered for 30 seconds. It stops at the
+  first problem, and the other nodes keep what they have. The usual Apply works as before.
+- **`GET /health/traffic`** tells a load balancer for SMTP whether a node takes mail.
+- A node that has another configuration than the published one was shown as `in_sync` on
+  Cluster Health if the leader had not changed. It is now `catching_up`.
+- Update all nodes before you use either: earlier versions ignore both.
+
 ## Unreleased: queue management (spec 014)
 
 - **Operations → Queues** shows what is waiting on all nodes, how it changed in the last

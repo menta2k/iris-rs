@@ -3,7 +3,7 @@
 
 use chrono::Utc;
 use iris_core::entity::{Listener, NodeRegistration};
-use iris_core::NodeRegistryRepository;
+use iris_core::{AppliedConfig, NodeRegistryRepository};
 use iris_db::PgNodeRegistryRepository;
 use iris_testkit::{base_database_url, TestDb};
 use uuid::Uuid;
@@ -77,9 +77,17 @@ async fn upsert_get_list_and_adopted_roundtrip() {
     assert!(got.last_seen <= Utc::now());
 
     // Record a reconcile result.
-    repo.set_adopted("iris-1", 7, "abc123", "active")
-        .await
-        .unwrap();
+    assert!(repo.adopted("iris-1").await.unwrap().is_none());
+    let config = AppliedConfig {
+        snapshot: r#"{"a": 1}"#.into(),
+        epoch: 7,
+        checksum: "abc123".into(),
+        policy_format: 1,
+        ..AppliedConfig::default()
+    };
+    repo.set_adopted("iris-1", &config, "active").await.unwrap();
+    let own = repo.adopted("iris-1").await.unwrap().unwrap();
+    assert_eq!((own.snapshot, own.epoch), (config.snapshot, 7));
     let got = repo.get("iris-1").await.unwrap().unwrap();
     assert_eq!(got.adopted_epoch, 7);
     assert_eq!(got.adopted_checksum, "abc123");

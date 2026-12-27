@@ -22,7 +22,7 @@ struct Repo {
 
 #[async_trait]
 impl NodeQueueRepository for Repo {
-    async fn report(&self, _: &str, queues: &[NodeQueue]) -> DomainResult<()> {
+    async fn report(&self, _: &str, queues: &[NodeQueue], _: i64) -> DomainResult<()> {
         self.reports.lock().unwrap().push(Ok(queues.to_vec()));
         Ok(())
     }

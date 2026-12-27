@@ -35,6 +35,7 @@ fn applied(revision: &str) -> AppliedVersion {
         stored_snapshot: json!({ "node_scoped": true }),
         stored_content: format!("-- masked {revision}"),
         summary: json!({ "vmta": { "added": 1 } }),
+        rollout: None,
     }
 }
 

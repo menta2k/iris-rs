@@ -6,6 +6,7 @@
 pub mod cert_files;
 pub mod certificates;
 pub mod config_reconcile;
+mod deployment;
 pub mod dmarc;
 pub mod dsn;
 pub mod errlog;
@@ -30,6 +31,7 @@ pub use config_reconcile::{
 };
 // The trait moved to iris-core (shared by the reconcile worker and the standalone
 // apply path); keep re-exporting it here for callers that used iris_workers::SecretMaterializer.
+pub use deployment::DeploymentJob;
 pub use dmarc::{DmarcIngestor, DmarcWorker};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;

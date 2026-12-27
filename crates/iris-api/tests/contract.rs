@@ -22,6 +22,8 @@ mod inbound;
 mod injection;
 #[path = "contract/integrations.rs"]
 mod integrations;
+#[path = "contract/maintenance.rs"]
+mod maintenance;
 #[path = "contract/messages.rs"]
 mod messages;
 #[path = "contract/monitoring.rs"]

@@ -74,6 +74,15 @@ export interface ApplyReply {
   summary: string
   version: number
   version_created: boolean
+  /** Set if it goes through the cluster node by node. */
+  deployment_id?: number | null
+}
+
+/** One node after the other; the next one when KumoMTA answered for `soak_secs`. */
+export interface OneByOne {
+  mode: 'one_by_one'
+  soak_secs: number
+  order: string[]
 }
 
 export async function previewConfig(): Promise<KumoPreview> {
@@ -84,8 +93,12 @@ export async function configStatus(): Promise<{ data: KumoStatus }> {
   return apiFetch<{ data: KumoStatus }>('/kumo-config/status')
 }
 
-export async function applyConfig(expectedRevision: string, note: string): Promise<ApplyReply> {
-  const body = { expected_revision: expectedRevision, note }
+export async function applyConfig(
+  expectedRevision: string,
+  note: string,
+  rollout?: OneByOne,
+): Promise<ApplyReply> {
+  const body = { expected_revision: expectedRevision, note, ...(rollout ? { rollout } : {}) }
   return apiFetch<ApplyReply>('/kumo-config/apply', { method: 'POST', body })
 }
 

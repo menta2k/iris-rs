@@ -86,6 +86,16 @@ pub trait MtaAdapter: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// All messages, also those that are being sent right now.
+    async fn message_count(&self) -> DomainResult<u64> {
+        Ok(0)
+    }
+
+    /// Fails if the MTA does not answer or cannot use its policy.
+    async fn check(&self) -> DomainResult<()> {
+        Ok(())
+    }
+
     /// Looks at up to `limit` messages. `None` if there is no such queue.
     async fn inspect_queue(&self, _queue: &str, _limit: u32) -> DomainResult<Option<QueueSample>> {
         Ok(None)

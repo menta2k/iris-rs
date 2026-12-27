@@ -12,7 +12,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 use tokio::sync::Mutex;
 
-use super::map_sqlx;
+use super::{deployment, map_sqlx};
 
 /// Any number, but the same on every node.
 const APPLY_LOCK_KEY: i32 = 0x6972_0011;
@@ -138,7 +138,7 @@ impl ConfigStateRepository for PgConfigStateRepository {
     async fn get(&self) -> DomainResult<AppliedConfig> {
         let r = sqlx::query(
             "SELECT content, checksum, init_checksum, snapshot::text AS snapshot,
-                    epoch, policy_format, applied_at, applied_by
+                    epoch, policy_format, applied_at, applied_by, deployment_id
              FROM config_state WHERE id = 1",
         )
         .fetch_one(&self.pool)
@@ -153,6 +153,7 @@ impl ConfigStateRepository for PgConfigStateRepository {
             policy_format: r.get("policy_format"),
             applied_at: r.get("applied_at"),
             applied_by: r.get("applied_by"),
+            deployment: r.get("deployment_id"),
         })
     }
 }
@@ -183,6 +184,7 @@ impl ConfigHistoryRepository for PgConfigStateRepository {
 
     async fn save(&self, a: &AppliedVersion) -> DomainResult<SavedVersion> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
+        deployment::refuse_if_active(&mut tx).await?;
         activate(&mut tx, a).await?;
         let active = sqlx::query(
             "SELECT v.version, v.revision FROM config_versions v
@@ -196,10 +198,12 @@ impl ConfigHistoryRepository for PgConfigStateRepository {
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(map_sqlx)?;
+        let previous: Option<i64> = active.as_ref().map(|r| r.get("version"));
         let saved = match active {
             Some(r) if r.get::<String, _>("revision") == a.revision.0 => SavedVersion {
                 version: VersionId(r.get("version")),
                 created: false,
+                deployment: None,
             },
             _ => {
                 let from = restored
@@ -208,8 +212,14 @@ impl ConfigHistoryRepository for PgConfigStateRepository {
                 SavedVersion {
                     version: VersionId(insert_version(&mut tx, a, from).await?),
                     created: true,
+                    deployment: None,
                 }
             }
+        };
+        let deployment = deployment::start(&mut tx, a, (saved.version.0, previous)).await?;
+        let saved = SavedVersion {
+            deployment,
+            ..saved
         };
         tx.commit().await.map_err(map_sqlx)?;
         Ok(saved)

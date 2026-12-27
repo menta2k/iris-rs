@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::deployment::Rollout;
 use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 use crate::error::{DomainError, DomainResult, ErrorKind};
 use crate::model::{Page, Pagination};
@@ -139,6 +140,8 @@ pub struct AppliedVersion {
     pub stored_content: String,
     /// Changed entries by type, see [`ConfigVersion::summary`].
     pub summary: Value,
+    /// `None`: all nodes take it at once.
+    pub rollout: Option<Rollout>,
 }
 
 /// The version that is active after saving.
@@ -147,6 +150,8 @@ pub struct SavedVersion {
     pub version: VersionId,
     /// False if the same configuration was active already.
     pub created: bool,
+    /// If it goes through the cluster node by node.
+    pub deployment: Option<i64>,
 }
 
 /// A version without its content.

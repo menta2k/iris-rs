@@ -37,7 +37,7 @@ async fn env() -> Option<Env> {
         next_attempt_at: None,
         suspended: false,
     };
-    repo.report("n2", &[queue(QUEUE, 5), queue("x.test", 1)])
+    repo.report("n2", &[queue(QUEUE, 5), queue("x.test", 1)], 0)
         .await
         .unwrap();
     let (job, report) = queue_jobs(repo.clone(), mta.unwrap(), "n1");

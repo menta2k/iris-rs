@@ -9,6 +9,7 @@ mod config_restore;
 mod config_versions;
 mod dashboard;
 mod deliverability;
+mod deployment;
 mod inbound;
 mod ingest;
 mod injection;
@@ -38,6 +39,7 @@ pub use deliverability::{
     PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
     PgTlsPolicyRepository,
 };
+pub use deployment::PgDeploymentRepository;
 pub use inbound::{PgInboundRepository, PgRspamdRepository};
 pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;

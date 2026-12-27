@@ -69,6 +69,7 @@ fn node_1() -> NodeIdentity {
         spool_meta_path: "/var/spool/kumomta/meta".into(),
         owned_egress_ips: vec!["203.0.113.5".into()],
         egress_owner_map: owner_map,
+        maintenance: false,
     }
 }
 
@@ -106,6 +107,21 @@ fn owned_ip_binds_directly_other_ip_proxies_to_owner() {
 }
 
 #[test]
+fn maintenance_only_adds_a_refusal_after_the_policy() {
+    let usual = render_for_node(&shared_snapshot(), &node_1()).unwrap();
+    let maintenance = NodeIdentity {
+        maintenance: true,
+        ..node_1()
+    };
+    let r = render_for_node(&shared_snapshot(), &maintenance).unwrap();
+    assert!(r.is_valid(), "{:?}", r.lint_issues);
+    let added = r.content.strip_prefix(usual.content.trim_end()).unwrap();
+    assert!(added.contains("kumo.on('smtp_server_mail_from'"), "{added}");
+    assert!(added.contains("kumo.reject(421, '4.3.2 "), "{added}");
+    assert_eq!(r.init_checksum, usual.init_checksum, "no restart");
+}
+
+#[test]
 fn same_shared_state_renders_differently_per_node() {
     // iris-2 owns .6 and reaches .5 via iris-1's proxy — the mirror of node_1.
     let mut owner_map = BTreeMap::new();
@@ -117,6 +133,7 @@ fn same_shared_state_renders_differently_per_node() {
         spool_meta_path: "/var/spool/kumomta/meta".into(),
         owned_egress_ips: vec!["203.0.113.6".into()],
         egress_owner_map: owner_map,
+        maintenance: false,
     };
     let snap = shared_snapshot();
     let c1 = render_for_node(&snap, &node_1()).unwrap().content;

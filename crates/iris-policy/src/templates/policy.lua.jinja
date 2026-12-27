@@ -633,3 +633,10 @@ kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
   return kumo.make_egress_path { enable_tls = domain_tls or 'Opportunistic'{{ path_tuning(global.path_tuning) }} }
 end)
 {%- endif %}
+{% if maintenance %}
+
+--[[ This node is in maintenance: it takes no new mail and sends what it has. ]]
+kumo.on('smtp_server_mail_from', function()
+  kumo.reject(421, '4.3.2 This server is in maintenance, try again later')
+end)
+{% endif %}

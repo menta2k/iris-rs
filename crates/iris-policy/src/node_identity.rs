@@ -109,6 +109,7 @@ pub fn node_identity(
         spool_meta_path: me.spool_meta_path.clone(),
         owned_egress_ips,
         egress_owner_map,
+        maintenance: me.maintenance.is_some(),
     }
 }
 

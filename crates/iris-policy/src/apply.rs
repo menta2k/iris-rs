@@ -38,6 +38,8 @@ pub struct ApplyRequest {
     /// is saved now, for scripts that do not review.
     pub expected_revision: Option<String>,
     pub note: Option<String>,
+    /// `None`: all nodes at once. Only in a cluster.
+    pub rollout: Option<iris_core::deployment::Rollout>,
 }
 
 impl ApplyRequest {
@@ -362,6 +364,7 @@ impl PolicyService {
                 stored_snapshot: stored,
                 stored_content,
                 summary: summary(&changes),
+                rollout: request.rollout.clone(),
             })
             .await
     }

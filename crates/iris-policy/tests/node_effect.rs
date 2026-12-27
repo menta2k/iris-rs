@@ -23,6 +23,7 @@ fn node(id: &str) -> ClusterNode {
         adopted_checksum: String::new(),
         policy_format_supported: 1,
         last_seen: chrono::Utc::now(),
+        maintenance: None,
     }
 }
 

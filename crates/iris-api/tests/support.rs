@@ -223,6 +223,9 @@ impl Harness {
             } else {
                 None
             },
+            maintenance: Arc::new(iris_db::PgDeploymentRepository::new(pool.clone())),
+            deployments: Arc::new(iris_db::PgDeploymentRepository::new(pool.clone())),
+            traffic: Arc::default(),
             config_kick: None,
         };
         adjust(&mut services);

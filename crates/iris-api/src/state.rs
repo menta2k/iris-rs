@@ -78,6 +78,9 @@ pub struct Services {
     /// Per-node registry (identity + adopted config epoch) for /cluster/status
     /// drift visibility (003 US1/US2). `None` in single-node mode.
     pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
+    pub maintenance: Arc<dyn iris_core::MaintenanceRepository>,
+    pub deployments: Arc<dyn iris_core::DeploymentRepository>,
+    pub traffic: Arc<crate::handlers::maintenance::TrafficCheck>,
     /// Best-effort cluster kick on config publish (003 US1). `None` in single-node
     /// mode or when Valkey is unavailable; the periodic reconcile still converges.
     pub config_kick: Option<Arc<dyn crate::buffer::ConfigKicker>>,

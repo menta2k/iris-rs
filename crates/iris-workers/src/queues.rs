@@ -265,7 +265,7 @@ impl QueueReportJob {
         samples
     }
 
-    async fn queues(&self) -> DomainResult<Vec<NodeQueue>> {
+    async fn queues(&self) -> DomainResult<(Vec<NodeQueue>, i64)> {
         // Largest first.
         let queues = self.mta.list_queues().await?;
         let queues: Vec<_> = queues.into_iter().filter(|q| q.messages > 0).collect();
@@ -273,7 +273,8 @@ impl QueueReportJob {
         let sampled = queues.iter().take(SAMPLED_QUEUES);
         let names: Vec<String> = sampled.map(|q| q.name.clone()).collect();
         let mut samples = self.samples(&names).await.into_iter();
-        Ok(queues
+        let count = i64::try_from(self.mta.message_count().await?).unwrap_or(i64::MAX);
+        let queues = queues
             .into_iter()
             .map(|q| {
                 let sample = samples.next().unwrap_or_default();
@@ -285,7 +286,8 @@ impl QueueReportJob {
                     next_attempt_at: sample.next_attempt_at,
                 }
             })
-            .collect())
+            .collect();
+        Ok((queues, count))
     }
 }
 
@@ -331,7 +333,7 @@ impl Job for QueueReportJob {
             return Ok(());
         }
         match self.queues().await {
-            Ok(queues) => self.repo.report(&self.node_id, &queues).await,
+            Ok((queues, count)) => self.repo.report(&self.node_id, &queues, count).await,
             Err(e) => self.repo.report_error(&self.node_id, &e.message).await,
         }
     }

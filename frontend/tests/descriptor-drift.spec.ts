@@ -48,6 +48,8 @@ const BODY_TO_RESOURCE: Record<string, string> = {
  */
 const NON_DESCRIPTOR_BODIES = new Set<string>([
   'ApplyBody', // KumoConfig.vue
+  'RolloutBody', // KumoConfig.vue
+  'MaintenanceBody', // ClusterHealth.vue
   'RestoreBody', // ConfigHistory.vue
   // Auth / session flows (pages/auth, pages/security/Mfa.vue)
   'LoginBody',

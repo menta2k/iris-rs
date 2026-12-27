@@ -38,13 +38,21 @@ impl PgQueueRepository {
         Self { pool }
     }
 
-    async fn store_report(&self, node_id: &str, queues: &[NodeQueue]) -> sqlx::Result<()> {
+    async fn store_report(
+        &self,
+        node_id: &str,
+        queues: &[NodeQueue],
+        total: i64,
+    ) -> sqlx::Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
-            "INSERT INTO node_queue_state (node_id, seen_at, tried_at) VALUES ($1, now(), now())
-             ON CONFLICT (node_id) DO UPDATE SET seen_at = now(), tried_at = now(), error = NULL",
+            "INSERT INTO node_queue_state (node_id, seen_at, tried_at, messages)
+             VALUES ($1, now(), now(), $2)
+             ON CONFLICT (node_id) DO UPDATE
+             SET seen_at = now(), tried_at = now(), error = NULL, messages = $2",
         )
         .bind(node_id)
+        .bind(total)
         .execute(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM node_queues WHERE node_id = $1")
@@ -116,8 +124,10 @@ impl PgQueueRepository {
 
 #[async_trait]
 impl NodeQueueRepository for PgQueueRepository {
-    async fn report(&self, node_id: &str, queues: &[NodeQueue]) -> DomainResult<()> {
-        self.store_report(node_id, queues).await.map_err(map_sqlx)
+    async fn report(&self, node_id: &str, queues: &[NodeQueue], messages: i64) -> DomainResult<()> {
+        self.store_report(node_id, queues, messages)
+            .await
+            .map_err(map_sqlx)
     }
 
     async fn report_error(&self, node_id: &str, error: &str) -> DomainResult<()> {
@@ -300,7 +310,7 @@ fn queue_row(r: &PgRow) -> QueueRow {
 impl QueueRepository for PgQueueRepository {
     async fn nodes(&self) -> DomainResult<Vec<QueueNode>> {
         let rows = sqlx::query(
-            "SELECT node_id, seen_at, error,
+            "SELECT node_id, seen_at, error, messages,
                     seen_at IS NULL OR seen_at < now() - make_interval(secs => $1) AS stale
              FROM node_queue_state ORDER BY node_id",
         )
@@ -315,6 +325,7 @@ impl QueueRepository for PgQueueRepository {
                 seen_at: r.get("seen_at"),
                 stale: r.get("stale"),
                 error: r.get("error"),
+                messages: r.get("messages"),
             })
             .collect())
     }

@@ -7,6 +7,7 @@ pub mod bounce_fault;
 pub mod certificate;
 pub mod config_history;
 pub mod deliverability;
+pub mod deployment;
 mod domain_name;
 pub mod egress;
 pub mod entity;
@@ -47,6 +48,7 @@ pub use deliverability::{
     parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport, VerpKey,
     VERP_DEFAULT_HMAC_LEN,
 };
+pub use deployment::{DeploymentRepository, MaintenanceRepository};
 pub use domain_name::is_valid_domain;
 pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{

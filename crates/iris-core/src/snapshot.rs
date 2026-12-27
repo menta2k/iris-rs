@@ -255,6 +255,8 @@ pub struct NodeIdentity {
     pub owned_egress_ips: Vec<String>,
     /// For egress IPs this node does NOT own: IP → owning node's proxy `host:port`.
     pub egress_owner_map: BTreeMap<String, String>,
+    /// The node takes no new mail (spec 017).
+    pub maintenance: bool,
 }
 
 impl NodeIdentity {

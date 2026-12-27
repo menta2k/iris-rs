@@ -42,11 +42,13 @@ impl ConfigStateRepository for FakeConfigState {
 
 struct FakeRegistry {
     nodes: Mutex<Vec<ClusterNode>>,
+    adopted: Mutex<Option<AppliedConfig>>,
 }
 impl FakeRegistry {
     fn with_node(node: ClusterNode) -> Self {
         Self {
             nodes: Mutex::new(vec![node]),
+            adopted: Mutex::default(),
         }
     }
     fn adopted_of(&self, id: &str) -> (i64, String) {
@@ -75,17 +77,20 @@ impl NodeRegistryRepository for FakeRegistry {
     async fn set_adopted(
         &self,
         id: &str,
-        epoch: i64,
-        checksum: &str,
+        config: &AppliedConfig,
         status: &str,
     ) -> DomainResult<()> {
         let mut g = self.nodes.lock().unwrap();
         if let Some(n) = g.iter_mut().find(|n| n.node_id == id) {
-            n.adopted_epoch = epoch;
-            n.adopted_checksum = checksum.into();
+            n.adopted_epoch = config.epoch;
+            n.adopted_checksum = config.checksum.clone();
+            *self.adopted.lock().unwrap() = Some(config.clone());
             n.status = status.into();
         }
         Ok(())
+    }
+    async fn adopted(&self, _: &str) -> DomainResult<Option<AppliedConfig>> {
+        Ok(self.adopted.lock().unwrap().clone())
     }
     async fn set_status(&self, id: &str, status: &str) -> DomainResult<()> {
         let mut g = self.nodes.lock().unwrap();
@@ -163,6 +168,7 @@ fn node(node_id: &str) -> ClusterNode {
         adopted_checksum: String::new(),
         policy_format_supported: 1,
         last_seen: chrono::Utc::now(),
+        maintenance: None,
     }
 }
 

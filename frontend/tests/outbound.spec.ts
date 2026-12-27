@@ -19,7 +19,8 @@ import type { CurrentUser } from '../src/stores/auth'
 import { ApiError } from '../src/services/http'
 
 const RouterLink = { props: ['to'], template: '<a :href="to"><slot /></a>' }
-const mountPage = () => mount(KumoConfig, { global: { stubs: { RouterLink } } })
+const DeploymentPanel = { template: '<div />', methods: { load: () => undefined } }
+const mountPage = () => mount(KumoConfig, { global: { stubs: { RouterLink, DeploymentPanel } } })
 const noChanges = { revision: 'r1', active_version: null, changes: [], restart_required: false }
 
 const owner: CurrentUser = {
@@ -76,7 +77,7 @@ describe('KumoConfig page', () => {
     await wrapper.find('input').setValue(' why ')
     await applyBtn!.trigger('click')
     await flushPromises()
-    expect(vi.mocked(applyConfig).mock.calls).toEqual([['r1', 'why']])
+    expect(vi.mocked(applyConfig).mock.calls).toEqual([['r1', 'why', undefined]])
     expect(wrapper.text()).toContain('Saved as v4')
     expect(wrapper.text()).toContain('restarted')
   })
@@ -160,7 +161,7 @@ describe('KumoConfig page', () => {
     })
     await apply.trigger('click')
     await flushPromises()
-    expect(applyConfig).toHaveBeenLastCalledWith('r2', 'my note')
+    expect(applyConfig).toHaveBeenLastCalledWith('r2', 'my note', undefined)
     expect(wrapper.text()).toContain('Every node installs it')
     expect(wrapper.find('[role=alert]').exists()).toBe(false)
   })

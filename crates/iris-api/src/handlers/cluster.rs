@@ -7,13 +7,15 @@ use axum::http::StatusCode;
 use axum::Json;
 use iris_cluster::{ClusterOverview, RegisterOutcome, Role};
 use iris_core::entity::{Listener, NodeRegistration};
-use iris_core::Permission;
+use iris_core::queue::QueueNode;
+use iris_core::{AppliedConfig, ClusterNode, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::handlers::maintenance::maintenance_json;
 use crate::state::AppState;
 
 /// Pure mapping of a cluster overview to the `ClusterStatus` response body, so
@@ -159,12 +161,13 @@ impl ListenerSpec {
 /// `cluster:read` JSON view of a node (spec 008). No secret material; carries the
 /// node's liveness + its kumo-proxy endpoint. Listeners and egress ownership are
 /// surfaced on the Listeners and VMTAs pages, not here.
-fn node_identity_json(n: &iris_core::entity::ClusterNode) -> Value {
+fn node_identity_json(n: &ClusterNode, queues: &[QueueNode]) -> Value {
     json!({
         "node_id": n.node_id,
         "status": n.status,
         "hostname": n.hostname,
         "proxy_endpoint": n.proxy_endpoint,
+        "maintenance": maintenance_json(n, queues),
     })
 }
 
@@ -200,8 +203,9 @@ pub async fn list_node_identities(
         .into());
     };
     let nodes = registry.list().await?;
+    let queues = svc.queues.nodes().await?;
     Ok(Json(json!({
-        "data": nodes.iter().map(node_identity_json).collect::<Vec<_>>()
+        "data": nodes.iter().map(|n| node_identity_json(n, &queues)).collect::<Vec<_>>()
     })))
 }
 
@@ -223,7 +227,8 @@ pub async fn get_node_identity(
         .get(&node_id)
         .await?
         .ok_or_else(|| iris_core::DomainError::not_found(format!("node '{node_id}' not found")))?;
-    Ok(Json(json!({ "data": node_identity_json(&node) })))
+    let queues = svc.queues.nodes().await?;
+    Ok(Json(json!({ "data": node_identity_json(&node, &queues) })))
 }
 
 /// Body for `PUT /cluster/nodes/{node_id}/proxy`.
@@ -287,7 +292,10 @@ pub async fn set_node_proxy(
         .get(&node_id)
         .await?
         .ok_or_else(|| iris_core::DomainError::not_found(format!("node '{node_id}' not found")))?;
-    Ok(Json(json!({ "data": node_identity_json(&updated) })))
+    let queues = svc.queues.nodes().await?;
+    Ok(Json(
+        json!({ "data": node_identity_json(&updated, &queues) }),
+    ))
 }
 
 /// Audit a per-node identity write (spec 008 FR-014): actor + node id + what
@@ -339,10 +347,11 @@ pub async fn cluster_status(
     if let Some(registry) = &svc.node_registry {
         if let Ok(nodes) = registry.list().await {
             // The currently published epoch + policy format every node converges to.
-            let (cur_epoch, cur_format) = match svc.policy.applied().await {
-                Ok(a) => (a.epoch, a.policy_format),
-                Err(_) => (0, 1),
-            };
+            let published = svc.policy.applied().await.unwrap_or(AppliedConfig {
+                policy_format: 1,
+                ..AppliedConfig::default()
+            });
+            let queues = svc.queues.nodes().await.unwrap_or_default();
             // Rollout view (003 T045/FR-023): which node holds the restart slot
             // and whether the rollout is halted by a down node.
             let restarting_node = nodes
@@ -362,13 +371,14 @@ pub async fn cluster_status(
                         "adopted_epoch": n.adopted_epoch,
                         "adopted_checksum": n.adopted_checksum,
                         "policy_format_supported": n.policy_format_supported,
-                        "config_state": derive_config_state(&n, cur_epoch, cur_format),
+                        "config_state": derive_config_state(&n, &published),
+                        "maintenance": maintenance_json(&n, &queues),
                     })
                 })
                 .collect();
             body["data"]["config_nodes"] = Value::Array(rows);
-            body["data"]["published_epoch"] = json!(cur_epoch);
-            body["data"]["policy_format"] = json!(cur_format);
+            body["data"]["published_epoch"] = json!(published.epoch);
+            body["data"]["policy_format"] = json!(published.policy_format);
             body["data"]["rollout"] = json!({
                 "restarting_node": restarting_node,
                 "halted": halted,
@@ -446,17 +456,14 @@ pub async fn register_node(
 
 /// Derive a node's cluster-config state for the health view (003 T041, FR-024):
 /// `conflict` (egress-IP clash) > `incompatible` (binary too old to render the
-/// published format) > `in_sync` (at the published epoch) > `catching_up`.
-fn derive_config_state(
-    n: &iris_core::entity::ClusterNode,
-    published_epoch: i64,
-    published_format: i32,
-) -> &'static str {
+/// published format) > `in_sync` (has what is published) > `catching_up`.
+fn derive_config_state(n: &ClusterNode, published: &AppliedConfig) -> &'static str {
     if n.status == "conflict" {
         "conflict"
-    } else if n.policy_format_supported < published_format {
+    } else if n.policy_format_supported < published.policy_format {
         "incompatible"
-    } else if n.adopted_epoch >= published_epoch {
+    // The epoch alone does not tell: it changes only with the leader.
+    } else if n.adopted_epoch >= published.epoch && n.adopted_checksum == published.checksum {
         "in_sync"
     } else {
         "catching_up"
@@ -601,25 +608,45 @@ mod tests {
             adopted_checksum: String::new(),
             policy_format_supported: fmt,
             last_seen: chrono::Utc::now(),
+            maintenance: None,
+        }
+    }
+
+    fn published(epoch: i64, policy_format: i32) -> AppliedConfig {
+        AppliedConfig {
+            epoch,
+            policy_format,
+            ..AppliedConfig::default()
         }
     }
 
     #[test]
     fn config_state_derivation_covers_all_four_states() {
         // Published: epoch 5, format 1.
-        assert_eq!(derive_config_state(&node("active", 5, 1), 5, 1), "in_sync");
         assert_eq!(
-            derive_config_state(&node("catching_up", 3, 1), 5, 1),
+            derive_config_state(&node("active", 5, 1), &published(5, 1)),
+            "in_sync"
+        );
+        assert_eq!(
+            derive_config_state(&node("catching_up", 3, 1), &published(5, 1)),
+            "catching_up"
+        );
+        let other = AppliedConfig {
+            checksum: "newer".into(),
+            ..published(5, 1)
+        };
+        assert_eq!(
+            derive_config_state(&node("active", 5, 1), &other),
             "catching_up"
         );
         // Binary too old for the published policy format (T038/D3).
         assert_eq!(
-            derive_config_state(&node("catching_up", 5, 1), 5, 2),
+            derive_config_state(&node("catching_up", 5, 1), &published(5, 2)),
             "incompatible"
         );
         // Conflict wins over everything (T022/FR-015).
         assert_eq!(
-            derive_config_state(&node("conflict", 5, 1), 5, 1),
+            derive_config_state(&node("conflict", 5, 1), &published(5, 1)),
             "conflict"
         );
     }

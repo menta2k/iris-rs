@@ -312,6 +312,8 @@ pub struct AppliedConfig {
     pub policy_format: i32,
     pub applied_at: Option<chrono::DateTime<chrono::Utc>>,
     pub applied_by: Option<String>,
+    /// Set if the nodes take it one after the other (spec 017).
+    pub deployment: Option<i64>,
 }
 
 /// Persistence for the cluster node registry (`cluster_nodes`, spec 003 plane ②).
@@ -326,14 +328,16 @@ pub trait NodeRegistryRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<crate::entity::ClusterNode>>;
     /// One node by id, if present.
     async fn get(&self, node_id: &str) -> DomainResult<Option<crate::entity::ClusterNode>>;
-    /// Record a node's reconcile result: adopted epoch + checksum + status.
+    /// Record what a node uses now, with its status.
     async fn set_adopted(
         &self,
         node_id: &str,
-        epoch: i64,
-        checksum: &str,
+        config: &AppliedConfig,
         status: &str,
     ) -> DomainResult<()>;
+    /// What the node uses: snapshot, epoch, checksum and policy format. `None` if it was
+    /// not recorded yet.
+    async fn adopted(&self, node_id: &str) -> DomainResult<Option<AppliedConfig>>;
     /// Update only a node's status (e.g. `conflict`, `down`).
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()>;
     /// Operator write (spec 008): set a node's kumo-proxy endpoint — the SOCKS5

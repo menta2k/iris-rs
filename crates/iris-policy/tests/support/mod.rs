@@ -113,6 +113,7 @@ impl ConfigHistoryRepository for FakeState {
         Ok(SavedVersion {
             version: VersionId(saved.len() as i64),
             created: true,
+            deployment: None,
         })
     }
     async fn versions(&self, _: Pagination) -> DomainResult<Page<ConfigVersionInfo>> {

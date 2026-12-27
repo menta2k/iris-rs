@@ -22,6 +22,7 @@
 pub const CONFIG_PROPAGATION_TARGET: &str = "iris::config_propagation";
 
 pub mod apply_guard;
+pub mod deployment;
 pub mod reconcile;
 pub mod registry;
 pub mod rollout;
@@ -32,6 +33,7 @@ pub mod state;
 pub mod raft;
 
 pub use apply_guard::{gate_apply, superseded_during_apply, ApplyGate, EpochStore};
+pub use deployment::next_step;
 pub use reconcile::{reconcile_decision, ReconcileDecision};
 pub use registry::{validate_and_register, RegisterOutcome};
 pub use rollout::{classify, restart_gate, InstallClass, RolloutGate};

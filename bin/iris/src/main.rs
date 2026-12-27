@@ -309,6 +309,7 @@ async fn main() -> anyhow::Result<()> {
     // /cluster/status drift view and the reconcile worker. Only surfaced to the API
     // in cluster mode; single-node has no peers to track.
     let node_registry = Arc::new(PgNodeRegistryRepository::new(pool.clone()));
+    let deployments = Arc::new(iris_db::PgDeploymentRepository::new(pool.clone()));
 
     // Config-kick publisher (003 US1): announces a new published epoch so peers
     // reconcile promptly. Cluster-only and best-effort — absent/failed, nodes
@@ -357,7 +358,7 @@ async fn main() -> anyhow::Result<()> {
         auth,
         users,
         roles,
-        audit,
+        audit: audit.clone(),
         outbound,
         policy,
         mail,
@@ -405,6 +406,9 @@ async fn main() -> anyhow::Result<()> {
         } else {
             None
         },
+        maintenance: deployments.clone(),
+        deployments: deployments.clone(),
+        traffic: Arc::default(),
         config_kick,
     };
     let state = AppState::with_services(
@@ -452,6 +456,10 @@ async fn main() -> anyhow::Result<()> {
     // policy from the shared snapshot + its registered node identity.
     if cfg.cluster.enabled {
         let node_id = leadership.state().node_id.as_str().to_string();
+        supervisor.spawn(Arc::new(LeaderOnly::new(
+            Arc::new(iris_workers::DeploymentJob::new(deployments.clone(), audit)),
+            leadership.clone(),
+        )));
 
         // Self-registration (003 US2, T024, FR-011/012): record this node's
         // self-declared identity so every node can render node-relative egress and
@@ -495,6 +503,7 @@ async fn main() -> anyhow::Result<()> {
             node_id.clone(),
             i32::try_from(iris_core::CURRENT_POLICY_FORMAT).unwrap_or(i32::MAX),
         )
+        .with_deployments(deployments.clone())
         .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
             dkim_for_reconcile,
             cipher_for_reconcile,

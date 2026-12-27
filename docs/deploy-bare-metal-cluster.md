@@ -370,6 +370,21 @@ so the LB isn't a new single point of failure.
 > this control-plane LB. Balance inbound MX via DNS MX records across the nodes;
 > submission clients connect to a node or a separate submission VIP.
 
+If a load balancer distributes SMTP, let it ask Iris on each node whether the node takes
+mail. `GET /health/traffic` needs no login and answers `200`, or `503` during maintenance
+and when KumoMTA does not answer:
+
+```haproxy
+backend submission
+  mode tcp
+  option httpchk GET /health/traffic
+  http-check expect status 200
+  default-server check port 8080 inter 5s fall 2 rise 2
+  server iris-1 iris-1.mail.example.com:587
+  server iris-2 iris-2.mail.example.com:587
+  server iris-3 iris-3.mail.example.com:587
+```
+
 ---
 
 ## 10. Verify the HA behavior
@@ -399,14 +414,28 @@ scenarios in `tests/e2e-cluster/`):
   "kick" or a periodic tick): reload for content-only changes, a **health-checked
   one-node-at-a-time restart** for listener/init changes, halting the rollout if a
   node fails to come back healthy. You don't push to each node by hand.
+- **Node by node.** On **KumoMTA Config**, choose *One node after the other* before you
+  apply. A node has 5 minutes to install the configuration, then its KumoMTA must answer
+  for the chosen time (30 seconds by default) before the next one starts. At the first
+  problem it stops, and you decide: try the node again, continue without it, or cancel.
+  After *Cancel* the nodes keep what they have until the next Apply; to go back, restore
+  the earlier version under **Config History** and apply it. During a deployment no other
+  Apply is possible. A node that is switched off must be in maintenance; it is skipped
+  and gets the configuration when it is back.
+- **Maintenance.** Before you switch a node off, start maintenance on **Cluster Health**
+  (or `PUT /api/v1/cluster/nodes/{id}/maintenance`). KumoMTA then refuses new mail with
+  `421 4.3.2` within about 15 seconds, without a restart, and sends what it has. When the
+  page says *Empty*, switch it off. Mail that other servers refuse for now stays until it
+  is delivered or expires; it is not moved to other nodes. Maintenance lasts until you end
+  it, also across restarts. Mail given to KumoMTA's own HTTP API is not refused.
 - **Adding/replacing a node.** Install the package + kumod + Valkey, add it to
   `IRIS_CLUSTER_PEERS` on **all** nodes (rolling `daemon-reload`/restart), give it
   the same secrets and a fresh `IRIS_CLUSTER_NODE_ID` + empty data dir; it joins,
   self-registers, and the next apply converges it. Scale the Valkey cluster with
   `valkey-cli --cluster add-node` + reshard.
-- **Upgrades.** Roll one node at a time: drain is automatic (a stopped node drops
-  to `503` and the LB avoids it). Upgrade the package, restart, wait for it to
-  rejoin healthy in `/cluster/status`, then move on. Apply DB-schema-affecting
+- **Upgrades.** Roll one node at a time: start maintenance and wait until it is empty (the
+  control-plane LB avoids a stopped node by itself). Upgrade the package, restart, wait for it to
+  rejoin healthy in `/cluster/status`, end maintenance, then move on. Apply DB-schema-affecting
   releases on a node that can reach PG (migrations run on start).
 - **Backups.** Back up Postgres (`pg_dump`/WAL archiving) — it holds config +
   history. The Raft data dirs and Valkey AOF are rebuildable cluster state, not

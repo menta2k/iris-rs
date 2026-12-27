@@ -90,6 +90,10 @@ fn lua_comment(value: String) -> String {
 /// # Errors
 /// Returns an internal error only if templating itself fails (a bug).
 pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
+    render_policy(snapshot, false)
+}
+
+fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<RenderedPolicy> {
     let snap = snapshot.clone().sorted();
     let env = environment();
     let tmpl = env.get_template("policy").expect("template present");
@@ -117,6 +121,7 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
             inbound_routes => snap.inbound_routes,
             smtp_auth_users => snap.smtp_auth_users,
             global => snap.global,
+            maintenance => maintenance,
         })
         .map_err(|e| DomainError::internal(format!("policy render: {e}")))?;
     // Normalize a trailing newline so checksums are stable across templating tweaks.
@@ -181,5 +186,5 @@ pub fn render_for_node(
         }
         // else: leave as configured (unmapped IP / single-proxy fallback).
     }
-    render(&snap)
+    render_policy(&snap, node.maintenance)
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   applyConfig,
   configStatus,
@@ -8,11 +8,15 @@ import {
   type ApplyReply,
   type KumoPreview,
   type KumoStatus,
+  type OneByOne,
   type ServiceControlResult,
 } from '../../services/outbound'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
 import ConfigDiff from '../../components/ConfigDiff.vue'
+import DeploymentPanel from '../../components/DeploymentPanel.vue'
+
+const DEFAULT_SOAK_SECS = 30
 
 const auth = useAuthStore()
 const preview = ref<KumoPreview | null>(null)
@@ -22,6 +26,21 @@ const error = ref('')
 const note = ref('')
 const refused = ref(false)
 const busy = ref(false)
+const oneByOne = ref(false)
+const soakSecs = ref(DEFAULT_SOAK_SECS)
+const first = ref('')
+const deploying = ref(false)
+const panel = ref<{ load: () => Promise<void> } | null>(null)
+
+const nodeIds = computed(() => (preview.value?.nodes ?? []).map((n) => n.node_id))
+const isCluster = computed(() => nodeIds.value.length > 1)
+
+function rollout(): OneByOne | undefined {
+  if (!isCluster.value || !oneByOne.value) return undefined
+  const start = nodeIds.value.filter((id) => id === first.value)
+  const rest = nodeIds.value.filter((id) => id !== first.value)
+  return { mode: 'one_by_one', soak_secs: soakSecs.value, order: [...start, ...rest] }
+}
 const svcBusy = ref<'' | 'reload' | 'restart'>('')
 const svcNote = ref('')
 
@@ -47,9 +66,9 @@ async function apply(): Promise<void> {
   lastApply.value = null
   busy.value = true
   try {
-    lastApply.value = await applyConfig(preview.value.revision, note.value.trim())
+    lastApply.value = await applyConfig(preview.value.revision, note.value.trim(), rollout())
     note.value = ''
-    await refresh()
+    await Promise.all([refresh(), panel.value?.load()])
   } catch (e: unknown) {
     if (e instanceof ApiError && e.code === 'REVISION_CHANGED') {
       await refresh()
@@ -69,9 +88,12 @@ function controlNote(result: ServiceControlResult): string {
 }
 
 function appliedNote(reply: ApplyReply): string {
+  const published = reply.deployment_id
+    ? 'Published. The nodes install it one after the other.'
+    : 'Published. Every node installs it within a few seconds.'
   const how =
     reply.status === 'published'
-      ? 'Published. Every node installs it within a few seconds.'
+      ? published
       : `Applied (${reply.restarted ? 'restarted' : 'reloaded'}).`
   const version = reply.version_created ? ` Saved as v${reply.version}.` : ''
   return how + version + (reply.manual_restart_required ? ' Manual restart required.' : '')
@@ -114,6 +136,13 @@ onMounted(refresh)
       </span>
     </div>
     <div v-else-if="status" class="banner banner-ok"><span>✓</span><span>Applied config is up to date.</span></div>
+
+    <DeploymentPanel
+      v-if="isCluster && auth.can('cluster:read')"
+      ref="panel"
+      only-current
+      @active="deploying = $event"
+    />
 
     <div v-if="auth.can('service:control')" class="card svc">
       <div class="svc-head">
@@ -172,11 +201,32 @@ onMounted(refresh)
         Note (optional)
         <input v-model="note" type="text" maxlength="500" placeholder="Why this change is made" />
       </label>
+      <fieldset v-if="isCluster && auth.can('vmta:write')" class="rollout">
+        <legend>Install on</legend>
+        <label><input v-model="oneByOne" type="radio" :value="false" /> All nodes at once</label>
+        <label>
+          <input v-model="oneByOne" type="radio" :value="true" /> One node after the other, and stop at
+          the first problem
+        </label>
+        <div v-if="oneByOne" class="rollout-options">
+          <label>
+            Start with
+            <select v-model="first">
+              <option value="">{{ nodeIds[0] }}</option>
+              <option v-for="id in nodeIds.slice(1)" :key="id" :value="id">{{ id }}</option>
+            </select>
+          </label>
+          <label>
+            Seconds KumoMTA must answer before the next node
+            <input v-model.number="soakSecs" type="number" min="15" max="3600" />
+          </label>
+        </div>
+      </fieldset>
       <div class="apply-row">
         <button
           v-if="auth.can('vmta:write')"
           type="button"
-          :disabled="busy || !preview.valid"
+          :disabled="busy || deploying || !preview.valid"
           @click="apply"
         >
           {{ busy ? 'Applying…' : 'Apply configuration' }}
@@ -231,6 +281,31 @@ section > .card {
   gap: 0.25rem;
   max-width: 32rem;
   font-size: 0.875rem;
+}
+.rollout {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.875rem;
+}
+.rollout legend {
+  margin-bottom: 0.4rem;
+  padding: 0;
+  font-weight: 600;
+}
+.rollout input[type='radio'] {
+  width: auto;
+}
+.rollout-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.rollout-options label {
+  display: grid;
+  gap: 0.25rem;
 }
 .apply-row {
   display: flex;

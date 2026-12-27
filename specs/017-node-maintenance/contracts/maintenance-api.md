@@ -1,6 +1,6 @@
 # API: maintenance and deployments
 
-- `PUT /cluster/nodes/{node_id}/maintenance` (`cluster:write`) `{ enabled, reason?, confirm_last? }` → `{ data: { node_id, state, messages } }`. 409 `LAST_NODE` without `confirm_last`.
+- `PUT /cluster/nodes/{node_id}/maintenance` (`cluster:write`) `{ enabled, reason?, confirm_last? }` → `{ data: { node_id, maintenance } }`, `maintenance` as below. 409 `LAST_NODE` without `confirm_last`.
 - `GET /cluster/nodes` and `/cluster/status` additionally return `maintenance: { since, by, reason, state: draining|empty|unknown, messages }` or null.
 - `GET /health/traffic` (no login, outside `/api/v1`) → 200 `{"status":"ok"}`, or 503 with `maintenance` or `mta_unavailable`.
 - `POST /kumo-config/apply` accepts `rollout: { mode: "all" | "one_by_one", soak_secs?, order? }`. 409 `DEPLOYMENT_ACTIVE` during an unfinished one.

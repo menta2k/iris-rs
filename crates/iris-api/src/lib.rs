@@ -415,12 +415,29 @@ pub fn build_router(state: AppState) -> Router {
             "/cluster/nodes/:node_id/proxy",
             put(handlers::cluster::set_node_proxy),
         )
+        .route(
+            "/cluster/nodes/:node_id/maintenance",
+            put(handlers::maintenance::set_maintenance),
+        )
+        .route(
+            "/cluster/deployments",
+            get(handlers::maintenance::list_deployments),
+        )
+        .route(
+            "/cluster/deployments/current",
+            get(handlers::maintenance::current_deployment),
+        )
+        .route(
+            "/cluster/deployments/:id/:action",
+            post(handlers::maintenance::resolve_deployment),
+        )
         .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));
 
     let app = Router::new()
         .route("/health", get(routes::health))
+        .route("/health/traffic", get(handlers::maintenance::traffic))
         .route("/openapi.json", get(routes::openapi_json))
         .nest("/api/v1", api);
 

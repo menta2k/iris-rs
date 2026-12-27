@@ -62,20 +62,25 @@ pub struct ApplyBody {
     /// The `revision` of the preview that was reviewed.
     pub expected_revision: Option<String>,
     pub note: Option<String>,
+    pub rollout: Option<super::maintenance::RolloutBody>,
 }
 
 /// Applies the saved configuration. In a cluster it is published, and every node installs
 /// its own policy.
 #[utoipa::path(post, path = "/api/v1/kumo-config/apply",
     request_body(content = Object, description = "Optional. `expected_revision`: the `revision` \
-        of the reviewed preview, anything else is refused; `note`: up to 500 characters"),
+        of the reviewed preview, anything else is refused; `note`: up to 500 characters; \
+        `rollout`, in a cluster: `mode` `all` (default) or `one_by_one`, which stops at the \
+        first node with a problem, then with `soak_secs` (15 to 3600, 30 by default; how long \
+        KumoMTA must answer) and `order` (every node once)"),
     responses(
         (status = 200, description = "Applied or published, with `version` and `version_created` \
-            (false if this configuration was active already)"),
+            (false if this configuration was active already), and \
+            `deployment_id` if it goes node by node"),
         (status = 403, description = "`vmta:write` is missing"),
         (status = 409, description = "`REVISION_CHANGED` with `details.current_revision`: not \
-            what was reviewed, nothing was done. `CONFLICT`: not the leader, or the policy is \
-            invalid"),
+            what was reviewed, nothing was done. `DEPLOYMENT_ACTIVE`: another one still goes \
+            node by node. `CONFLICT`: not the leader, a node is off, or the policy is invalid"),
     ))]
 pub async fn apply(
     State(s): State<AppState>,
@@ -89,17 +94,19 @@ pub async fn apply(
         serde_json::from_slice(&body)
             .map_err(|e| DomainError::validation(format!("unusable request: {e}")))?
     };
+    let svc = s.services()?;
+    let rollout = super::maintenance::rollout(svc, body.rollout).await?;
     let request = ApplyRequest {
         actor: u.0.email.clone(),
         expected_revision: body.expected_revision,
         note: body.note,
+        rollout,
     };
     // 002-cluster-ha US3 (FR-008/FR-011, research D4): fence config apply. Only
     // the quorum-backed leader may apply, AND the apply commits a monotonic epoch
     // (= the Raft term) via compare-and-set, so a leader that was deposed between
     // the leadership check and the write is still fenced out. Single-node mode
     // uses the permanent-leader shim at a fixed term, so this is a no-op there.
-    let svc = s.services()?;
     let gate = match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
         iris_cluster::ApplyGate::Granted(term) => Ok(term),
         iris_cluster::ApplyGate::NotLeader => {
@@ -161,6 +168,7 @@ pub async fn apply(
             "policy_format": out.policy_format,
             "version": out.saved.version,
             "version_created": out.saved.created,
+            "deployment_id": out.saved.deployment,
             "summary": "published cluster-shared config; nodes reconcile and install locally",
         })));
     }

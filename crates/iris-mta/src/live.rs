@@ -34,6 +34,7 @@ const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
 /// template), so this is where `/metrics` and the admin API live by default.
 const DEFAULT_ADMIN_URL: &str = "http://localhost:8000";
 
+const LIVENESS: &str = "/api/check-liveness/v1";
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(5);
 const SUSPEND: &str = "/api/admin/suspend/v1";
 const BOUNCE: &str = "/api/admin/bounce/v1";
@@ -205,6 +206,27 @@ impl LiveKumoMta {
         Ok(Some(response))
     }
 
+    async fn metrics(&self) -> DomainResult<String> {
+        let url = format!("{}/metrics", self.admin_url.trim_end_matches('/'));
+        let resp = self
+            .http
+            .get(&url)
+            .timeout(ADMIN_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| DomainError::dependency(format!("kumod metrics GET: {e}")))?;
+        let code = resp.status();
+        if !code.is_success() {
+            return Err(DomainError::dependency(format!(
+                "kumod metrics HTTP {}",
+                code.as_u16()
+            )));
+        }
+        resp.text()
+            .await
+            .map_err(|e| DomainError::dependency(format!("kumod metrics body: {e}")))
+    }
+
     async fn post(&self, path: &str, body: &impl Serialize) -> DomainResult<()> {
         self.admin(Method::POST, path, Some(body))
             .await?
@@ -291,26 +313,22 @@ impl MtaAdapter for LiveKumoMta {
     /// as a dependency failure rather than a silently empty list (so an
     /// unreachable kumod is visible, not mistaken for "no queued mail").
     async fn list_queues(&self) -> DomainResult<Vec<QueueInfo>> {
-        let url = format!("{}/metrics", self.admin_url.trim_end_matches('/'));
-        let resp = self
-            .http
-            .get(&url)
-            .timeout(ADMIN_TIMEOUT)
-            .send()
-            .await
-            .map_err(|e| DomainError::dependency(format!("kumod metrics GET: {e}")))?;
-        let code = resp.status();
-        if !code.is_success() {
-            return Err(DomainError::dependency(format!(
-                "kumod metrics HTTP {}",
-                code.as_u16()
-            )));
-        }
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| DomainError::dependency(format!("kumod metrics body: {e}")))?;
-        Ok(crate::metrics::parse_scheduled_queues(&body))
+        Ok(crate::metrics::parse_scheduled_queues(
+            &self.metrics().await?,
+        ))
+    }
+
+    async fn message_count(&self) -> DomainResult<u64> {
+        crate::metrics::parse_message_count(&self.metrics().await?)
+            .ok_or_else(|| DomainError::dependency("kumod metrics: no message_count"))
+    }
+
+    /// KumoMTA also answers this with an error if its policy cannot be loaded.
+    async fn check(&self) -> DomainResult<()> {
+        self.admin(Method::GET, LIVENESS, None::<&()>)
+            .await?
+            .map(|_| ())
+            .ok_or_else(|| DomainError::dependency(format!("KumoMTA {LIVENESS}: HTTP 404")))
     }
 
     async fn inspect_queue(&self, queue: &str, limit: u32) -> DomainResult<Option<QueueSample>> {
