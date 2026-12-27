@@ -11,11 +11,22 @@ use crate::lint::lint;
 const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
 
 /// Spec 007: a guarded submission listener for the allowed-From render view —
-/// its `received_via` key (`bind:port`) and its authorized `From:` domains.
+/// its key (see [`received_via`]) and its authorized `From:` domains.
 #[derive(Debug, serde::Serialize)]
 struct AllowedFromView {
     via: String,
     domains: Vec<String>,
+}
+
+/// The `received_via` that kumod reports for a listener: the address that the client
+/// connected to. That can be any address if the listener is bound to all of them,
+/// which is `*` here.
+fn received_via(bind: &str, port: i32) -> String {
+    match bind.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+        Ok(ip) if ip.is_unspecified() => format!("*:{port}"),
+        Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]:{port}"),
+        _ => format!("{bind}:{port}"),
+    }
 }
 
 /// Map iris's TLS-mode vocabulary (`opportunistic`, `require`, `disabled`, …)
@@ -77,15 +88,14 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
     let env = environment();
     let tmpl = env.get_template("policy").expect("template present");
     // Spec 007: per-listener allowed-From guard view. Only enabled submission
-    // listeners with a non-empty (normalized) list are guarded; keyed by
-    // `bind:port`, which equals kumod's `received_via`. When this is empty no
+    // listeners with a non-empty (normalized) list are guarded. When this is empty no
     // guard Lua is emitted and the policy renders byte-identically to before.
     let allowed_from: Vec<AllowedFromView> = snap
         .listeners
         .iter()
         .filter(|l| l.enabled && l.kind == "submission" && !l.allowed_from_domains.is_empty())
         .map(|l| AllowedFromView {
-            via: format!("{}:{}", l.bind, l.port),
+            via: received_via(&l.bind, l.port),
             domains: l.allowed_from_domains.clone(),
         })
         .collect();

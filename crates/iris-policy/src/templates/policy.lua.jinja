@@ -403,7 +403,7 @@ end)
 {%- if allowed_from %}
 
 -- Spec 007: per-submission-listener authorized From: domains, keyed by the
--- listener's received_via (bind:port). An authenticated submission whose header
+-- listener's received_via (address:port, or *:port if it listens on all addresses). An authenticated submission whose header
 -- From: domain is not listed is rejected; listeners without a list are unaffected.
 local IRIS_ALLOWED_FROM = {} ;
 {%- for a in allowed_from %}
@@ -421,7 +421,8 @@ kumo.on('smtp_server_message_received', function(msg)
   do
     local _authn = msg:get_meta('authz_id') or msg:get_meta('authn_id')
     if _authn then
-      local _allowed = IRIS_ALLOWED_FROM[msg:get_meta('received_via') or '']
+      local _via = msg:get_meta('received_via') or ''
+      local _allowed = IRIS_ALLOWED_FROM[_via] or IRIS_ALLOWED_FROM['*' .. (string.match(_via, ':%d+$') or '')]
       if _allowed then
         local _env = msg:sender()
         if _env and _env.domain and _env.domain ~= '' then

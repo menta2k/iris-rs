@@ -48,10 +48,10 @@ fn guarded_submission_listener_renders_table_and_guard() {
     };
     let out = render_ok(snap).content;
 
-    // The lookup table is keyed by received_via (bind:port) and lists the domains.
+    // KumoMTA reports the address a client connected to, never 0.0.0.0.
     assert!(
-        out.contains("IRIS_ALLOWED_FROM['0.0.0.0:587']"),
-        "table keyed by bind:port:\n{out}"
+        out.contains("IRIS_ALLOWED_FROM['*:587']"),
+        "a wildcard listener is keyed by its port:\n{out}"
     );
     assert!(
         out.contains("['example.com'] = true"),
@@ -74,6 +74,25 @@ fn guarded_submission_listener_renders_table_and_guard() {
         out.contains("msg:get_meta('received_via')"),
         "keys off received_via:\n{out}"
     );
+}
+
+#[test]
+fn the_key_is_what_kumomta_reports_for_the_listener() {
+    for (bind, key) in [
+        ("0.0.0.0", "*:587"),
+        ("::", "*:587"),
+        ("[::]", "*:587"),
+        ("192.0.2.1", "192.0.2.1:587"),
+        ("2001:db8::1", "[2001:db8::1]:587"),
+    ] {
+        let listeners = vec![listener("s", "submission", bind, 587, &["example.com"])];
+        let out = render_ok(ConfigSnapshot {
+            listeners,
+            ..Default::default()
+        });
+        let entry = format!("IRIS_ALLOWED_FROM['{key}'] =");
+        assert!(out.content.contains(&entry), "{bind}: {}", out.content);
+    }
 }
 
 #[test]
