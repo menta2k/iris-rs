@@ -4,7 +4,8 @@ import PageHeader from '../../components/PageHeader.vue'
 import Pager from '../../components/Pager.vue'
 import QueueDetails from '../../components/QueueDetails.vue'
 import { ApiError } from '../../services/http'
-import { fetchQueues, formatSpan, parseQueue, type QueuePage, type QueueStatus } from '../../services/queues'
+import { useAuthStore } from '../../stores/auth'
+import { fetchQueues, forgetQueueNode, formatSpan, parseQueue, type QueuePage, type QueueStatus } from '../../services/queues'
 
 const REFRESH_MS = 15_000
 const STATUS: Record<QueueStatus, string> = {
@@ -13,6 +14,7 @@ const STATUS: Record<QueueStatus, string> = {
   partly_suspended: 'Partly suspended',
 }
 
+const auth = useAuthStore()
 const found = ref<QueuePage | null>(null)
 const search = ref('')
 const node = ref('')
@@ -27,6 +29,8 @@ let timer: ReturnType<typeof setInterval> | undefined
 const nodes = computed(() => found.value?.meta.nodes ?? [])
 const silent = computed(() => nodes.value.filter((n) => n.stale || n.error))
 const selected = ref<QueuePage['data'][number] | null>(null)
+/** The open queue can be on another page by now, or empty. */
+const current = ref(true)
 
 async function load(): Promise<void> {
   const mine = ++latest
@@ -42,6 +46,7 @@ async function load(): Promise<void> {
     error.value = ''
     const row = reply.data.find((q) => q.name === open.value)
     if (row) selected.value = row
+    current.value = !!row
   } catch (e: unknown) {
     if (mine === latest) error.value = e instanceof ApiError ? e.message : 'Could not load the queues'
   }
@@ -49,11 +54,23 @@ async function load(): Promise<void> {
 
 function show(row: QueuePage['data'][number]): void {
   open.value = row.name
+  current.value = true
   selected.value = row
 }
 function close(): void {
   open.value = ''
   selected.value = null
+}
+async function forget(nodeId: string): Promise<void> {
+  const question = `Forget ${nodeId}? Its queues are not shown any more, and actions do not wait for it. It comes back if it reports again.`
+  if (!window.confirm(question)) return
+  try {
+    await forgetQueueNode(nodeId)
+    if (node.value === nodeId) node.value = ''
+    await load()
+  } catch (e: unknown) {
+    error.value = e instanceof ApiError ? e.message : 'Could not forget the node'
+  }
 }
 function filter(): void {
   if (page.value === 1) void load()
@@ -99,6 +116,12 @@ onUnmounted(() => clearInterval(timer))
     <p v-for="n in silent" :key="n.node_id" class="warning" role="status">
       {{ n.node_id }}:
       {{ n.seen_at ? `the numbers are from ${new Date(n.seen_at).toLocaleString()}` : 'no numbers yet' }}<template v-if="n.error"> ({{ n.error }})</template>
+      <button
+        v-if="nodes.length > 1 && n.stale && auth.can('queue:control')"
+        type="button"
+        class="link"
+        @click="forget(n.node_id)"
+      >Forget this node</button>
     </p>
 
     <p v-if="!found && !error" class="soft">Loading queues…</p>
@@ -144,7 +167,7 @@ onUnmounted(() => clearInterval(timer))
       />
     </template>
 
-    <QueueDetails v-if="selected" :key="selected.name" :queue="selected" :nodes="nodes" @close="close" @changed="load" />
+    <QueueDetails v-if="selected" :key="selected.name" :queue="selected" :nodes="nodes" :filter="node" :current="current" @close="close" @changed="load" />
   </section>
 </template>
 

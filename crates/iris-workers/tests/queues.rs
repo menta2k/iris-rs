@@ -9,7 +9,7 @@ use iris_core::queue::{
 };
 use iris_core::{DomainError, DomainResult, RenderedPolicy};
 use iris_mta::{ActiveSuspension, ApplyOutcome, MtaAdapter, MtaCommand, QueueInfo, QueueSample};
-use iris_workers::{Job, QueueJob};
+use iris_workers::{queue_jobs, Job, QueueJob, QueueReportJob};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -48,6 +48,8 @@ struct Mta {
     active: Mutex<Vec<ActiveSuspension>>,
     calls: Mutex<Vec<String>>,
     down: Mutex<bool>,
+    /// It does not answer for this queue.
+    stuck: Mutex<Option<String>>,
 }
 
 #[async_trait]
@@ -66,7 +68,10 @@ impl MtaAdapter for Mta {
         };
         Ok(vec![queue("a", 9), queue("b", 1), queue("empty", 0)])
     }
-    async fn inspect_queue(&self, _: &str, _: u32) -> DomainResult<Option<QueueSample>> {
+    async fn inspect_queue(&self, queue: &str, _: u32) -> DomainResult<Option<QueueSample>> {
+        if self.is_stuck(queue) {
+            std::future::pending::<()>().await;
+        }
         Ok(Some(QueueSample {
             oldest_at: Some(Utc::now()),
             next_attempt_at: None,
@@ -78,6 +83,9 @@ impl MtaAdapter for Mta {
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
         let mut active = self.active.lock().unwrap();
         let call = match command {
+            MtaCommand::SuspendQueue { queue, .. } if self.is_stuck(&queue) => {
+                return Err(DomainError::dependency("no answer"));
+            }
             MtaCommand::SuspendQueue { queue, id, secs } => {
                 active.retain(|s| !s.is_for(&queue));
                 active.push(ActiveSuspension::of_iris(id.to_string(), id, &queue));
@@ -100,10 +108,25 @@ impl MtaAdapter for Mta {
     }
 }
 
-fn setup() -> (Arc<Repo>, Arc<Mta>, QueueJob) {
+impl Mta {
+    fn is_stuck(&self, queue: &str) -> bool {
+        self.stuck.lock().unwrap().as_deref() == Some(queue)
+    }
+}
+
+struct Jobs(QueueJob, QueueReportJob);
+
+impl Jobs {
+    async fn tick(&self) -> DomainResult<()> {
+        self.0.tick().await?;
+        self.1.tick().await
+    }
+}
+
+fn setup() -> (Arc<Repo>, Arc<Mta>, Jobs) {
     let (repo, mta) = (Arc::new(Repo::default()), Arc::new(Mta::default()));
-    let job = QueueJob::new(repo.clone(), mta.clone(), "n1");
-    (repo, mta, job)
+    let (job, report) = queue_jobs(repo.clone(), mta.clone(), "n1");
+    (repo, mta, Jobs(job, report))
 }
 
 fn want(queue: &str, minutes: Option<i64>) -> WantedSuspension {
@@ -115,7 +138,7 @@ fn want(queue: &str, minutes: Option<i64>) -> WantedSuspension {
 }
 
 /// Long enough for everything that is due from time to time.
-async fn later(job: &QueueJob) {
+async fn later(job: &Jobs) {
     tokio::time::advance(std::time::Duration::from_secs(21)).await;
     job.tick().await.unwrap();
 }
@@ -211,5 +234,26 @@ async fn commands_are_carried_out() {
         .unwrap()
         .push(command(QueueCommandKind::Resume));
     job.tick().await.unwrap();
-    assert_eq!(calls(&mta), ["resume a", "retry a"]);
+    assert_eq!(calls(&mta), ["cancel", "retry a", "resume a", "retry a"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_queue_does_not_keep_the_others_waiting() {
+    let (repo, mta, job) = setup();
+    *mta.stuck.lock().unwrap() = Some("a".into());
+    *repo.wanted.lock().unwrap() = vec![want("a", None), want("b", None)];
+    let suspend = |queue: &str| QueueCommand {
+        id: Uuid::new_v4(),
+        kind: QueueCommandKind::Suspend,
+        queue: queue.into(),
+    };
+    *repo.commands.lock().unwrap() = vec![suspend("a"), suspend("b")];
+    job.tick().await.unwrap();
+    assert_eq!(calls(&mta), ["suspend b None"]);
+    let finished = std::mem::take(&mut *repo.finished.lock().unwrap());
+    assert_eq!(finished[0], (true, "suspended".into()));
+    assert_eq!(finished[1], (false, "no answer; Iris keeps trying".into()));
+    let report = repo.reports.lock().unwrap().pop().unwrap().unwrap();
+    assert_eq!(report.len(), 2, "without age, but with numbers");
+    assert!(report.iter().all(|q| q.oldest_at.is_none()));
 }

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::Json;
 use chrono::Utc;
 use iris_core::queue::{CommandResult, NewSuspension, QueueCommandKind, QueueFilter, QueueNode};
@@ -50,7 +51,8 @@ pub struct QueueQuery {
     (status = 200, description = "Queues with mail and suspended queues, largest first. The \
         numbers are up to 30 seconds old; `meta.nodes` tells which nodes are `stale`. \
         `growth_1h` is null if the number an hour ago is not known. `status`: `active`, \
-        `suspended` or, if only on some nodes, `partly_suspended`"),
+        `suspended` or, if only on some nodes, `partly_suspended`. `nodes` lists every node \
+        that has the queue, also with the filter `node`"),
     (status = 403, description = "`queue:read` is missing"),
 ))]
 pub async fn list(
@@ -203,7 +205,8 @@ async fn carry_out(
 ) -> Result<Vec<CommandResult>, DomainError> {
     let all: Vec<String> = nodes.iter().map(|n| n.node_id.clone()).collect();
     let node = action.node.as_deref();
-    match action.kind {
+    // What a node that does not answer now does later.
+    let lasting = match action.kind {
         QueueCommandKind::Suspend => {
             let until = action
                 .duration_secs
@@ -216,35 +219,28 @@ async fn carry_out(
                 created_by: by.to_string(),
             };
             svc.queues.suspend(suspension).await?;
+            true
         }
-        QueueCommandKind::Resume => svc.queues.resume(&action.queue, node, &all).await?,
-        QueueCommandKind::Bounce | QueueCommandKind::Retry => {}
-    }
+        QueueCommandKind::Resume => svc.queues.resume(&action.queue, node).await?,
+        QueueCommandKind::Bounce | QueueCommandKind::Retry => false,
+    };
     let targets = action.node.as_ref().map_or(all, |n| vec![n.clone()]);
     let ids = svc
         .queues
         .send(&targets, action.kind, &action.queue, by)
         .await?;
-    let lasting = matches!(
-        action.kind,
-        QueueCommandKind::Suspend | QueueCommandKind::Resume
-    );
     let results = results(svc, &ids).await?;
     Ok(results
         .into_iter()
         .map(|r| {
             let result = match (r.state.as_str(), lasting) {
-                ("expired", true) => "the node does not answer; done as soon as it does".into(),
-                ("expired", false) => "the node does not answer; nothing was done".into(),
-                ("running", _) => "not finished yet".into(),
-                ("failed", true) => {
-                    let why = r.result.as_deref().unwrap_or("failed");
-                    format!("{why}; Iris keeps trying")
-                }
+                ("expired", true) => "the node does not answer; done as soon as it does",
+                ("expired", false) => "the node does not answer; nothing was done",
+                ("running", _) => "not finished yet",
                 _ => return r,
             };
             CommandResult {
-                result: Some(result),
+                result: Some(result.into()),
                 ..r
             }
         })
@@ -283,6 +279,39 @@ pub async fn action(
         .await
         .map_err(|e| DomainError::internal(format!("queue action: {e}")))??;
     Ok(Json(json!({ "data": data })))
+}
+
+#[utoipa::path(delete, path = "/api/v1/queues/nodes/{node_id}",
+    params(("node_id" = String, Path, description = "The node")), responses(
+    (status = 204, description = "The node and its numbers are gone from the queues. It comes \
+        back if it reports again"),
+    (status = 403, description = "`queue:control` is missing"),
+    (status = 404, description = "No such node"),
+    (status = 409, description = "The node still reports"),
+))]
+pub async fn forget_node(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Path(node_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    u.require(Permission::QueueControl)?;
+    let svc = s.services()?;
+    if !svc
+        .queues
+        .nodes()
+        .await?
+        .iter()
+        .any(|n| n.node_id == node_id)
+    {
+        return Err(DomainError::not_found("no such node").into());
+    }
+    let done = svc.queues.forget_node(&node_id).await?;
+    let target = ("node", node_id);
+    record_action(svc, &u, "queue.forget_node", target, done, json!({})).await;
+    if !done {
+        return Err(DomainError::conflict("the node still reports its queues").into());
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn run_recorded(

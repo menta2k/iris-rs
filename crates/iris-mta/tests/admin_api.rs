@@ -101,12 +101,15 @@ async fn resume_cancels_what_was_made_for_the_queue() {
         taken(&requests)[1],
         r#"DELETE /api/admin/suspend/v1 {"id":"k3"}"#
     );
+    // Made elsewhere for the domain, so it holds the queues of all pools.
+    let held = resume("y.test").await.unwrap_err();
+    assert!(held.message.contains("suspend-cancel --id k2"), "{held}");
+    assert_eq!(taken(&requests).len(), 1);
+    assert!(resume("bulk@x.test!mx").await.is_err());
+    assert_eq!(taken(&requests).len(), 1);
     assert_eq!(resume("z.test").await.unwrap(), "is not suspended");
     assert_eq!(taken(&requests).len(), 1);
-    assert!(resume("bulk@y.test")
-        .await
-        .unwrap()
-        .contains("wider suspension"));
+    assert!(resume("bulk@y.test").await.is_err());
     assert_eq!(taken(&requests).len(), 1, "a wider one is left alone");
 }
 

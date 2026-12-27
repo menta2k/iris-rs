@@ -63,6 +63,7 @@ pub async fn health() -> &'static str {
         crate::handlers::queues::list,
         crate::handlers::queues::errors,
         crate::handlers::queues::action,
+        crate::handlers::queues::forget_node,
         crate::handlers::messages::search,
         crate::handlers::messages::timeline,
         crate::handlers::messages::storage_estimate,

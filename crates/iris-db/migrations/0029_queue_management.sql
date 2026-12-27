@@ -18,6 +18,7 @@ CREATE TABLE node_queues (
     suspended       boolean NOT NULL DEFAULT false,
     PRIMARY KEY (node_id, queue)
 );
+CREATE INDEX node_queues_queue_idx ON node_queues (queue);
 
 -- One row per queue with mail every 5 minutes; the row with queue '' is the node's total
 -- and shows that there was a report.
@@ -34,7 +35,8 @@ CREATE INDEX node_queue_history_at_idx ON node_queue_history (at);
 CREATE TABLE queue_suspensions (
     id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     queue      text NOT NULL CHECK (queue <> ''),
-    node_id    text NOT NULL DEFAULT '',          -- '': all nodes
+    node_id    text NOT NULL DEFAULT '',          -- '': all nodes, also those added later
+    except_nodes text[] NOT NULL DEFAULT '{}',    -- where it was resumed
     until      timestamptz,                       -- null: until resumed
     reason     text NOT NULL DEFAULT '' CHECK (length(reason) <= 200),
     created_by text NOT NULL,

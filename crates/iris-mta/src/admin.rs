@@ -149,18 +149,16 @@ impl ActiveSuspension {
             && fits(&self.parts.domain, &name.domain)
     }
 
-    /// Whether it was made for exactly this queue.
+    /// Whether it was made for exactly this queue. KumoMTA does not say it if a suspension
+    /// of others is for a routing domain only, and one with only a domain holds the queues
+    /// of all pools.
     #[must_use]
     pub fn is_for(&self, queue: &str) -> bool {
         if let Some((_, own)) = &self.own {
             return own == queue;
         }
         let name = QueueName::parse(queue);
-        self.parts
-            == QueueName {
-                routing_domain: None,
-                ..name
-            }
+        name.tenant.is_some() && name.routing_domain.is_none() && self.parts == name
     }
 }
 

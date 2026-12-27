@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iris_core::queue::{NodeQueue, NodeQueueRepository};
 use iris_db::PgQueueRepository;
-use iris_workers::{Job, QueueJob};
+use iris_workers::{queue_jobs, Job};
 use serde_json::{json, Value};
 
 use crate::support::Harness;
@@ -40,8 +40,8 @@ async fn env() -> Option<Env> {
     repo.report("n2", &[queue(QUEUE, 5), queue("x.test", 1)])
         .await
         .unwrap();
-    let job = QueueJob::new(repo.clone(), mta.unwrap(), "n1");
-    job.tick().await.unwrap();
+    let (job, report) = queue_jobs(repo.clone(), mta.unwrap(), "n1");
+    report.tick().await.unwrap();
     let worker = tokio::spawn(async move {
         loop {
             job.tick().await.unwrap();
@@ -209,4 +209,22 @@ async fn the_last_answers_are_counted_without_addresses() {
     let Some(e) = env().await else { return };
     let r = e.get("/api/v1/queues/bulk%40x.test/errors").await;
     assert_eq!((&r["data"], &r["recorded"]), (&json!([]), &json!(false)));
+}
+
+#[tokio::test]
+async fn a_node_that_is_gone_can_be_forgotten() {
+    let Some(e) = env().await else { return };
+    let uri = "/api/v1/queues/nodes/n2";
+    let (status, _) = e.h.request("DELETE", uri, Some(&e.owner), None).await;
+    assert_eq!(status, 409, "it still reports");
+    e.h.exec(
+        "UPDATE node_queue_state SET tried_at = now() - interval '5 minutes' WHERE node_id = 'n2'",
+    )
+    .await;
+    for want in [204, 404] {
+        let (status, _) = e.h.request("DELETE", uri, Some(&e.owner), None).await;
+        assert_eq!(status, want);
+    }
+    let r = e.get("/api/v1/queues").await;
+    assert_eq!(r["meta"]["nodes"].as_array().unwrap().len(), 1);
 }

@@ -61,11 +61,10 @@ pub fn spawn_queues(
     mta: Arc<dyn iris_mta::MtaAdapter>,
 ) {
     let node_id = status_node_id(cfg);
-    let job = iris_workers::QueueJob::new(repo, mta, node_id.clone());
-    supervisor.spawn(Arc::new(LeaderOnly::new(
-        Arc::new(job),
-        Arc::new(iris_cluster::PermanentLeader::new(node_id)),
-    )));
+    let leader = Arc::new(iris_cluster::PermanentLeader::new(node_id.clone()));
+    let (job, report) = iris_workers::queue_jobs(repo, mta, node_id);
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), leader.clone())));
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(report), leader)));
 }
 
 /// Each source has its own connection because its reads block.

@@ -272,6 +272,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/queues", get(handlers::queues::list))
         .route("/queues/action", post(handlers::queues::action))
+        .route(
+            "/queues/nodes/:node_id",
+            axum::routing::delete(handlers::queues::forget_node),
+        )
         .route("/queues/:name/errors", get(handlers::queues::errors))
         .route(
             "/service/restart",

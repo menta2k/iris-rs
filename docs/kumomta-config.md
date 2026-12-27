@@ -114,7 +114,15 @@ about a second. If a node does not answer, the page says how old its numbers are
 - **Why mail is waiting** needs [message details](#message-details).
 
 Suspensions made with KumoMTA's own tools are shown and left alone. **Resume** ends those
-that were made for exactly this queue.
+that were made for exactly this queue. One for a whole domain holds the queues of all
+pools, so Iris does not end it: the action fails and names the command that does.
+
+A suspension on all nodes also holds on nodes that are added later. If you resume a queue
+on one node, it stays suspended on the others. If a queue is suspended both on all nodes
+and on one, the later end counts.
+
+A node that was removed or renamed stays on the page for 7 days, and actions on all nodes
+wait for it. Choose **Forget this node** next to its warning to remove it at once.
 
 ## Provider statistics
 

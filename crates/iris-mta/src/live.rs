@@ -225,9 +225,14 @@ impl LiveKumoMta {
         for suspension in &exact {
             self.cancel(&suspension.id).await?;
         }
-        Ok(if others.iter().any(|s| s.covers(queue)) {
-            "a wider suspension that was not made for this queue still holds it".into()
-        } else if exact.is_empty() {
+        if let Some(wider) = others.iter().find(|s| s.covers(queue)) {
+            return Err(DomainError::conflict(format!(
+                "a suspension made outside Iris, for more than this queue, still holds it; to \
+                 end it, run on this node: kcli suspend-cancel --id {}",
+                wider.id
+            )));
+        }
+        Ok(if exact.is_empty() {
             "is not suspended".into()
         } else {
             "resumed".into()

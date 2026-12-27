@@ -22,6 +22,7 @@ Removed when kumod no longer reports it. `node_queue_state(node_id, seen_at, err
 | id | uuid | primary key |
 | queue | text | required, not broad; unique with `node_id` |
 | node_id | text | required; empty means all nodes |
+| except_nodes | text[] | nodes it was resumed on; only with empty node_id |
 | until | timestamptz | optional; empty means until resumed |
 | reason | text | at most 200 characters |
 | created_by, created_at | | required |

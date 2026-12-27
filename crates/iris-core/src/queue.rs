@@ -158,6 +158,7 @@ pub struct QueueRow {
     pub next_attempt_at: Option<DateTime<Utc>>,
     /// Suspended by an operator in Iris.
     pub suspension: Option<SuspensionInfo>,
+    /// All nodes that have it, whatever the filter.
     pub nodes: Vec<QueueOnNode>,
 }
 
@@ -213,8 +214,11 @@ pub trait QueueRepository: Send + Sync {
     async fn nodes(&self) -> DomainResult<Vec<QueueNode>>;
     async fn list(&self, filter: &QueueFilter, limit: i64, offset: i64) -> DomainResult<QueueList>;
     async fn suspend(&self, suspension: NewSuspension) -> DomainResult<()>;
-    /// `nodes`: all nodes there are, so that a suspension of all can stay on the others.
-    async fn resume(&self, queue: &str, node: Option<&str>, nodes: &[String]) -> DomainResult<()>;
+    /// On one node, a suspension of all nodes stays on the others. Returns whether there
+    /// was one that Iris made.
+    async fn resume(&self, queue: &str, node: Option<&str>) -> DomainResult<bool>;
+    /// Removes a node that does not report any more. Returns whether it was removed.
+    async fn forget_node(&self, node_id: &str) -> DomainResult<bool>;
     async fn send(
         &self,
         nodes: &[String],

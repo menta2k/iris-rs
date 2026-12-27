@@ -38,7 +38,7 @@ pub use iris_core::SecretMaterializer;
 pub use leader_only::{Job, LeaderOnly};
 pub use log_stream::{LogIngestor, LogStreamWorker, MailEventSink};
 pub use monitoring::{ProbeJob, ProbeServices};
-pub use queues::QueueJob;
+pub use queues::{queue_jobs, QueueJob, QueueReportJob};
 pub use retention::RetentionJob;
 pub use rspamd::{RspamdIngestor, RspamdWorker};
 pub use settings::SettingsProvider;

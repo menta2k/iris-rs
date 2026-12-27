@@ -40,3 +40,13 @@
   on one; with one node stopped, a bounce was reported as done on two and "no answer" on
   the third after 10 seconds, and the last numbers of that node stayed, marked as old.
 - Growth over an hour is covered by tests only, not by an hour of real mail.
+
+### Review (2026-12-27)
+
+All nine findings are fixed: the bounce question counts the chosen nodes; resuming one node
+leaves the others suspended; a suspension of others for a whole domain is not ended; reports
+are a job of their own, so that they do not delay commands; a held or failed queue is not
+reported as resumed; growth counts queues that drained; a node that is gone can be
+forgotten; one failing suspension does not stop the others. Listing 200 of 10,000 queues on
+5 nodes takes about 30 ms. kumod keeps suspensions apart that differ only in `queue_names`
+(checked live).

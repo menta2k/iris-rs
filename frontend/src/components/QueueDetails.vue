@@ -13,7 +13,14 @@ import {
 } from '../services/queues'
 import { useAuthStore } from '../stores/auth'
 
-const props = defineProps<{ queue: QueueRow; nodes: QueueNode[] }>()
+const props = defineProps<{
+  queue: QueueRow
+  nodes: QueueNode[]
+  /** The node that the page shows. */
+  filter: string
+  /** Whether the numbers are still being updated. */
+  current: boolean
+}>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 
 const DURATIONS = [
@@ -34,7 +41,7 @@ const STATES: Record<NodeResult['state'], string> = {
 
 const auth = useAuthStore()
 const parts = computed(() => parseQueue(props.queue.name))
-const node = ref('')
+const node = ref(props.filter)
 const duration = ref(0)
 const reason = ref('')
 const busy = ref<QueueActionName | ''>('')
@@ -46,6 +53,12 @@ const errorsFailed = ref('')
 
 const text = (e: unknown): string => (e instanceof ApiError ? e.message : 'Request failed')
 const problem = computed(() => outcome.value?.nodes.some((n) => n.state !== 'done') ?? false)
+const waiting = computed(() =>
+  props.queue.nodes
+    .filter((n) => !node.value || n.node_id === node.value)
+    .reduce((sum, n) => sum + n.messages, 0),
+)
+const active = computed(() => props.queue.nodes.every((n) => n.status === 'active'))
 /** KumoMTA cannot retry a queue without a pool alone. */
 const retriesMore = computed(() => !parts.value.tenant)
 
@@ -62,7 +75,8 @@ onMounted(async () => {
 
 async function run(action: QueueActionName): Promise<void> {
   const where = node.value ? `on ${node.value}` : 'on all nodes'
-  const question = `Bounce the ${props.queue.messages.toLocaleString()} messages waiting in ${props.queue.name} ${where}? They are not delivered, and this cannot be undone.`
+  const what = props.current ? `the ${waiting.value.toLocaleString()} messages waiting` : 'all mail waiting'
+  const question = `Bounce ${what} in ${props.queue.name} ${where}? It is not delivered, and this cannot be undone.`
   if (action === 'bounce' && !window.confirm(question)) return
   const suspend = action === 'suspend'
   busy.value = action
@@ -102,7 +116,7 @@ async function run(action: QueueActionName): Promise<void> {
       Suspended by {{ queue.suspension.by }}
       {{ queue.suspension.until ? `until ${new Date(queue.suspension.until).toLocaleString()}` : 'until resumed' }}<template v-if="queue.suspension.reason">: {{ queue.suspension.reason }}</template>
     </p>
-    <p v-else-if="queue.status !== 'active'" class="notice">
+    <p v-else-if="!active" class="notice">
       Suspended outside this page, for example with KumoMTA's own tools.
     </p>
 
@@ -138,7 +152,7 @@ async function run(action: QueueActionName): Promise<void> {
       </div>
       <div class="buttons">
         <button type="button" :disabled="!!busy" @click="run('suspend')">Suspend</button>
-        <button v-if="queue.status !== 'active'" type="button" class="btn-ghost" :disabled="!!busy" @click="run('resume')">Resume</button>
+        <button v-if="!active" type="button" class="btn-ghost" :disabled="!!busy" @click="run('resume')">Resume</button>
         <button type="button" class="btn-ghost" :disabled="!!busy" @click="run('retry')">Retry now</button>
         <button type="button" class="btn-danger" :disabled="!!busy" @click="run('bounce')">Bounce waiting mail</button>
       </div>

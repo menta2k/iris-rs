@@ -120,6 +120,36 @@ describe('queues', () => {
     expect(sent()).toEqual([{ action: 'bounce', queue: 'bulk@x.test' }])
   })
 
+  it('counts what is bounced on the chosen nodes', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    rows = [{ ...queue, messages: 5, nodes: [
+      { node_id: 'n1', messages: 5, status: 'active' },
+      { node_id: 'n2', messages: 7000, status: 'active' },
+    ] }]
+    await open()
+    await wrapper.find('.filters select').setValue('n1')
+    await flushPromises()
+    await wrapper.find('.link').trigger('click')
+    await press('Bounce waiting mail')
+    expect(confirm.mock.lastCall?.[0]).toContain('5 messages waiting in bulk@x.test on n1?')
+    await wrapper.find('aside select').setValue('')
+    await press('Bounce waiting mail')
+    expect(confirm.mock.lastCall?.[0]).toContain('7,005 messages waiting in bulk@x.test on all nodes?')
+    rows = []
+    await wrapper.find('.filters').trigger('submit')
+    await flushPromises()
+    await press('Bounce waiting mail')
+    expect(confirm.mock.lastCall?.[0]).toContain('all mail waiting')
+  })
+
+  it('forgets a node that is gone', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    nodes[1] = { ...node('n2'), stale: true }
+    await open()
+    await press('Forget this node')
+    expect(vi.mocked(apiFetch)).toHaveBeenCalledWith('/queues/nodes/n2', { method: 'DELETE' })
+  })
+
   it('shows why mail waits, or that it is not recorded', async () => {
     await openQueue()
     expect(wrapper.find('.answers').text()).toContain('451 later')

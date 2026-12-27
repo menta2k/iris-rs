@@ -136,7 +136,8 @@ impl NodeQueueRepository for PgQueueRepository {
     async fn wanted(&self, node_id: &str) -> DomainResult<Vec<WantedSuspension>> {
         let rows = sqlx::query(
             "SELECT DISTINCT ON (queue) id, queue, until FROM queue_suspensions
-             WHERE node_id IN ('', $1) AND (until IS NULL OR until > now())
+             WHERE (node_id = $1 OR (node_id = '' AND $1 <> ALL(except_nodes)))
+               AND (until IS NULL OR until > now())
              ORDER BY queue, until DESC NULLS FIRST",
         )
         .bind(node_id)
@@ -198,42 +199,60 @@ impl NodeQueueRepository for PgQueueRepository {
 /// that are suspended but empty. `whole`: one row per queue.
 const FOUND: &str = "WITH wanted AS (
         SELECT * FROM queue_suspensions WHERE until IS NULL OR until > now()
-    ), found AS (
+    ), holds AS (
+        SELECT DISTINCT w.queue, s.node_id FROM wanted w JOIN node_queue_state s
+          ON w.node_id = s.node_id OR (w.node_id = '' AND s.node_id <> ALL(w.except_nodes))
+    ), found AS NOT MATERIALIZED (
         SELECT q.node_id, q.queue, q.messages, q.oldest_at, q.next_attempt_at,
-               q.suspended OR EXISTS (SELECT 1 FROM wanted w WHERE w.queue = q.queue
-                                      AND w.node_id IN ('', q.node_id)) AS suspended
+               q.suspended OR EXISTS (SELECT 1 FROM holds h WHERE h.queue = q.queue
+                                      AND h.node_id = q.node_id) AS suspended
         FROM node_queues q
         UNION ALL
-        SELECT s.node_id, w.queue, 0, NULL, NULL, true
-        FROM (SELECT DISTINCT queue, node_id FROM wanted) w
-        JOIN node_queue_state s ON w.node_id IN ('', s.node_id)
+        SELECT h.node_id, h.queue, 0, NULL, NULL, true FROM holds h
         WHERE NOT EXISTS (SELECT 1 FROM node_queues q
-                          WHERE q.queue = w.queue AND q.node_id = s.node_id)
-          AND NOT (w.node_id = '' AND EXISTS (SELECT 1 FROM wanted o
-                          WHERE o.queue = w.queue AND o.node_id = s.node_id))
-    ), whole AS (
-        SELECT queue, sum(messages)::bigint AS messages, min(oldest_at) AS oldest_at,
-               min(next_attempt_at) AS next_attempt_at,
-               bool_and(suspended) AS all_suspended, bool_or(suspended) AS any_suspended,
-               json_agg(json_build_object('node_id', node_id, 'messages', messages,
-                                          'suspended', suspended) ORDER BY node_id) AS nodes
-        FROM found
+                          WHERE q.queue = h.queue AND q.node_id = h.node_id)
+    ), whole AS NOT MATERIALIZED (
+        SELECT queue, sum(messages)::bigint AS messages FROM found
         WHERE ($1::text IS NULL OR node_id = $1)
           AND ($2::text IS NULL OR position(lower($2) IN lower(queue)) > 0)
         GROUP BY queue
     )";
 
-/// Messages more than an hour ago. Null if a node did not report then.
-const GROWTH: &str = "(SELECT CASE WHEN count(*) = count(hour_ago.at)
-            THEN (sum(f.messages) - sum(coalesce(old.messages, 0)))::bigint END
-     FROM found f
-     LEFT JOIN LATERAL (SELECT at FROM node_queue_history h
-        WHERE h.node_id = f.node_id AND h.queue = ''
-          AND h.at BETWEEN now() - interval '70 minutes' AND now() - interval '50 minutes'
-        ORDER BY abs(extract(epoch FROM h.at - now() + interval '1 hour')) LIMIT 1) hour_ago ON true
-     LEFT JOIN node_queue_history old
-        ON old.node_id = f.node_id AND old.queue = f.queue AND old.at = hour_ago.at
-     WHERE f.queue = page.queue AND ($1::text IS NULL OR f.node_id = $1))";
+/// For the queues of `page`. The nodes are always all nodes, so that an action on another
+/// node than the selected one can say what it is about.
+const DETAILS: &str = "LEFT JOIN LATERAL (
+        SELECT min(oldest_at) FILTER (WHERE $1::text IS NULL OR node_id = $1) AS oldest_at,
+               min(next_attempt_at) FILTER (WHERE $1::text IS NULL OR node_id = $1)
+                   AS next_attempt_at,
+               bool_and(suspended) FILTER (WHERE $1::text IS NULL OR node_id = $1)
+                   AS all_suspended,
+               bool_or(suspended) FILTER (WHERE $1::text IS NULL OR node_id = $1)
+                   AS any_suspended,
+               json_agg(json_build_object('node_id', node_id, 'messages', messages,
+                                          'suspended', suspended) ORDER BY node_id) AS nodes
+        FROM found WHERE found.queue = page.queue) d ON true
+    LEFT JOIN LATERAL (
+        SELECT until, created_by, reason FROM wanted w
+        WHERE w.queue = page.queue AND EXISTS (SELECT 1 FROM node_queue_state s
+            WHERE ($1::text IS NULL OR s.node_id = $1)
+              AND (w.node_id = s.node_id
+                   OR (w.node_id = '' AND s.node_id <> ALL(w.except_nodes))))
+        ORDER BY until DESC NULLS FIRST LIMIT 1) s ON true";
+
+/// `hour_ago`: the report of each node that is closest to an hour ago. Growth is null if a
+/// node has none. A queue that is empty on a node by now counts with what it had.
+const GROWTH: &str = "hour_ago AS MATERIALIZED (
+        SELECT n.node_id, h.at FROM node_queue_state n
+        LEFT JOIN LATERAL (SELECT at FROM node_queue_history h
+            WHERE h.node_id = n.node_id AND h.queue = ''
+              AND h.at BETWEEN now() - interval '70 minutes' AND now() - interval '50 minutes'
+            ORDER BY abs(extract(epoch FROM h.at - now() + interval '1 hour')) LIMIT 1) h ON true
+        WHERE $1::text IS NULL OR n.node_id = $1
+    )";
+const GROWN: &str = "(SELECT CASE WHEN count(*) = count(a.at)
+            THEN (page.messages - sum(coalesce(old.messages, 0)))::bigint END
+     FROM hour_ago a LEFT JOIN node_queue_history old
+       ON old.node_id = a.node_id AND old.queue = page.queue AND old.at = a.at)";
 
 #[derive(Deserialize)]
 struct OnNode {
@@ -310,13 +329,10 @@ impl QueueRepository for PgQueueRepository {
         .await
         .map_err(map_sqlx)?;
         let rows = sqlx::query(&format!(
-            "{FOUND}, page AS (SELECT * FROM whole ORDER BY messages DESC, queue LIMIT $3 OFFSET $4)
-             SELECT page.*, {GROWTH} AS growth, s.until, s.created_by AS suspended_by, s.reason
-             FROM page LEFT JOIN LATERAL (
-                 SELECT until, created_by, reason FROM wanted
-                 WHERE wanted.queue = page.queue AND ($1::text IS NULL OR node_id IN ('', $1))
-                 ORDER BY until DESC NULLS FIRST LIMIT 1) s ON true
-             ORDER BY messages DESC, queue"
+            "{FOUND}, {GROWTH}, page AS MATERIALIZED (
+                 SELECT * FROM whole ORDER BY messages DESC, queue LIMIT $3 OFFSET $4)
+             SELECT page.*, d.*, {GROWN} AS growth, s.until, s.created_by AS suspended_by, s.reason
+             FROM page {DETAILS} ORDER BY page.messages DESC, page.queue"
         ))
         .bind(&filter.node_id)
         .bind(&filter.search)
@@ -356,33 +372,46 @@ impl QueueRepository for PgQueueRepository {
         tx.commit().await.map_err(map_sqlx)
     }
 
-    async fn resume(&self, queue: &str, node: Option<&str>, nodes: &[String]) -> DomainResult<()> {
+    async fn resume(&self, queue: &str, node: Option<&str>) -> DomainResult<bool> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        if let Some(node) = node {
-            let others: Vec<&String> = nodes.iter().filter(|n| *n != node).collect();
-            sqlx::query(
-                "INSERT INTO queue_suspensions (queue, node_id, until, reason, created_by, created_at)
-                 SELECT queue, other, until, reason, created_by, created_at
-                 FROM queue_suspensions, unnest($2::text[]) other
-                 WHERE queue = $1 AND node_id = ''
-                 ON CONFLICT (queue, node_id) DO NOTHING",
-            )
-            .bind(queue)
-            .bind(others)
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
-        }
-        sqlx::query(
-            "DELETE FROM queue_suspensions
-             WHERE queue = $1 AND ($2::text IS NULL OR node_id IN ('', $2))",
+        let excepted = sqlx::query(
+            "UPDATE queue_suspensions SET except_nodes = array_append(except_nodes, $2)
+             WHERE queue = $1 AND node_id = '' AND $2 <> ALL(except_nodes)
+               AND (until IS NULL OR until > now())",
         )
         .bind(queue)
         .bind(node)
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx)?;
-        tx.commit().await.map_err(map_sqlx)
+        // One that was resumed on every node is over, also for nodes that are added later.
+        let ended: Vec<Option<bool>> = sqlx::query_scalar(
+            "DELETE FROM queue_suspensions w
+             WHERE queue = $1 AND ($2::text IS NULL OR node_id = $2
+                 OR (node_id = '' AND NOT EXISTS (SELECT 1 FROM node_queue_state s
+                                                  WHERE s.node_id <> ALL(w.except_nodes))))
+             RETURNING until IS NULL OR until > now()",
+        )
+        .bind(queue)
+        .bind(node)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(map_sqlx)?;
+        tx.commit().await.map_err(map_sqlx)?;
+        Ok(excepted.rows_affected() > 0 || ended.contains(&Some(true)))
+    }
+
+    async fn forget_node(&self, node_id: &str) -> DomainResult<bool> {
+        let done = sqlx::query(
+            "DELETE FROM node_queue_state
+             WHERE node_id = $1 AND tried_at < now() - make_interval(secs => $2)",
+        )
+        .bind(node_id)
+        .bind(STALE_AFTER_SECS as f64)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(done.rows_affected() > 0)
     }
 
     async fn send(

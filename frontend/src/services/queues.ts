@@ -13,6 +13,7 @@ export interface QueueRow {
   next_attempt_at: string | null
   /** Made in Iris; `until` null: until resumed. */
   suspension: { until: string | null; by: string; reason: string } | null
+  /** Every node that has it, whatever the filter. */
   nodes: { node_id: string; messages: number; status: QueueStatus }[]
 }
 
@@ -64,6 +65,9 @@ export const fetchQueueErrors = (
   name: string,
 ): Promise<{ data: QueueError[]; recorded: boolean }> =>
   apiFetch(`/queues/${encodeURIComponent(name)}/errors`)
+
+export const forgetQueueNode = (nodeId: string): Promise<void> =>
+  apiFetch(`/queues/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' })
 
 export async function runQueueAction(
   body: QueueActionBody,

@@ -78,7 +78,8 @@ async fn nodes_are_added_up_and_old_numbers_marked() {
         ("a", 7, 2)
     );
     assert!(rows[0].oldest_at.unwrap() < Utc::now() - Duration::minutes(3));
-    assert_eq!(e.rows(Some("n2")).await[0].messages, 4);
+    let filtered = &e.rows(Some("n2")).await[0];
+    assert_eq!((filtered.messages, filtered.nodes.len()), (4, 2));
     // A report replaces the one before.
     e.repo.report("n1", &[]).await.unwrap();
     assert_eq!(e.rows(None).await.len(), 1);
@@ -119,8 +120,7 @@ async fn growth_needs_a_report_an_hour_ago() {
 #[tokio::test]
 async fn a_suspension_can_be_for_all_nodes_or_one() {
     let Some(e) = Env::new().await else { return };
-    let nodes = ["n1".to_string(), "n2".to_string()];
-    for node in &nodes {
+    for node in ["n1", "n2"] {
         e.repo.report(node, &[]).await.unwrap();
     }
     e.suspend(None, None).await;
@@ -132,9 +132,10 @@ async fn a_suspension_can_be_for_all_nodes_or_one() {
     assert_eq!(rows[0].suspension.as_ref().unwrap().by, "me");
     let before = e.repo.wanted("n1").await.unwrap()[0].id;
     // It stays on the others.
-    e.repo.resume("a", Some("n1"), &nodes).await.unwrap();
+    assert!(e.repo.resume("a", Some("n1")).await.unwrap());
     assert_eq!((e.wanted("n1").await, e.wanted("n2").await), (0, 1));
     assert_eq!(e.rows(None).await[0].nodes.len(), 1);
+    assert_eq!(e.wanted("n3").await, 1, "also for a node that is added");
     e.suspend(Some("n1"), Some(5)).await;
     assert_eq!(e.rows(None).await[0].status, "suspended");
     e.suspend(None, Some(5)).await;
@@ -147,8 +148,46 @@ async fn a_suspension_can_be_for_all_nodes_or_one() {
         "over"
     );
     e.suspend(None, None).await;
-    e.repo.resume("a", None, &nodes).await.unwrap();
+    assert!(e.repo.resume("a", None).await.unwrap());
     assert_eq!(e.wanted("n2").await, 0);
+    assert!(!e.repo.resume("a", None).await.unwrap(), "nothing to end");
+}
+
+#[tokio::test]
+async fn resuming_one_node_does_not_resume_another() {
+    let Some(e) = Env::new().await else { return };
+    for node in ["n1", "n2"] {
+        e.repo.report(node, &[]).await.unwrap();
+    }
+    e.suspend(None, None).await;
+    e.suspend(Some("n2"), Some(-1)).await; // was short, and is over
+    e.repo.resume("a", Some("n1")).await.unwrap();
+    assert_eq!((e.wanted("n1").await, e.wanted("n2").await), (0, 1));
+    e.repo.resume("a", Some("n2")).await.unwrap();
+    assert_eq!(e.wanted("n3").await, 0, "resumed everywhere is over");
+    assert!(e.rows(None).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_queue_that_drained_on_a_node_counts_for_growth() {
+    let Some(e) = Env::new().await else { return };
+    e.repo.report("n1", &[queue("a", 100)]).await.unwrap();
+    e.repo.report("n2", &[queue("a", 10)]).await.unwrap();
+    e.exec("UPDATE node_queue_history SET at = at - interval '1 hour'")
+        .await;
+    e.repo.report("n1", &[]).await.unwrap();
+    assert_eq!(e.rows(None).await[0].growth_1h, Some(-100));
+}
+
+#[tokio::test]
+async fn only_a_silent_node_is_forgotten() {
+    let Some(e) = Env::new().await else { return };
+    e.repo.report("old", &[queue("a", 1)]).await.unwrap();
+    assert!(!e.repo.forget_node("old").await.unwrap());
+    e.exec("UPDATE node_queue_state SET tried_at = now() - interval '2 minutes'")
+        .await;
+    assert!(e.repo.forget_node("old").await.unwrap());
+    assert!(e.rows(None).await.is_empty());
 }
 
 #[tokio::test]
