@@ -193,9 +193,18 @@ pub struct Counts {
     pub expired: i64,
     pub deferred: i64,
     pub complained: i64,
-    /// Delivered and bounced since failed attempts are recorded.
+    /// Delivered and bounced in hours in which failed attempts were recorded.
     #[serde(skip)]
     pub attempts_since: i64,
+}
+
+impl Counts {
+    /// Whether failed attempts were recorded for only a part of the time.
+    #[must_use]
+    pub fn deferrals_partial(&self) -> bool {
+        // Quiet hours can end without a recorded event although recording is on.
+        self.attempts_since * 100 < (self.delivered + self.bounced) * 95
+    }
 }
 
 impl std::ops::Add for Counts {

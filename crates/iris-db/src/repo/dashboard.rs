@@ -40,6 +40,7 @@ impl PgDashboardRepository {
                         ELSE 'Other' END AS label,
                     sum(count)::bigint AS n
              FROM mail_stats_hourly WHERE kind NOT IN ('received', 'complained')
+               AND provider <> 'internal'
              GROUP BY 1 ORDER BY n DESC",
         )
         .fetch_all(&self.pool)
@@ -57,6 +58,7 @@ impl PgDashboardRepository {
                     coalesce(sum(count) FILTER (WHERE kind = 'deferred'), 0)::bigint AS deferred
              FROM mail_stats_hourly
              WHERE {column} <> '' AND kind NOT IN ('received', 'complained')
+               AND provider <> 'internal'
              GROUP BY 1 ORDER BY total DESC, label LIMIT 8"
         ))
         .fetch_all(&self.pool)
@@ -96,6 +98,7 @@ impl PgDashboardRepository {
                     coalesce(sum(count) FILTER (WHERE kind NOT IN ('delivered', 'bounced')), 0)
                         ::bigint AS other
              FROM mail_stats_hourly WHERE kind NOT IN ('received', 'complained')
+               AND provider <> 'internal'
              GROUP BY hour ORDER BY hour DESC LIMIT 48",
         )
         .fetch_all(&self.pool)
@@ -153,8 +156,10 @@ impl DashboardRepository for PgDashboardRepository {
                         ('delivered', 'bounced', 'expired', 'other')), 0)::bigint AS messages,
                     coalesce(sum(count) FILTER (WHERE kind = 'bounced'), 0)::bigint AS bounces,
                     (SELECT count(*) FROM suppression_entries) AS suppressions,
-                    (SELECT count(*) FROM monitoring_probes) AS probes
-             FROM mail_stats_hourly",
+                    (SELECT count(*) FROM monitoring_probes) AS probes,
+                    (SELECT backfilled_from FROM statistics_state WHERE NOT backfill_done)
+                        AS counted_from
+             FROM mail_stats_hourly WHERE provider <> 'internal'",
         )
         .fetch_one(&self.pool)
         .await
@@ -164,6 +169,7 @@ impl DashboardRepository for PgDashboardRepository {
             bounces: r.get("bounces"),
             suppressions: r.get("suppressions"),
             probes: r.get("probes"),
+            counted_from: r.get("counted_from"),
         })
     }
 

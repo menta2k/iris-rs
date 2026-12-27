@@ -28,6 +28,10 @@ CREATE TABLE mail_stats_hourly (
     PRIMARY KEY (hour, provider, egress_source, domain, kind)
 );
 
+-- Whether a provider or source has ever reported a complaint.
+CREATE INDEX mail_stats_complained_idx ON mail_stats_hourly (provider, egress_source)
+    WHERE kind = 'complained';
+
 -- Everything received before processed_until, and everything that happened since
 -- backfilled_from, is counted.
 CREATE TABLE statistics_state (

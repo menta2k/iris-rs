@@ -90,6 +90,7 @@ async fn table(
         "rows": rows,
         "total": row(&total, deferrals, complaints),
         "deferrals_since": table.deferrals_since,
+        "deferrals_partial": deferrals && total.deferrals_partial(),
         "updated_at": table.updated_at,
         "counted_from": table.counted_from,
     } })))
@@ -98,7 +99,9 @@ async fn table(
 #[utoipa::path(get, path = "/api/v1/analytics/providers", params(AnalyticsQuery), responses(
     (status = 200, description = "Numbers and rates per mailbox provider, most mail first. Rates \
         are from 0 to 1, or null if they cannot be known; `few` marks fewer than 100 messages. \
-        `deferrals_since`: failed attempts are recorded since then. `counted_from`: older mail is \
+        `deferrals_since`: \
+        first record of failed attempts in the period; `deferrals_partial`: they were recorded for \
+        only a part of it, which the rate is based on. `counted_from`: older mail is \
         still being counted"),
     (status = 400, description = "Unknown period or provider"),
     (status = 403, description = "`dashboard:read` is missing"),

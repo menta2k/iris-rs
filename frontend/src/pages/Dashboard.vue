@@ -12,6 +12,8 @@ interface Summary {
   suppressions: number
   probes: number
   workers_healthy: boolean
+  /** Set while older mail is still being counted. */
+  counted_from?: string | null
 }
 
 interface ClusterNode {
@@ -82,7 +84,7 @@ const configDrift = computed(
   () => totalConfigNodes.value > 0 && inSyncNodes.value < totalConfigNodes.value,
 )
 
-const tiles: { key: Exclude<keyof Summary, 'workers_healthy'>; label: string; glyph: string; tone: string }[] = [
+const tiles: { key: Exclude<keyof Summary, 'workers_healthy' | 'counted_from'>; label: string; glyph: string; tone: string }[] = [
   { key: 'total_messages', label: 'Messages', glyph: '✉', tone: 'primary' },
   { key: 'bounces', label: 'Bounces', glyph: '↩', tone: 'danger' },
   { key: 'suppressions', label: 'Suppressions', glyph: '⊘', tone: 'warn' },
@@ -145,6 +147,10 @@ const shortcuts = computed(() =>
       </router-link>
     </div>
     <p v-else-if="!error" class="loading">Loading summary…</p>
+    <p v-if="summary?.counted_from" class="loading" role="status">
+      Older mail is still being counted. The numbers are complete since
+      {{ new Date(summary.counted_from).toLocaleString() }}.
+    </p>
 
     <h3 class="section-title">Statistics</h3>
     <TopProviders />

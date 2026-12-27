@@ -24,8 +24,9 @@ onMounted(async () => {
       <router-link to="/providers">All providers</router-link>
     </header>
     <p v-if="problem" class="error" role="alert">{{ problem }}</p>
+    <p v-if="report?.counted_from" class="soft">Older mail is still being counted.</p>
     <RateTable
-      v-else-if="report"
+      v-if="report"
       label="Provider"
       :rows="report.rows.slice(0, SHOWN)"
       :deferrals="report.deferrals_since !== null"

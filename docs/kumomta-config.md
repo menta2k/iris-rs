@@ -107,11 +107,14 @@ updates the counts every minute.
   same. Deferral rate: failed attempts / all attempts. Complaint rate: complaints /
   delivered.
 - A rate that cannot be known is shown as such, never as 0. Deferrals need
-  [message details](#message-details). Complaints need feedback loops; not every provider
+  [message details](#message-details), and the rate covers only the hours with them. Complaints need feedback loops; not every provider
   sends them, and Google does not.
 - A complaint counts for the provider and VMTA of its message if the signed return address
-  (VERP) proves which one that is, otherwise for the provider of the recipient's domain.
-- Mail to your own inbound routes counts on the dashboard but for no provider.
+  (VERP) proves which one that is, otherwise for the provider that other mail to the same
+  domain went to.
+- A record that arrives more than 14 days late is not counted.
+- Only verified reports of the kinds abuse and fraud are complaints.
+- Mail to your own inbound routes does not count, here or on the dashboard.
 - Counts are kept for 400 days, also after retention has deleted the mail records. Each
   hour names its 100 largest domains and counts the rest together.
 

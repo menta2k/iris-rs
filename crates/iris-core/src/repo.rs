@@ -762,6 +762,8 @@ pub trait MonitorRepository: Send + Sync {
 /// Dashboard summary read model (counts over persisted logs).
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct DashboardSummary {
+    /// Set while older mail is still being counted; everything since then is.
+    pub counted_from: Option<chrono::DateTime<chrono::Utc>>,
     pub total_messages: i64,
     pub bounces: i64,
     pub suppressions: i64,

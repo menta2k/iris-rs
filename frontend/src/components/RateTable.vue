@@ -9,7 +9,7 @@ defineProps<{
   /** Whether failed attempts are recorded. */
   deferrals: boolean
   selectable?: boolean
-  selected?: string
+  selected?: string | null
 }>()
 defineEmits<{ select: [key: string] }>()
 
@@ -40,7 +40,7 @@ const nameOf = (row: RateRow): string => {
         <tr v-for="row in rows" :key="keyOf(row)" :class="{ selected: selectable && selected === keyOf(row) }">
           <td>
             <button
-              v-if="selectable"
+              v-if="selectable && keyOf(row)"
               type="button"
               class="link"
               :aria-pressed="selected === keyOf(row)"

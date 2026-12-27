@@ -47,7 +47,7 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation(async (path: string) => {
     if ([...failing].some((f) => path.includes(f))) throw new Error('database is away')
-    const table = { total: row, deferrals_since: deferralsSince, updated_at: null, counted_from: null }
+    const table = { total: row, deferrals_since: deferralsSince, deferrals_partial: false, updated_at: null, counted_from: null }
     if (path.includes('/providers')) {
       const few = { ...row, provider: 'yahoo', name: 'Yahoo and AOL', few: true }
       return { data: { ...table, rows: [{ ...row, provider: 'google', name: 'Google' }, few] } }
@@ -98,6 +98,23 @@ describe('providers', () => {
     expect((await open(['*'])).text()).not.toContain('not recorded')
     failing.add('/timeline')
     expect((await open(['*'])).find('[role=alert]').text()).toBe('database is away')
+  })
+})
+
+describe('choices', () => {
+  it('drops a provider that is not listed any more', async () => {
+    const wrapper = await open(['*'])
+    await wrapper.findAll('button').find((b) => b.text() === 'Google')?.trigger('click')
+    await flushPromises()
+    const answer = vi.mocked(apiFetch).getMockImplementation()
+    vi.mocked(apiFetch).mockImplementation(async (path: string, ...rest) => {
+      const reply = (await answer?.(path, ...rest)) as { data: { rows: { provider?: string }[] } }
+      if (!path.includes('/providers')) return reply
+      return { data: { ...reply.data, rows: reply.data.rows.filter((r) => r.provider !== 'google') } }
+    })
+    await wrapper.find('select').setValue('24h')
+    await flushPromises()
+    expect(wrapper.find('h3').text()).toBe('All providers')
   })
 })
 

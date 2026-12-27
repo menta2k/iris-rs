@@ -35,6 +35,8 @@ export interface RateReport {
   total: RateRow
   /** Failed attempts are recorded since then. Null: not at all. */
   deferrals_since: string | null
+  /** They were recorded for only a part of the time. */
+  deferrals_partial: boolean
   updated_at: string | null
   /** Set while older mail is still being counted. */
   counted_from: string | null

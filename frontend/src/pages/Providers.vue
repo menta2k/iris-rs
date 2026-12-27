@@ -38,14 +38,6 @@ const title = computed(() => {
   const where = provider.value ? providerName.value : 'All providers'
   return source.value ? `${where}, sent by ${source.value}` : where
 })
-/** Set if failed attempts were recorded for only a part of the shown time. */
-const partial = computed(() => {
-  const since = report.value?.deferrals_since
-  const start = points.value[0]?.at
-  const day = 86_400_000
-  return since && start && new Date(since).getTime() - start.getTime() > day ? since : null
-})
-
 /** Only the latest request may show its answer. */
 let latest = 0
 
@@ -67,6 +59,9 @@ async function load(): Promise<void> {
     sources.value = bySource
     points.value = course(timeline, base.period)
     reasons.value = why
+    // Do not stay with a choice that is no longer listed and cannot be undone.
+    if (provider.value && !all.rows.some((r) => r.provider === provider.value)) provider.value = ''
+    if (source.value && !bySource.rows.some((r) => r.source === source.value)) source.value = ''
   } catch (e: unknown) {
     if (mine === latest) problem.value = e instanceof Error ? e.message : 'Unexpected error'
   }
@@ -105,8 +100,8 @@ onMounted(load)
       <router-link v-if="auth.can('settings:read')" to="/operations/console">Turn on message details</router-link>
       to see how often providers defer mail.
     </p>
-    <p v-else-if="partial" class="soft">
-      Failed attempts are recorded since {{ new Date(partial).toLocaleString() }}.
+    <p v-else-if="report?.deferrals_partial" class="soft">
+      Failed attempts were recorded for only a part of this time. The deferral rates are based on that part.
     </p>
 
     <div v-if="report" class="card block">

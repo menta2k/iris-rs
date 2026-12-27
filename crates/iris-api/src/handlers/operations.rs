@@ -34,6 +34,7 @@ pub async fn dashboard_summary(
         "bounces": summary.bounces,
         "suppressions": summary.suppressions,
         "probes": summary.probes,
+        "counted_from": summary.counted_from,
         "workers_healthy": super::workers::healthy(svc).await?,
     } })))
 }

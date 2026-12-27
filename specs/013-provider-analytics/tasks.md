@@ -45,3 +45,8 @@
   chart has one colour, labels and a table.
 - Changed from the plan: hours are caught up one by one instead of day by day, for at most
   20 s per minute; an event now takes about 800 bytes (two more indexes).
+- Fixed after the review: deferral rates use only hours in which failed attempts were
+  recorded; only verified abuse and fraud reports are complaints; the search for new mail
+  is limited to 14 days, so it does not read all compressed data; own routes count nowhere;
+  a kind whose raw data is gone keeps its count when an hour is counted again; the
+  dashboard says while older mail is still being counted.

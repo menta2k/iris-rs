@@ -10,6 +10,7 @@
   fills. It now counts bounced messages.
 - **Dashboard totals now cover 400 days** instead of all mail that is still in the
   database, and stay when retention deletes mail records. They update once a minute.
+  Mail to your own inbound routes no longer counts in them.
 - The delivery rate on the dashboard is now delivered / (delivered + bounced + expired).
   Failed attempts that are retried no longer lower it.
 - After the upgrade, Iris counts existing mail in the background, newest first. Mail

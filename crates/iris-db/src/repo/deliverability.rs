@@ -355,17 +355,25 @@ impl FeedbackRepository for PgFeedbackRepository {
     }
     async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()> {
         let recipient = report.original_rcpt.as_deref().unwrap_or_default();
-        let domain = recipient
-            .rsplit_once('@')
-            .map_or("", |(_, d)| d.trim_end_matches('>'));
+        let domain = recipient.rsplit_once('@').map_or(String::new(), |(_, d)| {
+            d.trim_end_matches('>').to_lowercase()
+        });
         sqlx::query(
             "INSERT INTO feedback_reports
                 (feedback_type, original_rcpt, user_agent, verified, raw, message_id,
                  provider, egress_source)
-             SELECT $1, $2, $3, $4, $5, $6, coalesce(sent.provider, $7), sent.egress_source
+             SELECT $1, $2, $3, $4, $5, $6, coalesce(sent.provider, same.provider, $7),
+                    sent.egress_source
              FROM (SELECT 1) one LEFT JOIN LATERAL (
                  SELECT provider, egress_source FROM mail_records
-                 WHERE kumo_id = $6 LIMIT 1) sent ON true",
+                 WHERE kumo_id = $6 AND occurred_at > now() - interval '60 days' LIMIT 1
+             ) sent ON true LEFT JOIN LATERAL (
+                 -- Who runs the mailboxes of a company shows where its other mail went.
+                 SELECT provider FROM mail_records
+                 WHERE domain = $8 AND provider IS NOT NULL
+                   AND occurred_at > now() - interval '60 days'
+                 ORDER BY occurred_at DESC LIMIT 1
+             ) same ON true",
         )
         .bind(&report.feedback_type)
         .bind(&report.original_rcpt)
@@ -373,7 +381,8 @@ impl FeedbackRepository for PgFeedbackRepository {
         .bind(report.verified)
         .bind(&report.raw)
         .bind(&report.message_id)
-        .bind(iris_core::Provider::of_domain(domain).key())
+        .bind(iris_core::Provider::of_domain(&domain).key())
+        .bind(&domain)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

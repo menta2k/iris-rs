@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use iris_core::analytics::{
     count_hour, normalize_response, AnalyticsRepository, Counts, Dimension, EventGroup,
-    GroupCounts, Reason, StatKind, StatsFilter, StatsTable, TimelinePoint, STATISTICS_DAYS,
+    GroupCounts, HourlyCount, Reason, StatKind, StatsFilter, StatsTable, TimelinePoint,
+    STATISTICS_DAYS,
 };
 use iris_core::{DomainResult, Provider};
 use sqlx::postgres::PgRow;
@@ -17,6 +18,9 @@ use super::map_sqlx;
 
 /// A record is seen only after its transaction ended, which can be later than its time.
 const OVERLAP_MINUTES: i64 = 5;
+/// Records that are later than this are not counted. Without a limit, looking for new
+/// ones would read all compressed chunks.
+const MAX_LATE_DAYS: i64 = 14;
 /// Latest failures that reasons are taken from.
 const REASON_SAMPLE: i64 = 20_000;
 const REASONS: usize = 20;
@@ -26,15 +30,16 @@ pub struct PgAnalyticsRepository {
     pool: PgPool,
 }
 
-/// Sums for [`Counts`], over rows of `mail_stats_hourly`. `$1`: since when failed
-/// attempts are recorded.
+/// Sums for [`Counts`], over rows of `mail_stats_hourly`. `$1`: start. Attempts count only
+/// in hours with message details: elsewhere it is unknown how many failed.
 const SUMS: &str = "coalesce(sum(count) FILTER (WHERE kind = 'delivered'), 0)::bigint AS delivered,
     coalesce(sum(count) FILTER (WHERE kind = 'bounced'), 0)::bigint AS bounced,
     coalesce(sum(count) FILTER (WHERE kind = 'expired'), 0)::bigint AS expired,
     coalesce(sum(count) FILTER (WHERE kind = 'deferred'), 0)::bigint AS deferred,
     coalesce(sum(count) FILTER (WHERE kind = 'complained'), 0)::bigint AS complained,
     coalesce(sum(count) FILTER (WHERE kind IN ('delivered', 'bounced')
-        AND hour >= $1), 0)::bigint AS attempts_since";
+        AND hour IN (SELECT r.hour FROM mail_stats_hourly r WHERE r.kind IN ('received', 'deferred')
+            AND r.hour >= date_trunc('hour', $1, 'UTC'))), 0)::bigint AS attempts_since";
 
 fn counts(r: &PgRow) -> Counts {
     Counts {
@@ -67,7 +72,8 @@ impl PgAnalyticsRepository {
                    SELECT provider, egress_source, rtrim(split_part(original_rcpt, '@', 2), '>'),
                           'complaint'
                    FROM feedback_reports
-                   WHERE occurred_at >= $1 AND occurred_at < $1 + interval '1 hour') events
+                   WHERE verified AND coalesce(lower(feedback_type), 'abuse') IN ('abuse', 'fraud')
+                     AND occurred_at >= $1 AND occurred_at < $1 + interval '1 hour') events
              GROUP BY 1, 2, 3, 4",
         )
         .bind(hour)
@@ -91,32 +97,41 @@ impl PgAnalyticsRepository {
         Ok(rows.iter().filter_map(group).collect())
     }
 
-    /// Counts an hour again. Keeps what is there if it is more: then raw data of that
-    /// hour has been deleted meanwhile.
+    /// Counts an hour again. A kind of which there was more before is kept: then
+    /// its raw data has been deleted meanwhile.
     async fn count(&self, hour: DateTime<Utc>) -> sqlx::Result<()> {
         let rows = count_hour(self.events(hour).await?);
-        let total: i64 = rows.iter().map(|r| r.count).sum();
         let mut tx = self.pool.begin().await?;
         // Two nodes can both be the leader for a moment.
         sqlx::query("SELECT 1 FROM statistics_state WHERE id = 1 FOR UPDATE")
             .execute(&mut *tx)
             .await?;
-        let known: i64 = sqlx::query_scalar(
-            "SELECT coalesce(sum(count), 0)::bigint FROM mail_stats_hourly WHERE hour = $1",
+        let known: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT kind, sum(count)::bigint FROM mail_stats_hourly WHERE hour = $1 GROUP BY kind",
         )
         .bind(hour)
-        .fetch_one(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
-        if known > total {
-            return Ok(());
-        }
-        sqlx::query("DELETE FROM mail_stats_hourly WHERE hour = $1")
+        let counted = |kind: &str| -> i64 {
+            let same = rows.iter().filter(|r| r.kind.as_str() == kind);
+            same.map(|r| r.count).sum()
+        };
+        let kept: Vec<String> = known
+            .into_iter()
+            .filter(|(kind, before)| *before > counted(kind))
+            .map(|(kind, _)| kind)
+            .collect();
+        let rows: Vec<HourlyCount> = rows
+            .iter()
+            .filter(|r| !kept.iter().any(|k| k == r.kind.as_str()))
+            .cloned()
+            .collect();
+        sqlx::query("DELETE FROM mail_stats_hourly WHERE hour = $1 AND kind <> ALL($2)")
             .bind(hour)
+            .bind(&kept)
             .execute(&mut *tx)
             .await?;
-        let column = |f: fn(&iris_core::analytics::HourlyCount) -> &str| -> Vec<&str> {
-            rows.iter().map(f).collect()
-        };
+        let column = |f: fn(&HourlyCount) -> &str| -> Vec<&str> { rows.iter().map(f).collect() };
         sqlx::query(
             "INSERT INTO mail_stats_hourly (hour, provider, egress_source, domain, kind, count)
              SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[])",
@@ -140,14 +155,15 @@ impl PgAnalyticsRepository {
         let since: DateTime<Utc> = row.get("processed_until");
         let hours: Vec<DateTime<Utc>> = sqlx::query_scalar(
             "SELECT DISTINCT date_trunc('hour', occurred_at, 'UTC') AS hour
-             FROM (SELECT occurred_at FROM mail_records WHERE ingested_at >= $1
-                   UNION ALL SELECT occurred_at FROM mail_events WHERE ingested_at >= $1
+             FROM (SELECT occurred_at FROM mail_records WHERE ingested_at >= $1 AND occurred_at > $3
+                   UNION ALL SELECT occurred_at FROM mail_events WHERE ingested_at >= $1 AND occurred_at > $3
                    UNION ALL SELECT occurred_at FROM feedback_reports WHERE occurred_at >= $1) new
              WHERE occurred_at > now() - make_interval(days => $2)
              ORDER BY hour",
         )
         .bind(since - Duration::minutes(OVERLAP_MINUTES))
         .bind(days(STATISTICS_DAYS))
+        .bind(since - Duration::days(MAX_LATE_DAYS))
         .fetch_all(&self.pool)
         .await?;
         for hour in hours {
@@ -261,7 +277,7 @@ impl AnalyticsRepository for PgAnalyticsRepository {
              ORDER BY sum(count) FILTER (WHERE kind IN ('delivered', 'bounced', 'expired'))
                  DESC NULLS LAST, {by}"
         ))
-        .bind(deferrals_since)
+        .bind(since)
         .bind(since)
         .bind(&filter.provider)
         .bind(&filter.source)

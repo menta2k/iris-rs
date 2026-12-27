@@ -251,6 +251,7 @@ async fn complaints_count_where_the_message_went() {
         let report = NewFeedbackReport {
             original_rcpt: Some(rcpt.into()),
             message_id,
+            verified: true,
             ..Default::default()
         };
         feedback.record_report(report).await.unwrap();
@@ -269,7 +270,7 @@ async fn complaints_count_where_the_message_went() {
 }
 
 #[tokio::test]
-async fn own_routes_are_no_provider_but_are_mail() {
+async fn own_routes_do_not_count() {
     let Some(env) = Env::new().await else { return };
     let value = json!({
         "id": "in", "type": "Delivery", "recipient": "x@ours.test", "size": 2048,
@@ -285,14 +286,14 @@ async fn own_routes_are_no_provider_but_are_mail() {
 
     let dashboard = PgDashboardRepository::new(env.db.pool().clone());
     let summary = dashboard.summary().await.unwrap();
-    assert_eq!((summary.total_messages, summary.bounces), (3, 2));
+    assert_eq!((summary.total_messages, summary.bounces), (2, 2));
     let stats = dashboard.stats().await.unwrap();
     let types: Vec<_> = stats
         .by_type
         .iter()
         .map(|t| (t.label.as_str(), t.count))
         .collect();
-    assert_eq!(types, [("Bounce", 2), ("Delivery", 1)]);
+    assert_eq!(types, [("Bounce", 2)]);
     assert_eq!((stats.volume.len(), stats.volume[0].bounced), (1, 2));
     assert_eq!(
         (stats.size_histogram[0].count, stats.avg_size_bytes),
@@ -304,5 +305,66 @@ async fn own_routes_are_no_provider_but_are_mail() {
         .iter()
         .map(|d| (d.label.as_str(), d.total))
         .collect();
-    assert_eq!(domains, [("company.test", 2), ("ours.test", 1)]);
+    assert_eq!(domains, [("company.test", 2)]);
+}
+
+#[tokio::test]
+async fn only_verified_complaints_count() {
+    let Some(env) = Env::new().await else { return };
+    env.log(1, "Delivery", GOOGLE, "v", Utc::now()).await;
+    env.exec(
+        "INSERT INTO feedback_reports (feedback_type, original_rcpt, verified, raw, provider)
+         VALUES ('not-spam', 'a@x.test', true, '', 'google'), ('abuse', 'a@x.test', false, '', 'google'),
+                ('auth-failure', 'a@x.test', true, '', 'google')",
+    )
+    .await;
+    env.repo.refresh(BUDGET).await.unwrap();
+    let google = &env.groups(Dimension::Provider, 1).await[0];
+    assert_eq!(
+        (google.counts.complained, google.complaints_known),
+        (0, false)
+    );
+    // Without a message id, the other mail of the domain shows who runs it.
+    let report = NewFeedbackReport {
+        feedback_type: Some("Abuse".into()),
+        original_rcpt: Some("other@COMPANY.test".into()),
+        verified: true,
+        ..Default::default()
+    };
+    let feedback = PgFeedbackRepository::new(env.db.pool().clone());
+    feedback.record_report(report).await.unwrap();
+    env.repo.refresh(BUDGET).await.unwrap();
+    assert_eq!(
+        env.groups(Dimension::Provider, 1).await[0]
+            .counts
+            .complained,
+        1
+    );
+}
+
+#[tokio::test]
+async fn deferrals_are_compared_with_attempts_of_the_same_time() {
+    let Some(env) = Env::new().await else { return };
+    let recorded = Utc::now() - Duration::days(5);
+    env.log(3, "TransientFailure", GOOGLE, "v", recorded).await;
+    env.log(7, "Delivery", GOOGLE, "v", recorded).await;
+    env.log(50, "Delivery", GOOGLE, "v", Utc::now()).await;
+    env.repo.refresh(BUDGET).await.unwrap();
+    let counts = env.groups(Dimension::Provider, 30).await[0].counts;
+    assert_eq!(counts.rates(true, false).deferral_rate, Some(0.3));
+    assert!(counts.deferrals_partial());
+}
+
+#[tokio::test]
+async fn a_kind_whose_raw_data_is_gone_stays() {
+    let Some(env) = Env::new().await else { return };
+    let then = Utc::now() - Duration::days(3);
+    env.log(4, "TransientFailure", GOOGLE, "v", then).await;
+    env.log(1, "Delivery", GOOGLE, "v", then).await;
+    env.repo.refresh(BUDGET).await.unwrap();
+    env.exec("DELETE FROM mail_events").await;
+    env.log(9, "Delivery", GOOGLE, "v", then).await;
+    env.repo.refresh(BUDGET).await.unwrap();
+    let counts = env.groups(Dimension::Provider, 30).await[0].counts;
+    assert_eq!((counts.deferred, counts.delivered), (4, 10));
 }
