@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { listMail, streamEvents, type MailFilter, type MailRecord } from '../../services/observe'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
+import MessageTimeline from '../../components/MessageTimeline.vue'
 import Pager from '../../components/Pager.vue'
 
 const route = useRoute()
@@ -180,6 +181,8 @@ onUnmounted(() => {
         <dt>Diagnostic</dt><dd>{{ selected.diagnostic ?? '—' }}</dd>
         <dt>Next attempt</dt><dd>{{ selected.next_attempt ?? '—' }}</dd>
       </dl>
+      <h4>What happened</h4>
+      <MessageTimeline :message-id="selected.kumo_id" />
     </aside>
   </section>
 </template>

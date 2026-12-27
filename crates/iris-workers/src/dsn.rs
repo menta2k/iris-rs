@@ -8,14 +8,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iris_core::{
-    bounce_fault, classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure,
-    parse_final_recipient, verify_verp_return_path, DomainResult, IngestEffect, IngestRepository,
-    NewDsn,
+    classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure, parse_final_recipient,
+    verify_verp_return_path, DomainResult, IngestEffect, IngestRepository, NewDsn,
 };
 use iris_redis::StreamMessage;
 use tokio::time::Instant;
 
-use crate::settings::{failure_effect, SettingsProvider};
+use crate::settings::{failure_effect, Failure, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
 
@@ -123,6 +122,16 @@ impl DsnIngestor {
         }
     }
 
+    /// The message that the return address belongs to, if it is genuine.
+    fn message_id(&self, verp: Option<&str>) -> Option<String> {
+        match &self.proof {
+            Proof::Signature { secret, hmac_len } => {
+                verify_verp_return_path(verp?, secret.as_bytes(), *hmac_len)
+            }
+            Proof::None | Proof::Caller => None,
+        }
+    }
+
     async fn subject(&self, verp: Option<&str>, raw: &str) -> DomainResult<Subject> {
         let claimed = || parse_final_recipient(raw).or_else(|| verp.and_then(decode_verp));
         match &self.proof {
@@ -130,10 +139,8 @@ impl DsnIngestor {
                 .and_then(decode_verp)
                 .map_or(Subject::Claimed(None), Subject::Proven)),
             Proof::None => Ok(Subject::Claimed(claimed())),
-            Proof::Signature { secret, hmac_len } => {
-                let message_id = verp
-                    .and_then(|path| verify_verp_return_path(path, secret.as_bytes(), *hmac_len));
-                let Some(message_id) = message_id else {
+            Proof::Signature { .. } => {
+                let Some(message_id) = self.message_id(verp) else {
                     return Ok(Subject::Claimed(claimed()));
                 };
                 let recipient = self.repo.message_recipient(&message_id).await?;
@@ -168,14 +175,17 @@ impl DsnIngestor {
         // Postgres cannot store NUL, and a bounce with one is still a bounce.
         let raw = &raw.replace('\0', "");
         let classification = classify_bounce(raw).to_string();
-        let settings = self.settings.current().await?;
+        let live = self.settings.live().await?;
         let effect = match &subject {
             Subject::Proven(address) if dsn_is_final_failure(raw) => failure_effect(
-                &settings,
-                bounce_fault(&dsn_failure_text(raw)),
-                address.clone(),
-                format!("dsn:{classification}"),
-                "dsn",
+                &live,
+                Failure {
+                    address: address.clone(),
+                    response: &dsn_failure_text(raw),
+                    expired: false,
+                    hard_reason: format!("dsn:{classification}"),
+                    source: "dsn",
+                },
             ),
             _ => IngestEffect::None,
         };
@@ -189,6 +199,7 @@ impl DsnIngestor {
             recipient: recipient.clone(),
             classification: classification.clone(),
             raw: raw.to_string(),
+            message_id: self.message_id(verp),
         };
         let outcome = self.repo.ingest_dsn(dsn, effect).await?;
         Ok(DsnOutcome {

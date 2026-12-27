@@ -54,6 +54,8 @@ pub struct DomainError {
     /// Wire code; defaults to `kind.code()` but may be a more specific slug.
     pub code: String,
     pub message: String,
+    /// More for programs, e.g. what exactly is in the way. Never secrets.
+    pub details: Option<Box<serde_json::Value>>,
 }
 
 impl DomainError {
@@ -63,6 +65,7 @@ impl DomainError {
             kind,
             code: code.into(),
             message: message.into(),
+            details: None,
         }
     }
 
@@ -73,6 +76,15 @@ impl DomainError {
             kind,
             code: kind.code().to_string(),
             message: message.into(),
+            details: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_details(self, details: serde_json::Value) -> Self {
+        Self {
+            details: Some(Box::new(details)),
+            ..self
         }
     }
 

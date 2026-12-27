@@ -19,9 +19,15 @@ pub fn published_key(txt: &str) -> Option<String> {
     None
 }
 
-/// Whether a TXT record is a DKIM1 record (`v=DKIM1`, case-insensitive).
-pub fn is_dkim1(txt: &str) -> bool {
-    txt.to_ascii_lowercase().contains("v=dkim1")
+/// Whether a TXT record is a DKIM key record. `v=DKIM1` is recommended, not required.
+pub fn is_dkim_record(txt: &str) -> bool {
+    let value = |name: &str| {
+        txt.split(';')
+            .filter_map(|part| part.split_once('='))
+            .find(|(key, _)| key.trim() == name)
+            .map(|(_, value)| value.trim())
+    };
+    value("v").map_or(value("p").is_some(), |v| v.eq_ignore_ascii_case("DKIM1"))
 }
 
 /// Normalize a public key to a comparable form: strip PEM armor lines and all whitespace, leaving
@@ -49,7 +55,8 @@ mod tests {
         let configured =
             "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkq\nhkiG9w0=\n-----END PUBLIC KEY-----";
         let txt = "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0=";
-        assert!(is_dkim1(txt));
+        assert!(is_dkim_record(txt) && is_dkim_record("k=rsa; p=AAAA"));
+        assert!(!is_dkim_record("v=spf1 -all") && !is_dkim_record("p"));
         let p = published_key(txt).unwrap();
         assert!(keys_match(&p, configured));
     }

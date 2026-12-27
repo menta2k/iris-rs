@@ -276,41 +276,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     writePermission: 'routing:write',
     editable: true,
   },
-  warmup: {
-    title: 'IP Warmup',
-    description: 'Warm-up schedules that ramp sending volume per IP; pause or resume as needed.',
-    path: '/warmup-schedules',
-    columns: ['ip', 'vmta_id', 'status', 'stage'],
-    fields: [
-      {
-        key: 'vmta_id',
-        label: 'VMTA ID (the source to warm up; set this or an IP)',
-        type: 'text',
-        placeholder: 'UUID of a VMTA',
-      },
-      { key: 'ip', label: 'IP (used when no VMTA is given)', type: 'text' },
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        default: 'active',
-        options: [
-          { label: 'Active (ramping)', value: 'active' },
-          { label: 'Paused', value: 'paused' },
-          { label: 'Completed', value: 'completed' },
-        ],
-      },
-      { key: 'stage', label: 'Current stage (day index into the curve)', type: 'number', default: 0 },
-      {
-        key: 'curve',
-        label: 'Ramp curve (JSON: per-stage volume caps)',
-        type: 'json',
-        placeholder: '{\n  "stages": [50, 100, 500, 1000, 5000],\n  "step_hours": 24\n}',
-      },
-    ],
-    writePermission: 'vmta:write',
-    editable: true,
-  },
   blueprints: {
     title: 'Delivery Blueprints',
     description:
@@ -381,32 +346,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     ],
     writePermission: 'dkim:write',
   },
-  suppressions: {
-    title: 'Suppressions',
-    description: 'Addresses blocked from sending, with optional TTL and per-mail-class scope.',
-    path: '/suppressions',
-    columns: ['address', 'mailclass', 'reason', 'source', 'expires_at'],
-    fields: [
-      { key: 'address', label: 'Address', type: 'text', required: true },
-      {
-        key: 'mailclass',
-        label: 'Mail class (blank = all classes)',
-        type: 'text',
-        default: '',
-        placeholder: 'bulk',
-      },
-      { key: 'reason', label: 'Reason', type: 'text' },
-      {
-        key: 'ttl_secs',
-        label: 'TTL (seconds — 0 = permanent)',
-        type: 'number',
-        default: 0,
-        placeholder: '86400 = 1 day',
-      },
-    ],
-    writePermission: 'suppression:write',
-    deletable: true,
-  },
   tls: {
     title: 'TLS Policy',
     description: 'Per-domain outbound TLS policy for receivers with broken certificates.',
@@ -436,22 +375,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
       permission: 'suppression:write',
       doneKey: 'verified',
       confirm: 'Mark this loop as verified? Its complaints will then suppress addresses.',
-    },
-  },
-  bounceRules: {
-    title: 'Bounce Rules',
-    description:
-      'Classification rules that map a receiver’s bounce response to an action (suppress, retry, …) and drive auto-suppression. Built-in rules ship by default; Reset restores them.',
-    path: '/bounce-rules',
-    columns: ['pattern', 'classification', 'action', 'min_attempts', 'suppress_ttl', 'builtin', 'enabled'],
-    fields: [],
-    writePermission: 'suppression:write',
-    readOnly: true,
-    action: {
-      label: 'Reset to built-in rules',
-      busyLabel: 'Resetting…',
-      path: '/bounce-rules/reset',
-      permission: 'suppression:write',
     },
   },
   bounces: {
@@ -531,7 +454,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         type: 'text',
         required: true,
         placeholder:
-          'maildir: /var/mail/domain_part/local_part · forward: relay.internal:25 · webhook: https://app.example.com/inbound',
+          'maildir: /var/mail/{{ domain_part }}/{{ local_part }} · forward: relay.internal:25 · webhook: https://app.example.com/inbound',
       },
       {
         key: 'webhook_sign',
@@ -679,6 +602,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         required: true,
         options: [
           { label: 'mail_records — delivery log', value: 'mail_records' },
+          { label: 'mail_events — receptions and failed attempts', value: 'mail_events' },
           { label: 'audit_entries — audit log (at least 90 days)', value: 'audit_entries' },
           { label: 'worker_error_logs — worker errors', value: 'worker_error_logs' },
           { label: 'rspamd_filter_results — rspamd scores', value: 'rspamd_filter_results' },

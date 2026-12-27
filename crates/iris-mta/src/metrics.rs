@@ -18,6 +18,17 @@ use crate::QueueInfo;
 /// The exact metric name whose samples we read (must be followed by `{`).
 const METRIC: &str = "scheduled_count";
 
+/// The number of messages in KumoMTA, wherever they are.
+#[must_use]
+pub(crate) fn parse_message_count(metrics: &str) -> Option<u64> {
+    metrics
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("message_count "))
+        .and_then(|v| v.split_whitespace().next()?.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.round() as u64)
+}
+
 /// Parse kumod `/metrics` (Prometheus text exposition format) into one
 /// [`QueueInfo`] per scheduled queue, sorted by depth (largest backlog first,
 /// then name) for a stable, useful display order.
@@ -132,6 +143,13 @@ fn extract_label(labels: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_all_messages() {
+        let metrics = "# TYPE message_count gauge\nmessage_count_x 9\nmessage_count 5\n";
+        assert_eq!(parse_message_count(metrics), Some(5));
+        assert_eq!(parse_message_count("other 1"), None);
+    }
 
     #[test]
     fn parses_per_route_queues_sorted_by_depth() {

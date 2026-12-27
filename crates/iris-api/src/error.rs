@@ -1,5 +1,5 @@
 //! Maps the domain error to an HTTP response (spec FR-049). The wire body is
-//! `{"error": {"code", "message"}}`; the status derives from [`ErrorKind`].
+//! `{"error": {"code", "message", "details"?}}`; the status derives from [`ErrorKind`].
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -37,9 +37,10 @@ impl IntoResponse for ApiError {
         if status.is_server_error() {
             tracing::error!(code = %self.0.code, "request failed: {}", self.0.message);
         }
-        let body = Json(json!({
-            "error": { "code": self.0.code, "message": self.0.message }
-        }));
-        (status, body).into_response()
+        let mut error = json!({ "code": self.0.code, "message": self.0.message });
+        if let Some(details) = self.0.details {
+            error["details"] = *details;
+        }
+        (status, Json(json!({ "error": error }))).into_response()
     }
 }

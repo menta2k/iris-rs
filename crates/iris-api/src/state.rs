@@ -7,10 +7,10 @@ use iris_core::{
     AuditRepository, BounceRuleRepository, CertificateRepository, ClassificationRepository,
     DashboardRepository, DkimRepository, DmarcRepository, DomainError, EventProcessorRepository,
     FeedbackRepository, GlobalSettingsRepository, InboundRepository, IngestRepository,
-    InjectionRepository, IntegrationSettings, MailRecordRepository, MonitorRepository,
-    MonitoringRepository, NotificationRepository, Notifier, OutboundRepository,
+    InjectionRepository, IntegrationSettings, MailRecordRepository, MessageRepository,
+    MonitorRepository, MonitoringRepository, NotificationRepository, Notifier, OutboundRepository,
     RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,
-    TlsPolicyRepository, UserRepository, WorkerErrorRepository, WorkerStatusRepository,
+    TlsPolicyRepository, UserRepository, VerpKey, WorkerErrorRepository, WorkerStatusRepository,
 };
 use iris_policy::PolicyService;
 use tokio::sync::broadcast;
@@ -26,6 +26,16 @@ pub struct Services {
     pub outbound: Arc<dyn OutboundRepository>,
     pub policy: Arc<PolicyService>,
     pub mail: Arc<dyn MailRecordRepository>,
+    pub messages: Arc<dyn MessageRepository>,
+    pub analytics: Arc<dyn iris_core::AnalyticsRepository>,
+    pub warmups: Arc<dyn iris_core::WarmupRepository>,
+    pub policy_tests: Arc<dyn iris_core::simulation::PolicyTestRepository>,
+    pub ip_health: Arc<dyn iris_core::IpHealthRepository>,
+    pub ip_checks: Arc<iris_workers::IpHealthJob>,
+    /// Queues of all nodes (spec 014).
+    pub queues: Arc<dyn iris_core::QueueRepository>,
+    /// Finds the message that a complaint is about. `None` without signed addresses.
+    pub verp_key: Option<VerpKey>,
     /// Stores an event together with the suppression it causes (spec 009).
     pub ingest: Arc<dyn IngestRepository>,
     pub worker_errors: Arc<dyn WorkerErrorRepository>,
@@ -33,8 +43,14 @@ pub struct Services {
     pub worker_status: Arc<dyn WorkerStatusRepository>,
     pub dkim: Arc<dyn DkimRepository>,
     pub suppressions: Arc<dyn SuppressionRepository>,
+    /// The same list, for looking things up in it.
+    pub suppression_directory: Arc<dyn iris_core::SuppressionDirectory>,
     pub tls: Arc<dyn TlsPolicyRepository>,
     pub bounces: Arc<dyn BounceRuleRepository>,
+    pub dsn: Arc<dyn iris_core::repo::DsnRepository>,
+    pub dkim_rotations: Arc<dyn iris_core::DkimRotationRepository>,
+    pub domain_health: Arc<dyn iris_core::DomainHealthRepository>,
+    pub domain_checker: Arc<iris_workers::DomainChecker>,
     pub feedback: Arc<dyn FeedbackRepository>,
     pub dmarc: Arc<dyn DmarcRepository>,
     pub inbound: Arc<dyn InboundRepository>,
@@ -49,6 +65,7 @@ pub struct Services {
     pub monitor: Arc<dyn MonitorRepository>,
     pub certificates: Arc<dyn CertificateRepository>,
     pub notifications: Arc<dyn NotificationRepository>,
+    pub alerts: Arc<dyn iris_core::AlertRepository>,
     pub dashboard: Arc<dyn DashboardRepository>,
     pub mta: Arc<dyn iris_mta::MtaAdapter>,
     pub notifier: Arc<dyn Notifier>,
@@ -72,6 +89,9 @@ pub struct Services {
     /// Per-node registry (identity + adopted config epoch) for /cluster/status
     /// drift visibility (003 US1/US2). `None` in single-node mode.
     pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
+    pub maintenance: Arc<dyn iris_core::MaintenanceRepository>,
+    pub deployments: Arc<dyn iris_core::DeploymentRepository>,
+    pub traffic: Arc<crate::handlers::maintenance::TrafficCheck>,
     /// Best-effort cluster kick on config publish (003 US1). `None` in single-node
     /// mode or when Valkey is unavailable; the periodic reconcile still converges.
     pub config_kick: Option<Arc<dyn crate::buffer::ConfigKicker>>,

@@ -23,6 +23,7 @@ iris-mta = { workspace = true }
 iris-redis = { workspace = true }
 iris-secrets = { workspace = true }
 iris-workers = { workspace = true }
+iris-selftest = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-notify = { workspace = true }
 rustls = { workspace = true }

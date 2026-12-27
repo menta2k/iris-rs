@@ -84,11 +84,13 @@ live, simulated or disabled, and why. Values for `mailbox`, `certificates` and
 
 ## Notifications
 
-**Operations → Notifications**. For now, channels only receive tests that you send.
+**Operations → Notifications**. Channels receive what the [alert rules](#alerts) send, and tests.
 
 - **Email** goes through any SMTP server. A password is only sent encrypted, and has
   to be entered again if the server changes.
-- **Webhooks** receive JSON with `id`, `event`, `subject`, `text` and `sent_at`. To
+- **Webhooks** receive JSON with `id`, `event`, `subject`, `text` and `sent_at`, and for
+  alerts `incident` with `id`, `rule`, `subject`, `severity`, `state`, `value` and
+  `started_at`. The same `id` twice is the same notification. To
   verify one, compute the HMAC-SHA256 of `<X-Iris-Timestamp>.<body>` with the signing
   secret and compare it to `X-Iris-Signature` (`sha256=<hex>`). Reject old timestamps.
 - The mail server for email may be in a private network; a channel's test shows its
@@ -97,6 +99,45 @@ live, simulated or disabled, and why. Values for `mailbox`, `certificates` and
 - Webhooks must use HTTPS, are not redirected, and cannot reach private addresses.
   `webhook_allow_http` and `webhook_allow_private` relax the first and the last.
   Link-local addresses are always refused.
+
+## Alerts
+
+**Monitoring → Alerts** shows problems that Iris noticed, **Monitoring → Alert Rules** what
+it watches. A new installation has 13 rules. They record incidents at once, but
+**nobody is told until you choose a channel** in each rule.
+
+- An incident starts when the condition lasts as long as the rule says. It ends when the
+  condition was over for as long, at least 2 minutes. Each is notified once. If sending
+  fails, it is tried again for an hour; the incident shows this.
+- A reminder, if the rule has one, is sent until somebody acknowledges the incident.
+- A silence is for a rule, a name (such as a node), or both, for up to 30 days. Incidents
+  are recorded meanwhile. If the problem outlasts the silence, it is notified then. The
+  same applies to nodes in maintenance. The end of an incident is always sent to channels
+  that heard of its start.
+- An incident shows the configuration versions, deployments and maintenance from 24 hours
+  before it.
+- If Iris cannot tell, for example because statistics are late or a node does not report
+  its queues, nothing starts and nothing ends. The same applies to a rate if a provider now
+  gets fewer messages than the rule asks for, until it had too few for a day (complaints:
+  two days).
+- A rule has at most 20 incidents at the same time. Further problems follow when one ends.
+- If a notification cannot be sent, a test of the channel shows the reason.
+
+What the conditions mean:
+
+| Condition | Bad when |
+|---|---|
+| Worker stalled | a worker fails or does not report, while its node does |
+| Node not seen | Iris of a cluster node does not report for a minute, or its KumoMTA does not answer |
+| Configuration not taken | a node uses another configuration than the applied one; not during a rollout |
+| Bounces, deferrals | percent of messages in this hour and the one before, per provider or VMTA |
+| Complaints | percent of delivered messages in 24 hours |
+| Warm-up paused | Iris paused the [warm-up](./kumomta-config.md#warm-up-of-a-new-address) of a VMTA |
+| Blocklists | an address of a VMTA is on a list of `integrations.blocklists`; checked every 4 hours |
+| Suppressions rising | at least 50 new ones in an hour and more than 5 times the average of 7 days; manual ones and imports do not count |
+
+Alerts need the database and a leader. To hear when Iris itself is down, also watch
+`GET /health` and `GET /health/traffic` from outside.
 
 ## Retention
 
@@ -110,4 +151,10 @@ there; tables without a policy are kept for ever.
 - Compression needs the Community edition of TimescaleDB. Without it the run reports
   an error for compression, but still deletes.
 - The audit log is kept for at least 90 days, so that nobody can remove their traces.
+- `mail_events` holds receptions and failed attempts, if
+  [message details](./kumomta-config.md#message-details) are recorded. By default they
+  are compressed after 2 days and deleted after 30.
+- Searching compressed data by address is slower. With 10 million messages and 10 million
+  events, Message Search took 2 seconds for 30 days if everything older than 2 days was
+  compressed, and 5 to 8 seconds for 90 days. Without compression it took milliseconds.
 - Keep `mail_records` for at least a week: bounces are matched with them.

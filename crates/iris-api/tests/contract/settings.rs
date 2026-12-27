@@ -53,7 +53,7 @@ async fn every_setting_says_when_it_applies() {
     let (_, reply) = h.request("GET", URI, Some(&t), None).await;
     let applies = reply["applies"].as_object().expect("applies");
     for name in reply["data"].as_object().unwrap().keys() {
-        let want = if name == "bounce_domain" {
+        let want = if ["bounce_domain", "record_message_events"].contains(&name.as_str()) {
             "apply"
         } else {
             "live"
@@ -79,4 +79,35 @@ async fn a_change_is_audited_with_old_and_new_values() {
         .unwrap_or_else(|| panic!("no audit entry: {log}"));
     assert_eq!(entry["detail"]["old"]["soft_bounce_threshold"], 5);
     assert_eq!(entry["detail"]["new"]["soft_bounce_threshold"], 9);
+}
+
+/// Spec 012: clients that do not know the setting leave it as it is.
+#[tokio::test]
+async fn recording_message_events_changes_the_pending_configuration() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let revision = || async {
+        let (_, r) = h
+            .request("GET", "/api/v1/kumo-config/preview", Some(&t), None)
+            .await;
+        r["revision"].clone()
+    };
+    let before = revision().await;
+    let on = body("record_message_events", json!(true));
+    h.request("PUT", URI, Some(&t), Some(on)).await;
+    let (_, r) = h
+        .request(
+            "PUT",
+            URI,
+            Some(&t),
+            Some(body("soft_bounce_threshold", json!(9))),
+        )
+        .await;
+    assert_eq!(r["data"]["record_message_events"], true);
+    assert_ne!(revision().await, before);
+    let off = body("record_message_events", json!(false));
+    h.request("PUT", URI, Some(&t), Some(off)).await;
+    assert_eq!(revision().await, before);
 }

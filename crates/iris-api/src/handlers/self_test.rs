@@ -53,6 +53,9 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
         sending_domains.insert(d.domain.clone());
     }
     for domain in sending_domains {
+        targets.push(CheckTarget::Dmarc {
+            domain: domain.clone(),
+        });
         targets.push(CheckTarget::SendingDomain {
             domain,
             egress_ips: egress_ips.clone(),

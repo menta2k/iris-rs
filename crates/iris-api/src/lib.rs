@@ -28,7 +28,7 @@ pub use buffer::{BufferProbe, BufferStatus, ConfigKicker, StreamStatus};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
-pub use handlers::rbl::{AddressLookup, Blocklists, SystemDns};
+pub use iris_selftest::blocklist::{AddressLookup, Blocklists, SystemDns};
 pub use state::{AppState, Services};
 
 /// Build the application router. Domain route groups are layered on per story.
@@ -79,21 +79,41 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/warmup-schedules",
-            get(handlers::outbound::list_warmup).post(handlers::outbound::create_warmup),
+            get(handlers::warmup::list).post(handlers::warmup::create),
         )
+        .route("/warmup-schedules/plan", post(handlers::warmup::plan))
         .route(
             "/warmup-schedules/:id",
-            patch(handlers::outbound::update_warmup),
+            patch(handlers::warmup::update).delete(handlers::warmup::delete),
         )
-        .route(
-            "/warmup-schedules/:id/pause",
-            post(handlers::outbound::pause_warmup),
-        )
+        .route("/warmup-schedules/:id/start", post(handlers::warmup::start))
+        .route("/warmup-schedules/:id/pause", post(handlers::warmup::pause))
         .route(
             "/warmup-schedules/:id/resume",
-            post(handlers::outbound::resume_warmup),
+            post(handlers::warmup::resume),
         )
-        .route("/warmup/stats", get(handlers::outbound::warmup_stats))
+        .route(
+            "/warmup-schedules/:id/events",
+            get(handlers::warmup::events),
+        )
+        .route("/warmup/stats", get(handlers::warmup::stats))
+        // ---- Policy simulator (routing:*) ----
+        .route("/simulator/run", post(handlers::simulator::run))
+        .route(
+            "/simulator/tests",
+            get(handlers::simulator::list).post(handlers::simulator::create),
+        )
+        .route("/simulator/tests/run", post(handlers::simulator::run_tests))
+        .route(
+            "/simulator/tests/:id",
+            put(handlers::simulator::update).delete(handlers::simulator::delete),
+        )
+        .route("/sending-ips", get(handlers::sending_ips::list))
+        .route("/sending-ips/:vmta_id", get(handlers::sending_ips::get))
+        .route(
+            "/sending-ips/:vmta_id/check",
+            post(handlers::sending_ips::check),
+        )
         .route(
             "/blueprints",
             get(handlers::outbound::list_blueprints).post(handlers::outbound::create_blueprint),
@@ -119,6 +139,23 @@ pub fn build_router(state: AppState) -> Router {
         .route("/kumo-config/apply", post(handlers::kumo_config::apply))
         .route("/kumo-config/applied", get(handlers::kumo_config::applied))
         .route("/kumo-config/status", get(handlers::kumo_config::status))
+        .route("/kumo-config/diff", get(handlers::config_versions::diff))
+        .route(
+            "/kumo-config/versions",
+            get(handlers::config_versions::list),
+        )
+        .route(
+            "/kumo-config/versions/:version",
+            get(handlers::config_versions::get),
+        )
+        .route(
+            "/kumo-config/versions/:version/restore-plan",
+            get(handlers::config_versions::restore_plan),
+        )
+        .route(
+            "/kumo-config/versions/:version/restore",
+            post(handlers::config_versions::restore),
+        )
         .route(
             "/service-control",
             post(handlers::kumo_config::service_control),
@@ -130,6 +167,16 @@ pub fn build_router(state: AppState) -> Router {
             "/mail-records/:id/next-attempt",
             get(handlers::observe::next_attempt),
         )
+        .route("/analytics/providers", get(handlers::analytics::providers))
+        .route("/analytics/sources", get(handlers::analytics::sources))
+        .route("/analytics/timeline", get(handlers::analytics::timeline))
+        .route("/analytics/reasons", get(handlers::analytics::reasons))
+        .route("/messages", get(handlers::messages::search))
+        .route(
+            "/messages/storage-estimate",
+            get(handlers::messages::storage_estimate),
+        )
+        .route("/messages/:id", get(handlers::messages::timeline))
         .route("/workers", get(handlers::workers::list))
         .route("/worker-errors", get(handlers::observe::list_worker_errors))
         // ---- Deliverability (US4) ----
@@ -143,24 +190,75 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/suppressions",
-            get(handlers::deliverability::list_suppressions)
-                .post(handlers::deliverability::create_suppression),
+            get(handlers::suppressions::list).post(handlers::suppressions::create),
         )
+        .route("/suppressions/lookup", get(handlers::suppressions::lookup))
+        .route(
+            "/suppressions/import",
+            post(handlers::suppressions::import).layer(DefaultBodyLimit::max(
+                handlers::suppressions::MAX_IMPORT_BYTES,
+            )),
+        )
+        .route("/suppressions/export", get(handlers::suppressions::export))
         .route(
             "/suppressions/:id",
-            axum::routing::delete(handlers::deliverability::delete_suppression),
+            axum::routing::delete(handlers::suppressions::delete),
         )
         .route(
             "/tls-policies",
             get(handlers::deliverability::list_tls).post(handlers::deliverability::upsert_tls),
         )
         .route(
-            "/bounce-rules",
-            get(handlers::deliverability::list_bounce_rules),
+            "/dkim-domains/:id/rotation",
+            post(handlers::domains::start).delete(handlers::domains::end),
         )
         .route(
-            "/bounce-rules/reset",
-            post(handlers::deliverability::reset_bounce_rules),
+            "/dkim-domains/:id/rotation/switch",
+            post(handlers::domains::switch),
+        )
+        .route("/domains/health", get(handlers::domains::health))
+        .route("/domains/:domain/check", post(handlers::domains::check))
+        .route(
+            "/domains/:domain/health/changes",
+            get(handlers::domains::changes),
+        )
+        .route("/alerts/kinds", get(handlers::alerts::kinds))
+        .route("/alerts/summary", get(handlers::alerts::summary))
+        .route(
+            "/alerts/rules",
+            get(handlers::alerts::list_rules).post(handlers::alerts::create_rule),
+        )
+        .route(
+            "/alerts/rules/:id",
+            patch(handlers::alerts::update_rule).delete(handlers::alerts::delete_rule),
+        )
+        .route("/alerts/incidents", get(handlers::alerts::list_incidents))
+        .route("/alerts/incidents/:id", get(handlers::alerts::get_incident))
+        .route(
+            "/alerts/incidents/:id/acknowledge",
+            post(handlers::alerts::acknowledge),
+        )
+        .route(
+            "/alerts/incidents/:id/notes",
+            post(handlers::alerts::add_note),
+        )
+        .route(
+            "/alerts/silences",
+            get(handlers::alerts::list_silences).post(handlers::alerts::create_silence),
+        )
+        .route(
+            "/alerts/silences/:id",
+            axum::routing::delete(handlers::alerts::end_silence),
+        )
+        .route(
+            "/bounce-rules",
+            get(handlers::bounce_rules::list).post(handlers::bounce_rules::create),
+        )
+        .route("/bounce-rules/order", put(handlers::bounce_rules::reorder))
+        .route("/bounce-rules/test", post(handlers::bounce_rules::test))
+        .route(
+            "/bounce-rules/:id",
+            patch(handlers::bounce_rules::update).delete(handlers::bounce_rules::delete),
         )
         .route("/bounces", get(handlers::deliverability::list_bounces))
         .route("/dsn-messages", get(handlers::deliverability::list_dsn))
@@ -243,8 +341,13 @@ pub fn build_router(state: AppState) -> Router {
             "/dashboard/stats",
             get(handlers::operations::dashboard_stats),
         )
-        .route("/queues", get(handlers::operations::list_queues))
-        .route("/queues/action", post(handlers::operations::queue_action))
+        .route("/queues", get(handlers::queues::list))
+        .route("/queues/action", post(handlers::queues::action))
+        .route(
+            "/queues/nodes/:node_id",
+            axum::routing::delete(handlers::queues::forget_node),
+        )
+        .route("/queues/:name/errors", get(handlers::queues::errors))
         .route(
             "/service/restart",
             post(handlers::kumo_config::restart_service),
@@ -383,12 +486,29 @@ pub fn build_router(state: AppState) -> Router {
             "/cluster/nodes/:node_id/proxy",
             put(handlers::cluster::set_node_proxy),
         )
+        .route(
+            "/cluster/nodes/:node_id/maintenance",
+            put(handlers::maintenance::set_maintenance),
+        )
+        .route(
+            "/cluster/deployments",
+            get(handlers::maintenance::list_deployments),
+        )
+        .route(
+            "/cluster/deployments/current",
+            get(handlers::maintenance::current_deployment),
+        )
+        .route(
+            "/cluster/deployments/:id/:action",
+            post(handlers::maintenance::resolve_deployment),
+        )
         .route("/metrics", get(handlers::cluster::metrics))
         // ---- Live events ----
         .route("/events/stream", get(routes::sse_stream));
 
     let app = Router::new()
         .route("/health", get(routes::health))
+        .route("/health/traffic", get(handlers::maintenance::traffic))
         .route("/openapi.json", get(routes::openapi_json))
         .nest("/api/v1", api);
 

@@ -59,9 +59,12 @@ describe('Notifications page', () => {
     await press(page, 'Edit')
     await page.find('form').trigger('submit')
     await flushPromises()
-    const [, options] = vi
-      .mocked(apiFetch)
-      .mock.calls.find(([path]) => path === '/notification-channels/n1')!
+    const [, options] = await vi.waitFor(() => {
+      const { calls } = vi.mocked(apiFetch).mock
+      const call = calls.find(([path]) => path === '/notification-channels/n1')
+      if (!call) throw new Error('not saved yet')
+      return call
+    })
     expect(options?.method).toBe('PUT')
     expect(options?.body).toEqual({
       name: 'ops', kind: 'email', target: 'ops@example.com', enabled: true, config: MAIL.config,

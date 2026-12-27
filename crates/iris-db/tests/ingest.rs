@@ -31,7 +31,7 @@ fn bounce(id: &str, recipient: &str) -> NewMailRecord {
         response: Some("550 5.1.1 user unknown".into()),
         next_attempt: None,
         occurred_at: chrono::Utc::now(),
-        size_bytes: None,
+        ..Default::default()
     }
 }
 

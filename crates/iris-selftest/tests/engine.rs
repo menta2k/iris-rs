@@ -35,6 +35,9 @@ fn targets() -> Vec<CheckTarget> {
             domain: "example.com".into(),
             egress_ips: vec!["203.0.113.11".into()],
         },
+        CheckTarget::Dmarc {
+            domain: "example.com".into(),
+        },
         CheckTarget::TlsEndpoint {
             kind: TlsEndpointKind::ListenerCert,
             hostname: "smtp.example.com".into(),
@@ -52,6 +55,7 @@ fn healthy_dns() -> FakeDns {
         .mx("mta1.example.com", &["mx.example.com."])
         .txt("default._domainkey.example.com", &["v=DKIM1; p=ABCDEF"])
         .txt("example.com", &["v=spf1 ip4:203.0.113.11 -all"])
+        .txt("_dmarc.example.com", &["v=DMARC1; p=reject"])
 }
 
 #[tokio::test]
@@ -68,6 +72,7 @@ async fn full_report_is_healthy_and_has_all_categories() {
         CheckCategory::Dns,
         CheckCategory::Dkim,
         CheckCategory::Spf,
+        CheckCategory::Dmarc,
         CheckCategory::Tls,
     ] {
         let g = report.groups.iter().find(|g| g.category == cat).unwrap();

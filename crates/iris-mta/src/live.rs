@@ -17,7 +17,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iris_core::{DomainError, DomainResult, RenderedPolicy};
+use reqwest::{Method, StatusCode};
+use serde::Serialize;
 
+use crate::admin::{
+    encode, ActiveSuspension, IdBody, InspectReply, QueueSample, RebindRequest, SuspendEntry,
+    TimedRequest,
+};
 use crate::{ApplyOutcome, MtaAdapter, MtaCommand, QueueInfo};
 
 /// Timeout for a hook invocation (HTTP POST or shell command).
@@ -28,10 +34,12 @@ const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
 /// template), so this is where `/metrics` and the admin API live by default.
 const DEFAULT_ADMIN_URL: &str = "http://localhost:8000";
 
-/// Reason recorded on an operator-initiated suspend (kumod requires one).
-const SUSPEND_REASON: &str = "suspended via iris";
-/// Reason recorded on an operator-initiated bounce (kumod requires one).
-const BOUNCE_REASON: &str = "bounced via iris";
+const LIVENESS: &str = "/api/check-liveness/v1";
+const ADMIN_TIMEOUT: Duration = Duration::from_secs(5);
+const SUSPEND: &str = "/api/admin/suspend/v1";
+const BOUNCE: &str = "/api/admin/bounce/v1";
+const REBIND: &str = "/api/admin/rebind/v1";
+const INSPECT: &str = "/api/admin/inspect-sched-q/v1";
 
 /// A single reload/restart hook: prefer the URL when set, else the shell command.
 #[derive(Debug, Clone, Default)]
@@ -163,131 +171,94 @@ impl LiveKumoMta {
         format!("{}{}", self.admin_url.trim_end_matches('/'), path)
     }
 
-    /// Suspend a scheduled queue via `POST /api/admin/suspend/v1`. Refuses a
-    /// queue name that carries no matcher (which kumod would apply to every
-    /// queue). Returns kumod's suspension id so the operator can see it.
-    async fn suspend_queue(&self, name: &str) -> DomainResult<String> {
-        let m = crate::admin::parse_queue_match(name);
-        if m.is_broad() {
-            return Err(DomainError::validation(format!(
-                "refusing to suspend from queue selector {name:?}: it matches no specific queue and would suspend all mail"
-            )));
-        }
-        let url = self.admin_endpoint("/api/admin/suspend/v1");
-        let body = crate::admin::SuspendRequest::for_queue(&m, SUSPEND_REASON);
-        let resp = self
+    /// Call the administration interface. `None` for 404.
+    async fn admin(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&impl Serialize>,
+    ) -> DomainResult<Option<reqwest::Response>> {
+        let what = path.split('?').next().unwrap_or(path);
+        let request = self
             .http
-            .post(&url)
-            .json(&body)
+            .request(method, self.admin_endpoint(path))
+            .timeout(ADMIN_TIMEOUT);
+        let request = match body {
+            Some(body) => request.json(body),
+            None => request,
+        };
+        let response = request
             .send()
             .await
-            .map_err(|e| DomainError::dependency(format!("suspend POST: {e}")))?;
-        let code = resp.status();
-        if !code.is_success() {
+            .map_err(|e| DomainError::dependency(format!("KumoMTA {what}: {e}")))?;
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            let text: String = text.trim().chars().take(200).collect();
             return Err(DomainError::dependency(format!(
-                "suspend HTTP {}",
-                code.as_u16()
+                "KumoMTA {what}: HTTP {} {text}",
+                status.as_u16()
             )));
         }
-        let id: crate::admin::IdBody = resp
-            .json()
-            .await
-            .map_err(|e| DomainError::dependency(format!("suspend response: {e}")))?;
-        tracing::info!(queue = name, id = %id.id, "suspended scheduled queue");
-        Ok(format!("suspended {name} (kumod suspension id {})", id.id))
+        Ok(Some(response))
     }
 
-    /// Resume a scheduled queue by cancelling every suspension that targets it:
-    /// list suspensions (`GET`), select the matching ones, and `DELETE` each by
-    /// id. A 404 on delete (already expired) counts as resumed.
-    async fn resume_queue(&self, name: &str) -> DomainResult<String> {
-        let m = crate::admin::parse_queue_match(name);
-        let url = self.admin_endpoint("/api/admin/suspend/v1");
+    async fn metrics(&self) -> DomainResult<String> {
+        let url = format!("{}/metrics", self.admin_url.trim_end_matches('/'));
         let resp = self
             .http
             .get(&url)
+            .timeout(ADMIN_TIMEOUT)
             .send()
             .await
-            .map_err(|e| DomainError::dependency(format!("suspend list GET: {e}")))?;
+            .map_err(|e| DomainError::dependency(format!("kumod metrics GET: {e}")))?;
         let code = resp.status();
         if !code.is_success() {
             return Err(DomainError::dependency(format!(
-                "suspend list HTTP {}",
+                "kumod metrics HTTP {}",
                 code.as_u16()
             )));
         }
-        let value: serde_json::Value = resp
-            .json()
+        resp.text()
             .await
-            .map_err(|e| DomainError::dependency(format!("suspend list response: {e}")))?;
-        let ids: Vec<String> = crate::admin::extract_suspend_entries(value)
-            .into_iter()
-            .filter(|e| e.matches(&m))
-            .map(|e| e.id)
-            .collect();
-        if ids.is_empty() {
-            return Ok(format!("no active suspension found for {name}"));
-        }
-        let mut cancelled = 0usize;
-        for id in &ids {
-            let del = self
-                .http
-                .delete(&url)
-                .json(&crate::admin::IdBody { id: id.clone() })
-                .send()
-                .await
-                .map_err(|e| DomainError::dependency(format!("resume DELETE: {e}")))?;
-            let st = del.status();
-            if st.is_success() || st.as_u16() == 404 {
-                cancelled += 1; // 404 = suspension already gone, so effectively resumed
-            } else {
-                return Err(DomainError::dependency(format!(
-                    "resume HTTP {}",
-                    st.as_u16()
-                )));
-            }
-        }
-        tracing::info!(queue = name, cancelled, "resumed scheduled queue");
-        Ok(format!(
-            "resumed {name} (cancelled {cancelled} suspension(s))"
-        ))
+            .map_err(|e| DomainError::dependency(format!("kumod metrics body: {e}")))
     }
 
-    /// Bounce a scheduled queue via `POST /api/admin/bounce/v1`. Refuses an
-    /// empty selector (which would bounce all mail). kumod bounces
-    /// asynchronously, so the returned id — not a count — is the receipt.
-    async fn bounce_queue(&self, name: &str) -> DomainResult<String> {
-        let m = crate::admin::parse_queue_match(name);
-        if m.is_broad() {
-            return Err(DomainError::validation(format!(
-                "refusing to bounce from queue selector {name:?}: it matches no specific queue and would bounce all mail"
+    async fn post(&self, path: &str, body: &impl Serialize) -> DomainResult<()> {
+        self.admin(Method::POST, path, Some(body))
+            .await?
+            .map(|_| ())
+            .ok_or_else(|| DomainError::dependency(format!("KumoMTA {path}: HTTP 404")))
+    }
+
+    async fn cancel(&self, id: &str) -> DomainResult<()> {
+        // 404: it is over already.
+        self.admin(Method::DELETE, SUSPEND, Some(&IdBody { id }))
+            .await
+            .map(|_| ())
+    }
+
+    async fn resume_queue(&self, queue: &str) -> DomainResult<String> {
+        let active = self.suspensions().await?;
+        let (exact, others): (Vec<_>, Vec<_>) = active.iter().partition(|s| s.is_for(queue));
+        for suspension in &exact {
+            self.cancel(&suspension.id).await?;
+        }
+        if let Some(wider) = others.iter().find(|s| s.covers(queue)) {
+            return Err(DomainError::conflict(format!(
+                "a suspension made outside Iris, for more than this queue, still holds it; to \
+                 end it, run on this node: kcli suspend-cancel --id {}",
+                wider.id
             )));
         }
-        let url = self.admin_endpoint("/api/admin/bounce/v1");
-        let body = crate::admin::BounceRequest::for_queue(&m, BOUNCE_REASON);
-        let resp = self
-            .http
-            .post(&url)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| DomainError::dependency(format!("bounce POST: {e}")))?;
-        let code = resp.status();
-        if !code.is_success() {
-            return Err(DomainError::dependency(format!(
-                "bounce HTTP {}",
-                code.as_u16()
-            )));
-        }
-        let id: crate::admin::IdBody = resp
-            .json()
-            .await
-            .map_err(|e| DomainError::dependency(format!("bounce response: {e}")))?;
-        tracing::info!(queue = name, id = %id.id, "bounced scheduled queue");
-        Ok(format!(
-            "bounce requested for {name} (kumod bounce id {}); bounces run asynchronously",
-            id.id
-        ))
+        Ok(if exact.is_empty() {
+            "is not suspended".into()
+        } else {
+            "resumed".into()
+        })
     }
 }
 
@@ -342,34 +313,69 @@ impl MtaAdapter for LiveKumoMta {
     /// as a dependency failure rather than a silently empty list (so an
     /// unreachable kumod is visible, not mistaken for "no queued mail").
     async fn list_queues(&self) -> DomainResult<Vec<QueueInfo>> {
-        let url = format!("{}/metrics", self.admin_url.trim_end_matches('/'));
-        let resp = self
-            .http
-            .get(&url)
-            .send()
+        Ok(crate::metrics::parse_scheduled_queues(
+            &self.metrics().await?,
+        ))
+    }
+
+    async fn message_count(&self) -> DomainResult<u64> {
+        crate::metrics::parse_message_count(&self.metrics().await?)
+            .ok_or_else(|| DomainError::dependency("kumod metrics: no message_count"))
+    }
+
+    /// KumoMTA also answers this with an error if its policy cannot be loaded.
+    async fn check(&self) -> DomainResult<()> {
+        self.admin(Method::GET, LIVENESS, None::<&()>)
+            .await?
+            .map(|_| ())
+            .ok_or_else(|| DomainError::dependency(format!("KumoMTA {LIVENESS}: HTTP 404")))
+    }
+
+    async fn inspect_queue(&self, queue: &str, limit: u32) -> DomainResult<Option<QueueSample>> {
+        let path = format!("{INSPECT}?queue_name={}&limit={limit}", encode(queue));
+        let Some(reply) = self.admin(Method::GET, &path, None::<&()>).await? else {
+            return Ok(None);
+        };
+        let reply: InspectReply = reply
+            .json()
             .await
-            .map_err(|e| DomainError::dependency(format!("kumod metrics GET: {e}")))?;
-        let code = resp.status();
-        if !code.is_success() {
-            return Err(DomainError::dependency(format!(
-                "kumod metrics HTTP {}",
-                code.as_u16()
-            )));
-        }
-        let body = resp
-            .text()
+            .map_err(|e| DomainError::dependency(format!("KumoMTA {INSPECT}: {e}")))?;
+        Ok(Some(reply.into()))
+    }
+
+    async fn suspensions(&self) -> DomainResult<Vec<ActiveSuspension>> {
+        let Some(reply) = self.admin(Method::GET, SUSPEND, None::<&()>).await? else {
+            return Ok(vec![]);
+        };
+        let entries: Vec<SuspendEntry> = reply
+            .json()
             .await
-            .map_err(|e| DomainError::dependency(format!("kumod metrics body: {e}")))?;
-        Ok(crate::metrics::parse_scheduled_queues(&body))
+            .map_err(|e| DomainError::dependency(format!("KumoMTA {SUSPEND}: {e}")))?;
+        Ok(entries.into_iter().map(Into::into).collect())
     }
 
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
         match command {
             MtaCommand::ReloadService => self.control(&self.reload, "reload").await,
             MtaCommand::RestartService => self.control(&self.restart, "restart").await,
-            MtaCommand::SuspendQueue(name) => self.suspend_queue(&name).await,
-            MtaCommand::ResumeQueue(name) => self.resume_queue(&name).await,
-            MtaCommand::BounceQueue(name) => self.bounce_queue(&name).await,
+            MtaCommand::SuspendQueue { queue, id, secs } => {
+                let body = TimedRequest::suspend(&queue, id, secs)?;
+                self.post(SUSPEND, &body).await.map(|()| "suspended".into())
+            }
+            MtaCommand::CancelSuspension(id) => self.cancel(&id).await.map(|()| "cancelled".into()),
+            MtaCommand::ResumeQueue(queue) => self.resume_queue(&queue).await,
+            MtaCommand::BounceQueue(queue) => {
+                let body = TimedRequest::bounce(&queue)?;
+                self.post(BOUNCE, &body)
+                    .await
+                    .map(|()| "waiting messages are being bounced".into())
+            }
+            MtaCommand::RetryQueue(queue) => {
+                let body = RebindRequest::retry(&queue)?;
+                self.post(REBIND, &body)
+                    .await
+                    .map(|()| "waiting messages are being retried".into())
+            }
         }
     }
 }

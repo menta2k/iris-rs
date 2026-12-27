@@ -13,11 +13,13 @@ workspace = true
 embed-ui = ["dep:rust-embed"]
 
 [dependencies]
+chrono = { workspace = true }
 iris-core = { workspace = true }
 iris-selftest = { workspace = true }
 iris-cluster = { workspace = true }
 iris-auth = { workspace = true }
 iris-policy = { workspace = true }
+iris-simulator = { workspace = true }
 iris-secrets = { workspace = true }
 iris-monitoring = { workspace = true }
 iris-acme = { workspace = true }
@@ -44,7 +46,6 @@ rust-embed = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true }
 iris-notify = { workspace = true }
 tokio = { workspace = true }
-chrono = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 iris-auth = { workspace = true }
 iris-db = { workspace = true }

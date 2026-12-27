@@ -241,6 +241,7 @@ async fn send_test(svc: &Services, channel: &NotificationChannel) -> DomainResul
             "This is a test of the notification channel {}. No action is needed.\r\n",
             channel.name
         ),
+        ..Notification::default()
     };
     svc.notifier.send(&destination, &test).await
 }

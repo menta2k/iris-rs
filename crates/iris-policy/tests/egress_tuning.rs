@@ -37,7 +37,7 @@ fn shaping_automation_owns_path_config_when_enabled() {
         r.content
     );
     assert!(
-        r.content.contains("iris_shaper:setup_publish()"),
+        r.content.find("local iris_shaper") < r.content.find("iris_shaper:setup_publish()"),
         "init publish:\n{}",
         r.content
     );

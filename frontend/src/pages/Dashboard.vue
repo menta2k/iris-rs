@@ -2,8 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../services/http'
 import { useAuthStore } from '../stores/auth'
+import { fetchQueues } from '../services/queues'
 import PageHeader from '../components/PageHeader.vue'
 import DashboardStats from '../components/DashboardStats.vue'
+import TopProviders from '../components/TopProviders.vue'
 
 interface Summary {
   total_messages: number
@@ -11,6 +13,8 @@ interface Summary {
   suppressions: number
   probes: number
   workers_healthy: boolean
+  /** Set while older mail is still being counted. */
+  counted_from?: string | null
 }
 
 interface ClusterNode {
@@ -29,18 +33,12 @@ interface ClusterStatus {
   published_epoch?: number
 }
 
-interface QueueInfo {
-  name: string
-  messages: number
-  status: string
-}
-
 const auth = useAuthStore()
 const summary = ref<Summary | null>(null)
 const cluster = ref<ClusterStatus | null>(null)
 /** Total messages across all MTA queues; null while unknown/unavailable. */
 const queued = ref<number | null>(null)
-const activeQueues = ref(0)
+const queueCount = ref(0)
 const error = ref('')
 
 onMounted(async () => {
@@ -50,13 +48,13 @@ onMounted(async () => {
   } catch (e: unknown) {
     error.value = e instanceof ApiError ? e.message : 'Failed to load dashboard'
   }
-  // Queue depth is best-effort: needs queue:read and a reachable MTA. Hide the
+  // Queue depth is best-effort: needs queue:read and a node that has reported. Hide the
   // tile rather than fail the dashboard when either is missing.
   if (auth.can('queue:read')) {
     try {
-      const reply = await apiFetch<{ data: QueueInfo[] }>('/queues')
-      queued.value = reply.data.reduce((sum, q) => sum + q.messages, 0)
-      activeQueues.value = reply.data.filter((q) => q.status === 'active').length
+      const { meta } = await fetchQueues({ page: 1, pageSize: 1 })
+      if (meta.nodes.length) queued.value = meta.messages
+      queueCount.value = meta.total
     } catch {
       queued.value = null
     }
@@ -81,7 +79,7 @@ const configDrift = computed(
   () => totalConfigNodes.value > 0 && inSyncNodes.value < totalConfigNodes.value,
 )
 
-const tiles: { key: Exclude<keyof Summary, 'workers_healthy'>; label: string; glyph: string; tone: string }[] = [
+const tiles: { key: Exclude<keyof Summary, 'workers_healthy' | 'counted_from'>; label: string; glyph: string; tone: string }[] = [
   { key: 'total_messages', label: 'Messages', glyph: '✉', tone: 'primary' },
   { key: 'bounces', label: 'Bounces', glyph: '↩', tone: 'danger' },
   { key: 'suppressions', label: 'Suppressions', glyph: '⊘', tone: 'warn' },
@@ -103,7 +101,7 @@ const allShortcuts: Shortcut[] = [
   { glyph: '✓', title: 'Deliverability', desc: 'DKIM, suppressions and domain readiness', to: '/domain-safety/dkim', permission: 'dkim:read' },
   { glyph: '⤵', title: 'Inbound Routes', desc: 'Maildir, forward and webhook routing', to: '/inbound/routes', permission: 'webhook:read' },
   { glyph: '◎', title: 'Inbox Monitoring', desc: 'Seed accounts and placement probes', to: '/monitoring/accounts', permission: 'monitoring:read' },
-  { glyph: '⚡', title: 'Operations', desc: 'Global settings, queues and tools', to: '/operations/console', permission: 'settings:read' },
+  { glyph: '⚡', title: 'Operations', desc: 'Global settings and tools', to: '/operations/console', permission: 'settings:read' },
   { glyph: '◆', title: 'Users & Access', desc: 'Accounts, roles and the audit log', to: '/security/users', permission: 'user:read' },
 ]
 
@@ -134,18 +132,23 @@ const shortcuts = computed(() =>
         </div>
         <span class="avatar" :class="`tone-${t.tone}`">{{ t.glyph }}</span>
       </div>
-      <router-link v-if="queued !== null" to="/operations/console" class="tile card queue-tile">
+      <router-link v-if="queued !== null" to="/operations/queues" class="tile card queue-tile">
         <div class="tile-text">
           <span class="label">Queued now</span>
           <span class="value">{{ queued.toLocaleString() }}</span>
-          <span class="sub">{{ activeQueues }} active queue{{ activeQueues === 1 ? '' : 's' }}</span>
+          <span class="sub">in {{ queueCount.toLocaleString() }} queue{{ queueCount === 1 ? '' : 's' }}</span>
         </div>
         <span class="avatar tone-success">⧗</span>
       </router-link>
     </div>
     <p v-else-if="!error" class="loading">Loading summary…</p>
+    <p v-if="summary?.counted_from" class="loading" role="status">
+      Older mail is still being counted. The numbers are complete since
+      {{ new Date(summary.counted_from).toLocaleString() }}.
+    </p>
 
     <h3 class="section-title">Statistics</h3>
+    <TopProviders />
     <DashboardStats />
 
     <template v-if="cluster">
@@ -235,7 +238,8 @@ const shortcuts = computed(() =>
   font-weight: 500;
 }
 .value {
-  font-size: 1.75rem;
+  /* Millions still fit beside the icon. */
+  font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.1;

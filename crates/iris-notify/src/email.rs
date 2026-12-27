@@ -89,7 +89,9 @@ pub(crate) async fn send(
     notification: &Notification,
 ) -> DomainResult<String> {
     let config = check(to)?;
+    let id = notification.id.map(|id| format!("<{id}@iris.invalid>"));
     let message = Message::builder()
+        .message_id(id)
         .from(address("from", &config.from)?)
         .to(address("target", &to.target)?)
         .subject(&notification.subject)

@@ -14,7 +14,7 @@ Use the existing publish checksum as a revision that Apply must match, save each
 
 **Primary Dependencies**: existing stack. New: `similar` (text diff).
 
-**Storage**: PostgreSQL, migration `0025`.
+**Storage**: PostgreSQL, migration `0026`.
 
 **Testing**: `cargo test` with real Postgres; property tests for diff and restore; Vitest.
 
@@ -55,7 +55,7 @@ specs/011-config-history/
 ### Source Code (repository root)
 
 ```text
-crates/iris-db/migrations/0025_config_history.sql
+crates/iris-db/migrations/0026_config_history.sql
 crates/iris-db/src/repo/{config_versions,config_restore}.rs   # new
 crates/iris-policy/src/{diff,restore_plan,node_identity}.rs   # new
 crates/iris-policy/src/{apply,snapshot}.rs

@@ -5,12 +5,22 @@
 
 pub mod apply;
 pub mod checksum;
+pub mod diff;
+pub mod history;
 pub mod lint;
+pub mod node_identity;
 pub mod render;
+pub mod restore_plan;
 pub mod snapshot;
 
-pub use apply::{PolicyService, PolicyStatus, PublishOutcome};
+pub use apply::{ApplyRequest, Pending, PolicyService, PolicyStatus, Preview, PublishOutcome};
 pub use checksum::{checksums, init_block, publish_checksum, sha256_hex};
+pub use diff::{diff, policy_diff, summary, Change, Difference, Entity, FieldChange};
+pub use history::{Comparison, Side, SimulatedPolicy, Target};
 pub use lint::lint;
+pub use node_identity::{
+    decode_snapshot, has_node_scope, node_effects, node_identity, peer_proxies, NodeEffect,
+};
 pub use render::{render, render_for_node};
+pub use restore_plan::{plan_restore, touched, EntryRef, Obstacle, RestorePlan};
 pub use snapshot::assemble;

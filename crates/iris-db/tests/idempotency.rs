@@ -36,7 +36,7 @@ fn mail(kumo_id: &str) -> NewMailRecord {
         response: None,
         next_attempt: None,
         occurred_at: chrono::Utc::now(),
-        size_bytes: None,
+        ..Default::default()
     }
 }
 

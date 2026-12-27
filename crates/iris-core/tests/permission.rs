@@ -64,6 +64,8 @@ fn parse_round_trip_for_every_permission() {
         Permission::ClusterRead,
         Permission::ClusterWrite,
         Permission::ToolsRead,
+        Permission::AlertsRead,
+        Permission::AlertsWrite,
         Permission::All,
     ];
     for p in all {

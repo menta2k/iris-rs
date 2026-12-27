@@ -58,12 +58,15 @@ pub(super) async fn insert_mail<'e>(
          INSERT INTO mail_records
             (occurred_at, kumo_id, type, recipient, sender, from_header, domain,
              mailclass, classification, egress_source, diagnostic, response, next_attempt,
-             size_bytes)
-         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
+             size_bytes, attempt, peer, queue, node, provider)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$16,$17,$18,$19,$20
          WHERE mail_record_is_new($2, $1)
          RETURNING 1),
          cleared AS (
          DELETE FROM soft_bounce_counters
+         WHERE address = lower($15) AND last_at <= $1 AND EXISTS (SELECT 1 FROM added)),
+         cleared_rules AS (
+         DELETE FROM bounce_rule_counters
          WHERE address = lower($15) AND last_at <= $1 AND EXISTS (SELECT 1 FROM added))
          SELECT EXISTS (SELECT 1 FROM added)",
     )
@@ -82,6 +85,11 @@ pub(super) async fn insert_mail<'e>(
     .bind(rec.next_attempt)
     .bind(rec.size_bytes)
     .bind(delivered)
+    .bind(rec.attempt)
+    .bind(&rec.peer)
+    .bind(&rec.queue)
+    .bind(&rec.node)
+    .bind(&rec.provider)
     .fetch_one(db)
     .await
     .map_err(map_sqlx)?;

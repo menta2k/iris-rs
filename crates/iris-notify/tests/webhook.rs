@@ -64,6 +64,7 @@ fn test() -> Notification {
         event: "test".into(),
         subject: "Hello".into(),
         text: "It works".into(),
+        ..Notification::default()
     }
 }
 
@@ -83,6 +84,21 @@ async fn the_receiver_can_verify_the_sender() {
     assert_eq!(
         (&body["event"], &body["text"]),
         (&json!("test"), &json!("It works"))
+    );
+    assert!(body["id"].is_string() && body.get("incident").is_none());
+
+    let id = uuid::Uuid::from_u128(7);
+    let notification = Notification {
+        id: Some(id),
+        incident: Some(json!({ "id": 3 })),
+        ..test()
+    };
+    let target = to(&format!("{url}/ok"));
+    local().send(&target, &notification).await.unwrap();
+    let body: Value = serde_json::from_str(&seen.lock().unwrap().remove(0).1).unwrap();
+    assert_eq!(
+        (&body["id"], &body["incident"]["id"]),
+        (&json!(id), &json!(3))
     );
 }
 

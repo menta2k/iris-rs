@@ -1,7 +1,7 @@
 //! Retention endpoints (spec 010 US5).
 
 use axum::http::StatusCode;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::support::Harness;
 
@@ -32,12 +32,16 @@ async fn runs_after_it_is_confirmed() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, body) = h.request("POST", &run, Some(&t), None).await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body["data"][0]["dropped"], 1, "{body}");
+    let dropped = |list: &Value| {
+        let mut all = list.as_array().unwrap().iter();
+        all.find(|r| r["table"] == "mail_records").unwrap()["dropped"].clone()
+    };
+    assert_eq!(dropped(&body["data"]), 1, "{body}");
 
     let state = format!("{PATH}/state");
     let (_, body) = h.request("GET", &state, Some(&t), None).await;
     assert!(body["data"]["confirmed_at"].is_string() && body["data"]["last_run_at"].is_string());
-    assert_eq!(body["data"]["last_result"][0]["table"], "mail_records");
+    assert_eq!(dropped(&body["data"]["last_result"]), 1);
 }
 
 #[tokio::test]

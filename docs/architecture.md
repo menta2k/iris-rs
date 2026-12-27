@@ -16,6 +16,7 @@ TimescaleDB to power the logs/bounces/feedback/DMARC/dashboard views.
 | `iris-db` | sqlx repositories + migrations (Postgres/TimescaleDB) |
 | `iris-redis` | Streams consumer groups + suppression cache |
 | `iris-policy` | Typed snapshot → minijinja Lua render + full_moon lint + dual checksums |
+| `iris-simulator` | Runs a generated policy for a described message in a Lua sandbox |
 | `iris-mta` | kumod adapter (`MtaAdapter`) + stub |
 | `iris-rspamd` | rspamd client + stub |
 | `iris-acme` | Certificate issuance/renewal (`CertificateManager`) + stub |
@@ -42,8 +43,8 @@ A full-checksum change reloads; an init-block change restarts.
 ## Workers
 
 Supervised, restart-on-panic loops: log-stream, dsn, dmarc, rspamd-ingest,
-service-control, acme-renewer, monitoring, and periodic maintenance
-(retention/sysmon/warmup/classification). Each ingestor is a pure, unit-tested
+service-control, acme-renewer, monitoring, alerts (check, send), sending addresses (blocklists and
+DNS, warm-up), and periodic maintenance (retention/sysmon/classification). Each ingestor is a pure, unit-tested
 unit wrapped by a stream loop.
 
 ## Stub mode

@@ -7,12 +7,14 @@
 //!
 //! See specs/006-tools-self-test/ for the spec, data model, and contract.
 
+pub mod blocklist;
 pub mod dkim;
 pub mod dns;
 pub mod engine;
 pub mod live;
 pub mod probe;
 pub mod report;
+pub mod spf;
 pub mod target;
 pub mod tls;
 

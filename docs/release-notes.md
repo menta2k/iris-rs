@@ -1,5 +1,175 @@
 # Release notes
 
+## Unreleased: policy simulator (spec 019)
+
+- **Tools → Policy Simulator** shows what KumoMTA would do with a message, and why: accepted
+  or refused, inbound route, queue, VMTA group and addresses. It runs the generated policy
+  itself, and compares the active configuration with the one that is not applied yet. Nothing
+  is sent. See [kumomta-config.md](./kumomta-config.md#policy-simulator).
+- **Messages can be saved as tests.** **KumoMTA Config** runs them, lists those with another
+  result than expected, and asks before it applies such a configuration.
+- **Forwarded mail uses the VMTA group of its routing rule.** Rules had no effect on inbound
+  routes of the type "forward". If a rule matches such mail, check that the addresses of its
+  group can reach the destination. The queue is then named `group@iris_route_N` instead of
+  `iris_route_N`: suspend it again under the new name if it was suspended.
+- The generated policy looks a little different, so the configuration is shown as not applied
+  after the update, without a changed entry. Apply it once.
+
+## Unreleased: IP reputation and warm-up (spec 016)
+
+**What changes for existing installations**
+
+- **Warm-up schedules now have an effect.** Until now they were stored but never limited
+  anything. Existing ones become drafts without a plan, so nothing changes until you give them
+  a plan and start them.
+- **Update all nodes before you start a warm-up.** Earlier versions do not know the limit.
+- The API of warm-ups changed: `plan` replaces `curve`, `ip` is that of the VMTA, and `status`
+  is changed with `POST /warmup-schedules/{id}/start`, `/pause` and `/resume`.
+
+- **KumoMTA goes on taking mail when Redis is away.** The lookup of suppressed recipients was
+  meant to let mail through then, but waited for minutes, and no mail was accepted. It gives up
+  after 2 seconds now. Mail to suppressed recipients is not refused during that time.
+  Apply the configuration once after the update.
+
+- **Inbound routes take mail from outside.** Before, KumoMTA answered "relaying not permitted"
+  to everyone who was not in the relay hosts of the listener. **If you set the relay hosts of
+  a public listener to `0.0.0.0/0` because of that, remove it: it makes the server an open
+  relay.** A domain that has routes for single addresses only refuses its other addresses.
+  Listeners that need a login take no mail without one.
+- **Inbound routes of the type "forward" forward.** Before, they had no effect. The
+  destination is `host` or `host:port`.
+- **Suppressions, inbound routes and routing rules ignore upper and lower case** of the
+  recipient. Before, `User@example.com` was sent although `user@example.com` was suppressed.
+- **Traffic shaping automation with a TSA address** no longer keeps KumoMTA from starting.
+
+**What is new**
+
+- **Sending → IP Warmup** limits a new address to a number of messages per day that grows, and
+  pauses when receivers object. See [kumomta-config.md](./kumomta-config.md#warm-up-of-a-new-address).
+- **Sending → Sending IPs** shows the state of every address with the reasons: rates of the last
+  24 hours, blocklists, reverse DNS and warm-up, and the numbers per mailbox provider.
+- A new alert rule reports a warm-up that Iris paused.
+
+## Unreleased: alerting and incidents (spec 015)
+
+- **Iris notices problems by itself**: stalled workers, silent nodes, nodes with another
+  configuration, stopped deployments, large and old queues, high bounce, deferral and
+  complaint rates, certificates that expire, failing domains, blocklisted addresses and
+  unusually many suppressions. See [configuration.md](./configuration.md#alerts).
+- **Choose channels in Monitoring → Alert Rules.** Until then incidents are only recorded.
+- Incidents can be acknowledged, commented and silenced, and show what was changed before
+  they started. The number of open ones is in the header.
+- The addresses of enabled VMTAs are now checked on the configured blocklists every 4 hours.
+- Webhooks of alerts have an additional field `incident`. Repeated attempts keep their `id`.
+- New permissions `alerts:read` (all built-in roles) and `alerts:write` (owner and operator).
+
+## Unreleased: domain health and suppression center (spec 018)
+
+**What changes for existing installations**
+
+- **Your bounce rules now take effect.** Until now they were stored but never used. Look
+  through **Monitoring → Bounce Rules** before you upgrade. The three built-in rules are
+  removed; without own rules Iris decides as before. The action `retry` is now *Count as an
+  unclear failure*, and `POST /bounce-rules/reset` is gone.
+- **Self Test** checks DMARC as well and evaluates SPF as receivers do, including `include`,
+  `redirect`, `a`, `mx` and the limit of 10 lookups. Missing DNS records are now reported as
+  missing; before, they were shown as "unknown". Expect new warnings.
+- New DKIM selectors must be valid DNS names.
+
+**What is new**
+
+- **Deliverability → Suppressions** explains why an address is suppressed, filters the list,
+  and imports and exports CSV files.
+- **Deliverability → Domain Health** checks DKIM, SPF, DMARC and MX of every sending domain
+  at least every 6 hours, shows the record to publish, and keeps a history of changes.
+- **DKIM keys can be replaced without a gap** on the same page; see
+  [Per-domain settings](per-domain.md#replacing-a-dkim-key).
+- Creating, switching and replacing DKIM keys, suppressions and bounce rules are in the audit log.
+
+## Unreleased: maintenance and applying node by node (spec 017)
+
+- **Operations → Cluster Health → Start maintenance** takes a node out of service: it
+  refuses new mail with a temporary error, sends what it has, and the page says when it
+  is empty. See [deploy-bare-metal-cluster.md](./deploy-bare-metal-cluster.md#11-day-2-operations).
+- **KumoMTA Config can install a configuration on one node after the other.** The next
+  node follows when KumoMTA on the one before answered for 30 seconds. It stops at the
+  first problem, and the other nodes keep what they have. The usual Apply works as before.
+- **`GET /health/traffic`** tells a load balancer for SMTP whether a node takes mail.
+- A node that has another configuration than the published one was shown as `in_sync` on
+  Cluster Health if the leader had not changed. It is now `catching_up`.
+- Update all nodes before you use either: earlier versions ignore both.
+
+## Unreleased: queue management (spec 014)
+
+- **Operations → Queues** shows what is waiting on all nodes, how it changed in the last
+  hour, the oldest message, the next attempt and why mail is waiting. Queues can be
+  suspended, retried or bounced there, on all nodes or one. See
+  [kumomta-config.md](./kumomta-config.md#queues). The console links to it.
+- **Suspended queues started again by themselves after 5 minutes.** They now stay
+  suspended until you resume them or for the time you choose, also after a restart of
+  KumoMTA.
+- **Bouncing a queue went on for 5 minutes** and also bounced mail that arrived in that
+  time. It now bounces only what is waiting.
+- **An action on the queue of a domain without a pool also hit the queues of all pools
+  for that domain.** It is now for the shown queue only.
+- Every action on a queue is in the audit log, with the result of each node.
+- `GET /queues` lists all nodes from the database, in pages. `name` and `messages` are as
+  before; `status` can now also be `partly_suspended`. The total is in `meta.messages`.
+- In a cluster, nodes that are not updated yet are missing on the page and do not follow
+  actions.
+
+## Unreleased: provider analytics (spec 013)
+
+- **Overview → Providers** shows delivery, bounce, deferral and complaint rates per
+  mailbox provider and sending VMTA for up to 90 days, their course, and the most
+  frequent answers. Company domains count for the provider that hosts them. See
+  [kumomta-config.md](./kumomta-config.md#provider-statistics).
+- **The bounce total on the dashboard was always 0.** It counted a table that nothing
+  fills. It now counts bounced messages.
+- **Dashboard totals now cover 400 days** instead of all mail that is still in the
+  database, and stay when retention deletes mail records. They update once a minute.
+  Mail to your own inbound routes no longer counts in them.
+- The delivery rate on the dashboard is now delivered / (delivered + bounced + expired).
+  Failed attempts that are retried no longer lower it.
+- After the upgrade, Iris counts existing mail in the background, newest first. Mail
+  recorded before has no provider, so it is assigned by domain: company domains hosted at
+  Google or Microsoft count as "Other". 20 million records took 2.5 minutes.
+
+## Unreleased: message timeline (spec 012)
+
+- **Monitoring → Message Search** finds a message by recipient, sender or id and shows
+  what happened to it. The details in Mail Logs show the same.
+- **Record message details** in Global Settings also records receptions and every failed
+  attempt. It is off by default and needs space; the page shows how much. In a cluster,
+  update all nodes before you turn it on. See
+  [kumomta-config.md](./kumomta-config.md#message-details).
+- With signed return addresses (VERP), mail logs now name the original sender instead of
+  the return address. This starts with the next Apply config, which restarts KumoMTA.
+- "Retry now" in KumoMTA no longer hides the later result of a message.
+- **The upgrade builds two indexes** on the mail log. This took about 1 minute per 10
+  million records on a desktop computer. New records wait in Redis meanwhile.
+
+## Unreleased: configuration history (spec 011)
+
+- **Apply refuses what you have not seen.** If the configuration changed since you
+  opened the page, nothing is applied and the page shows the new changes. Scripts that
+  call `POST /kumo-config/apply` without a body work as before; send
+  `expected_revision` to get the same protection.
+- **KumoMTA Config shows what changes** since the active version and, in a cluster,
+  which nodes change and which need a restart.
+- **Sending → Config History** lists applied versions, compares any two and restores an
+  older one. See [kumomta-config.md](./kumomta-config.md#history-comparison-and-restore).
+- History starts with the first version that is applied after the upgrade. A cluster
+  also gets its active configuration as the first version.
+- Passwords in the addresses of Redis and webhooks are masked in saved versions.
+- **Security fix.** Text that users enter could become code in the generated policy: with
+  `webhook:write`, a crafted webhook address ran as Lua in KumoMTA after the next Apply.
+  All values are now escaped. Released versions up to 0.4.1 are affected. If people you
+  do not fully trust have had `webhook:write`, `vmta:write`, `routing:write` or
+  `dkim:write`, look through those entries for unexpected quotes.
+- **Bare-metal installations:** remove `IRIS_KUMOMTA_RELOAD_COMMAND` if it is
+  `systemctl reload kumomta`. It never worked, and Apply reports it as an error.
+
 ## Unreleased: live integrations (spec 010)
 
 Read this before upgrading: several functions reported success without doing

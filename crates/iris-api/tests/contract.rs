@@ -4,20 +4,34 @@
 
 mod support;
 
+#[path = "contract/alerts.rs"]
+mod alerts;
+#[path = "contract/analytics.rs"]
+mod analytics;
 #[path = "contract/auth.rs"]
 mod auth;
+#[path = "contract/bounce_rules.rs"]
+mod bounce_rules;
 #[path = "contract/certificates.rs"]
 mod certificates;
 #[path = "contract/cluster.rs"]
 mod cluster;
+#[path = "contract/config_versions.rs"]
+mod config_versions;
 #[path = "contract/deliverability.rs"]
 mod deliverability;
+#[path = "contract/domains.rs"]
+mod domains;
 #[path = "contract/inbound.rs"]
 mod inbound;
 #[path = "contract/injection.rs"]
 mod injection;
 #[path = "contract/integrations.rs"]
 mod integrations;
+#[path = "contract/maintenance.rs"]
+mod maintenance;
+#[path = "contract/messages.rs"]
+mod messages;
 #[path = "contract/monitoring.rs"]
 mod monitoring;
 #[path = "contract/negative.rs"]
@@ -32,6 +46,8 @@ mod observe;
 mod operations;
 #[path = "contract/outbound.rs"]
 mod outbound;
+#[path = "contract/queues.rs"]
+mod queues;
 #[path = "contract/retention.rs"]
 mod retention;
 #[path = "contract/security_leak.rs"]
@@ -40,7 +56,13 @@ mod security_leak;
 mod self_test;
 #[path = "contract/settings.rs"]
 mod settings;
+#[path = "contract/simulator.rs"]
+mod simulator;
+#[path = "contract/suppressions.rs"]
+mod suppressions;
 #[path = "contract/users.rs"]
 mod users;
+#[path = "contract/warmup.rs"]
+mod warmup;
 #[path = "contract/workers.rs"]
 mod workers;

@@ -11,6 +11,8 @@ env:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    # A run takes about 15 minutes. A test that hangs should not take six hours.
+    timeout-minutes: 45
     # Integration tests (repositories, workers, contract) need a real
     # Postgres/TimescaleDB + Redis; iris-testkit reads these URLs from env.
     services:

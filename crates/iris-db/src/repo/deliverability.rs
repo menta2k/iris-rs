@@ -3,13 +3,12 @@
 
 use async_trait::async_trait;
 use iris_core::entity::{
-    BounceRule, DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport,
-    TlsPolicy,
+    DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, TlsPolicy,
 };
 use iris_core::model::{Page, Pagination};
 use iris_core::repo::{
-    BounceRuleRepository, DkimRepository, DmarcRepository, FeedbackRepository, NewDkimDomain,
-    TlsPolicyRepository,
+    DkimRepository, DmarcRepository, DsnRepository, FeedbackRepository, NewDkimDomain,
+    NewFeedbackReport, TlsPolicyRepository,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -74,9 +73,17 @@ impl DkimRepository for PgDkimRepository {
     }
     async fn signing_material(&self) -> DomainResult<Vec<(String, String, String)>> {
         let rows = sqlx::query(
-            "SELECT domain, selector, private_key FROM dkim_domains WHERE enabled = true ORDER BY domain",
+            "SELECT domain, selector, private_key FROM dkim_domains WHERE enabled
+             UNION ALL
+             -- Until the next apply, and while a version from before is taken back.
+             SELECT d.domain, r.old_selector, r.private_key
+             FROM dkim_rotations r JOIN dkim_domains d ON d.id = r.domain_id
+             WHERE d.enabled AND r.state = 'switched'
+             ORDER BY domain",
         )
-        .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         Ok(rows
             .iter()
             .map(|r| (r.get("domain"), r.get("selector"), r.get("private_key")))
@@ -141,96 +148,17 @@ impl TlsPolicyRepository for PgTlsPolicyRepository {
 
 // ---------------- Bounce rules + DSN ----------------
 #[derive(Debug, Clone)]
-pub struct PgBounceRepository {
+pub struct PgDsnRepository {
     pool: PgPool,
 }
-impl PgBounceRepository {
+impl PgDsnRepository {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 }
-fn row_to_bounce(r: &sqlx::postgres::PgRow) -> BounceRule {
-    BounceRule {
-        id: r.get("id"),
-        pattern: r.get("pattern"),
-        classification: r.get("classification"),
-        action: r.get("action"),
-        min_attempts: r.get("min_attempts"),
-        suppress_ttl: r.get("suppress_ttl"),
-        builtin: r.get("builtin"),
-        enabled: r.get("enabled"),
-    }
-}
 #[async_trait]
-impl BounceRuleRepository for PgBounceRepository {
-    async fn list(&self) -> DomainResult<Vec<BounceRule>> {
-        let rows = sqlx::query("SELECT * FROM bounce_rules ORDER BY classification")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_bounce).collect())
-    }
-    async fn create(
-        &self,
-        pattern: &str,
-        classification: &str,
-        action: &str,
-        min_attempts: i32,
-        suppress_ttl: Option<i32>,
-    ) -> DomainResult<BounceRule> {
-        let r = sqlx::query(
-            "INSERT INTO bounce_rules (pattern, classification, action, min_attempts, suppress_ttl)
-             VALUES ($1,$2,$3,$4,$5) RETURNING *",
-        )
-        .bind(pattern)
-        .bind(classification)
-        .bind(action)
-        .bind(min_attempts)
-        .bind(suppress_ttl)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(row_to_bounce(&r))
-    }
-    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule> {
-        let r = sqlx::query(
-            "UPDATE bounce_rules SET enabled=$2, updated_at=now() WHERE id=$1 RETURNING *",
-        )
-        .bind(id)
-        .bind(enabled)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx)?
-        .ok_or_else(|| DomainError::not_found("bounce rule not found"))?;
-        Ok(row_to_bounce(&r))
-    }
-    async fn reset_defaults(&self) -> DomainResult<usize> {
-        let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        sqlx::query("DELETE FROM bounce_rules WHERE builtin = true")
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
-        let defaults = [
-            ("5.1.1", "BadMailbox", "suppress"),
-            ("5.2.2", "QuotaIssues", "retry"),
-            ("5.7.1", "SpamBlock", "suppress"),
-        ];
-        for (pattern, classification, action) in defaults {
-            sqlx::query(
-                "INSERT INTO bounce_rules (pattern, classification, action, min_attempts, builtin)
-                 VALUES ($1,$2,$3,1,true)",
-            )
-            .bind(pattern)
-            .bind(classification)
-            .bind(action)
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
-        }
-        tx.commit().await.map_err(map_sqlx)?;
-        Ok(defaults.len())
-    }
+impl DsnRepository for PgDsnRepository {
     async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>> {
         let p = page.clamped();
         let total: i64 = sqlx::query("SELECT count(*) AS n FROM dsn_messages")
@@ -353,23 +281,36 @@ impl FeedbackRepository for PgFeedbackRepository {
             page_size: p.page_size,
         })
     }
-    async fn record_report(
-        &self,
-        feedback_type: Option<&str>,
-        original_rcpt: Option<&str>,
-        user_agent: Option<&str>,
-        verified: bool,
-        raw: &str,
-    ) -> DomainResult<()> {
+    async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()> {
+        let recipient = report.original_rcpt.as_deref().unwrap_or_default();
+        let domain = recipient.rsplit_once('@').map_or(String::new(), |(_, d)| {
+            d.trim_end_matches('>').to_lowercase()
+        });
         sqlx::query(
-            "INSERT INTO feedback_reports (feedback_type, original_rcpt, user_agent, verified, raw)
-             VALUES ($1,$2,$3,$4,$5)",
+            "INSERT INTO feedback_reports
+                (feedback_type, original_rcpt, user_agent, verified, raw, message_id,
+                 provider, egress_source)
+             SELECT $1, $2, $3, $4, $5, $6, coalesce(sent.provider, same.provider, $7),
+                    sent.egress_source
+             FROM (SELECT 1) one LEFT JOIN LATERAL (
+                 SELECT provider, egress_source FROM mail_records
+                 WHERE kumo_id = $6 AND occurred_at > now() - interval '60 days' LIMIT 1
+             ) sent ON true LEFT JOIN LATERAL (
+                 -- Who runs the mailboxes of a company shows where its other mail went.
+                 SELECT provider FROM mail_records
+                 WHERE domain = $8 AND provider IS NOT NULL
+                   AND occurred_at > now() - interval '60 days'
+                 ORDER BY occurred_at DESC LIMIT 1
+             ) same ON true",
         )
-        .bind(feedback_type)
-        .bind(original_rcpt)
-        .bind(user_agent)
-        .bind(verified)
-        .bind(raw)
+        .bind(&report.feedback_type)
+        .bind(&report.original_rcpt)
+        .bind(&report.user_agent)
+        .bind(report.verified)
+        .bind(&report.raw)
+        .bind(&report.message_id)
+        .bind(iris_core::Provider::of_domain(&domain).key())
+        .bind(&domain)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

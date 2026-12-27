@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use iris_core::{ErrorKind, RetentionRepository};
+use iris_core::{ErrorKind, RetentionRepository, RetentionResult};
 use iris_db::PgRetentionRepository;
 use iris_testkit::TestDb;
 use sqlx::PgPool;
@@ -41,6 +41,10 @@ async fn count(pool: &PgPool, older_than_days: i32) -> i64 {
     .unwrap()
 }
 
+fn of<'a>(results: &'a [RetentionResult], table: &str) -> &'a RetentionResult {
+    results.iter().find(|r| r.table == table).unwrap()
+}
+
 #[tokio::test]
 async fn old_data_is_deleted_and_the_rest_is_kept() {
     let Some((db, repo)) = setup().await else {
@@ -51,8 +55,8 @@ async fn old_data_is_deleted_and_the_rest_is_kept() {
     repo.upsert("mail_records", 10, 30).await.unwrap();
 
     let results = repo.run().await.unwrap();
-    let r = &results[0];
-    assert_eq!((results.len(), &r.error), (1, &None));
+    let r = of(&results, "mail_records");
+    assert_eq!(r.error, None);
     assert!(r.dropped >= 3 && r.compressed >= 1, "{r:?}");
     assert_eq!(count(pool, 37).await, 0, "a chunk covers 7 days");
     assert_eq!(
@@ -63,9 +67,13 @@ async fn old_data_is_deleted_and_the_rest_is_kept() {
 
     let state = repo.state().await.unwrap();
     assert!(state.last_run_at.is_some());
-    assert_eq!(state.last_result.unwrap()[0]["dropped"], r.dropped);
+    let recorded = state.last_result.unwrap();
+    let mut recorded = recorded.as_array().unwrap().iter();
+    let mail = recorded.find(|r| r["table"] == "mail_records").unwrap();
+    assert_eq!(mail["dropped"], r.dropped);
     let again = repo.run().await.unwrap();
-    assert_eq!((again[0].dropped, again[0].compressed), (0, 0));
+    let again = of(&again, "mail_records");
+    assert_eq!((again.dropped, again.compressed), (0, 0));
 }
 
 #[tokio::test]
@@ -86,7 +94,7 @@ async fn nothing_is_deleted_before_it_is_confirmed() {
     let first = repo.state().await.unwrap().confirmed_at;
     repo.confirm().await.unwrap();
     assert_eq!(repo.state().await.unwrap().confirmed_at, first);
-    assert!(repo.run().await.unwrap()[0].dropped > 0);
+    assert!(of(&repo.run().await.unwrap(), "mail_records").dropped > 0);
 }
 
 #[tokio::test]
@@ -103,8 +111,9 @@ async fn zero_from_an_old_version_means_never() {
     .await
     .unwrap();
     let results = repo.run().await.unwrap();
-    assert_eq!(results.len(), 1, "other tables are left alone");
-    assert_eq!((results[0].dropped, results[0].compressed), (0, 0));
+    assert!(results.iter().all(|r| r.table != "users"));
+    let r = of(&results, "mail_records");
+    assert_eq!((r.dropped, r.compressed), (0, 0));
     assert_eq!(count(db.pool(), -1).await, 60);
     assert!(repo.upsert("users", 1, 2).await.is_err());
 }
@@ -119,6 +128,7 @@ async fn every_table_can_be_compressed_and_a_failure_is_reported() {
         "INSERT INTO audit_entries (occurred_at, action, success) VALUES (now() - interval '40 days', 'x', true)",
         "INSERT INTO worker_error_logs (occurred_at, worker, error) VALUES (now() - interval '40 days', 'x', 'x')",
         "INSERT INTO rspamd_filter_results (occurred_at, message_id) VALUES (now() - interval '40 days', 'x')",
+        "INSERT INTO mail_events (occurred_at, event_key, kumo_id, type) VALUES (now() - interval '40 days', 'x', 'x', 'Reception')",
     ] {
         sqlx::query(sql).execute(db.pool()).await.unwrap();
     }
@@ -135,7 +145,7 @@ async fn every_table_can_be_compressed_and_a_failure_is_reported() {
         .unwrap();
     let results = repo.run().await.unwrap();
     let failed: Vec<_> = results.iter().filter(|r| r.error.is_some()).collect();
-    assert_eq!((results.len(), failed.len()), (4, 1));
+    assert_eq!((results.len(), failed.len()), (5, 1));
     assert_eq!(failed[0].table, "worker_error_logs");
 }
 
@@ -155,7 +165,7 @@ async fn compression_does_not_slow_down_recording() {
     .await
     .unwrap();
     repo.upsert("mail_records", 7, 90).await.unwrap();
-    assert!(repo.run().await.unwrap()[0].compressed >= 1);
+    assert!(of(&repo.run().await.unwrap(), "mail_records").compressed >= 1);
 
     let mut conn = pool.acquire().await.unwrap();
     let started = Instant::now();

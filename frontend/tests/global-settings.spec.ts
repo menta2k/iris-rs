@@ -16,6 +16,7 @@ const saved = {
   auto_suppress_hard_bounces: true,
   soft_bounce_threshold: 5,
   fbl_require_verification: true,
+  record_message_events: false,
 }
 const applies = {
   bounce_domain: 'apply',
@@ -23,6 +24,7 @@ const applies = {
   auto_suppress_hard_bounces: 'live',
   soft_bounce_threshold: 'live',
   fbl_require_verification: 'live',
+  record_message_events: 'apply',
 }
 
 async function open(): Promise<VueWrapper> {
@@ -54,7 +56,7 @@ describe('Global settings', () => {
     }
   })
 
-  it('asks for Apply config only when the bounce domain changed', async () => {
+  it('asks for Apply config only when a setting needs it', async () => {
     const wrapper = await open()
     await wrapper.get('[data-setting="soft_bounce_threshold"] input').setValue(3)
     expect(await save(wrapper)).not.toContain('Apply config')
@@ -62,5 +64,8 @@ describe('Global settings', () => {
     await wrapper.get('[data-setting="bounce_domain"] input').setValue('b.example.com')
     expect(await save(wrapper)).toContain('Apply config')
     expect(await save(wrapper)).not.toContain('Apply config')
+
+    await wrapper.get('[data-setting="record_message_events"] input').setValue(true)
+    expect(await save(wrapper)).toContain('Apply config to start recording')
   })
 })

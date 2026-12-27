@@ -89,6 +89,7 @@ function onSize(e: Event): void {
 }
 .controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
 }

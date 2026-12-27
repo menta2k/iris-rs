@@ -1,4 +1,4 @@
-//! T045/T046/T047 — contract tests for outbound CRUD, warmup/blueprints/
+//! T045/T046/T047 — contract tests for outbound CRUD, blueprints/
 //! automation, and the kumo-config preview/apply/status + service-control flow.
 
 use serde_json::json;
@@ -65,35 +65,11 @@ async fn routing_rules_require_routing_permission() {
 }
 
 #[tokio::test]
-async fn warmup_blueprints_automation() {
+async fn blueprints_automation() {
     let Some(h) = Harness::setup().await else {
         return;
     };
     let t = h.owner_token().await;
-
-    // warmup create + pause/resume
-    let (status, body) = h
-        .request(
-            "POST",
-            "/api/v1/warmup-schedules",
-            Some(&t),
-            Some(json!({
-                "ip": "10.0.0.9", "status": "active", "stage": 1
-            })),
-        )
-        .await;
-    assert_eq!(status, 201, "{body}");
-    let wid = body["data"]["id"].as_str().unwrap().to_string();
-    let (status, body) = h
-        .request(
-            "POST",
-            &format!("/api/v1/warmup-schedules/{wid}/pause"),
-            Some(&t),
-            None,
-        )
-        .await;
-    assert_eq!(status, 200);
-    assert_eq!(body["data"]["status"], "paused");
 
     // blueprint seed is idempotent
     let (status, body) = h

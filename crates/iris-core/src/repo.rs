@@ -9,9 +9,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::entity::{
-    AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup, WarmupSchedule,
-};
+use crate::entity::{AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup};
 use crate::error::DomainResult;
 use crate::model::{Page, Pagination};
 
@@ -212,16 +210,6 @@ pub struct NewRoutingRule {
     pub enabled: bool,
 }
 
-/// Create/replace input for a warmup schedule.
-#[derive(Debug, Clone)]
-pub struct NewWarmupSchedule {
-    pub vmta_id: Option<Uuid>,
-    pub ip: Option<String>,
-    pub curve: Value,
-    pub status: String,
-    pub stage: i32,
-}
-
 /// Create/replace input for a delivery blueprint.
 #[derive(Debug, Clone)]
 pub struct NewBlueprint {
@@ -263,13 +251,6 @@ pub trait OutboundRepository: Send + Sync {
     async fn update_routing_rule(&self, id: Uuid, new: NewRoutingRule)
         -> DomainResult<RoutingRule>;
 
-    // Warmup schedules
-    async fn list_warmup(&self) -> DomainResult<Vec<WarmupSchedule>>;
-    async fn create_warmup(&self, new: NewWarmupSchedule) -> DomainResult<WarmupSchedule>;
-    async fn update_warmup(&self, id: Uuid, new: NewWarmupSchedule)
-        -> DomainResult<WarmupSchedule>;
-    async fn set_warmup_status(&self, id: Uuid, status: &str) -> DomainResult<WarmupSchedule>;
-
     // Delivery blueprints
     async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>>;
     async fn create_blueprint(&self, new: NewBlueprint) -> DomainResult<DeliveryBlueprint>;
@@ -289,26 +270,13 @@ pub trait OutboundRepository: Send + Sync {
     ) -> DomainResult<AutomationRule>;
 }
 
-/// Persistence for the singleton applied-policy state (`config_state`).
+/// Reads the active configuration (`config_state`), which cluster nodes adopt. It is
+/// written by [`crate::ConfigHistoryRepository`].
 #[async_trait]
 pub trait ConfigStateRepository: Send + Sync {
     /// Current applied content + checksums + shared snapshot, or defaults if
     /// never applied.
     async fn get(&self) -> DomainResult<AppliedConfig>;
-    /// Record a successful apply (single-node / legacy path: content + checksums).
-    async fn set(
-        &self,
-        content: &str,
-        checksum: &str,
-        init_checksum: &str,
-        applied_by: &str,
-    ) -> DomainResult<()>;
-    /// Publish the cluster-shared desired-state snapshot at `epoch` (spec 003,
-    /// research D1/D4). This is the propagation source of truth that every node
-    /// reconciles from. Writing it is the precondition that gates any kumod
-    /// mutation; a failure here (e.g. Postgres down) MUST abort the apply with
-    /// nothing changed (FR-006/007).
-    async fn publish(&self, published: &PublishedConfig<'_>) -> DomainResult<()>;
 }
 
 /// The last applied policy snapshot (from `config_state`).
@@ -325,18 +293,8 @@ pub struct AppliedConfig {
     pub policy_format: i32,
     pub applied_at: Option<chrono::DateTime<chrono::Utc>>,
     pub applied_by: Option<String>,
-}
-
-/// Arguments for [`ConfigStateRepository::publish`] (borrowed; spec 003).
-#[derive(Debug, Clone, Copy)]
-pub struct PublishedConfig<'a> {
-    pub snapshot_json: &'a str,
-    pub content: &'a str,
-    pub checksum: &'a str,
-    pub init_checksum: &'a str,
-    pub policy_format: i32,
-    pub epoch: i64,
-    pub applied_by: &'a str,
+    /// Set if the nodes take it one after the other (spec 017).
+    pub deployment: Option<i64>,
 }
 
 /// Persistence for the cluster node registry (`cluster_nodes`, spec 003 plane ②).
@@ -351,14 +309,17 @@ pub trait NodeRegistryRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<crate::entity::ClusterNode>>;
     /// One node by id, if present.
     async fn get(&self, node_id: &str) -> DomainResult<Option<crate::entity::ClusterNode>>;
-    /// Record a node's reconcile result: adopted epoch + checksum + status.
+    /// Record what a node uses now, with its status, and whether it refuses mail.
     async fn set_adopted(
         &self,
         node_id: &str,
-        epoch: i64,
-        checksum: &str,
+        config: &AppliedConfig,
         status: &str,
+        refuses_mail: bool,
     ) -> DomainResult<()>;
+    /// What the node uses: snapshot, epoch, checksum and policy format. `None` if it was
+    /// not recorded yet.
+    async fn adopted(&self, node_id: &str) -> DomainResult<Option<AppliedConfig>>;
     /// Update only a node's status (e.g. `conflict`, `down`).
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()>;
     /// Operator write (spec 008): set a node's kumo-proxy endpoint — the SOCKS5
@@ -381,7 +342,7 @@ pub trait NodeRegistryRepository: Send + Sync {
 use crate::entity::{MailRecord, WorkerError};
 
 /// Input for persisting a parsed KumoMTA log record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMailRecord {
     pub kumo_id: String,
     pub kind: String,
@@ -399,6 +360,15 @@ pub struct NewMailRecord {
     /// Message size in bytes, as reported by KumoMTA (`size`). `None` when the
     /// record carries no size.
     pub size_bytes: Option<i64>,
+    /// Attempts before this one.
+    pub attempt: Option<i32>,
+    /// Name of the other server.
+    pub peer: Option<String>,
+    pub queue: Option<String>,
+    /// KumoMTA's id of the node.
+    pub node: Option<String>,
+    /// Key of the [`crate::Provider`] it was sent to.
+    pub provider: Option<String>,
 }
 
 /// Filters for the Mail Logs query.
@@ -436,8 +406,7 @@ pub trait WorkerErrorRepository: Send + Sync {
 // ---- US4: deliverability repositories ----
 
 use crate::entity::{
-    BounceRule, DkimDomain, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport,
-    SuppressionEntry, TlsPolicy,
+    DkimDomain, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, SuppressionEntry, TlsPolicy,
 };
 
 /// A new DKIM domain with its (already encrypted) private key + public key.
@@ -472,6 +441,20 @@ pub struct NewDsn {
     pub recipient: Option<String>,
     pub classification: String,
     pub raw: String,
+    /// The message it is about, if its signed return address proves that.
+    pub message_id: Option<String>,
+}
+
+/// A complaint to store.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewFeedbackReport {
+    pub feedback_type: Option<String>,
+    pub original_rcpt: Option<String>,
+    pub user_agent: Option<String>,
+    pub verified: bool,
+    pub raw: String,
+    /// The message it is about, if its signed return address proves that.
+    pub message_id: Option<String>,
 }
 
 /// What an event means for its recipient, if it is new.
@@ -486,7 +469,14 @@ pub enum IngestEffect {
         threshold: u32,
         suppression: NewSuppression,
     },
-    /// Forget the soft bounces of this address.
+    /// Count a failure that matched a bounce rule and suppress when `threshold` is
+    /// reached.
+    RuleBounce {
+        rule_id: Uuid,
+        threshold: u32,
+        suppression: NewSuppression,
+    },
+    /// Forget the failures of this address.
     Delivered { address: String },
 }
 
@@ -508,6 +498,9 @@ pub trait IngestRepository: Send + Sync {
         record: NewMailRecord,
         effect: IngestEffect,
     ) -> DomainResult<IngestOutcome>;
+    /// Store something that is not the result of its message, once per `key` (spec
+    /// 012). True if it is new.
+    async fn ingest_event(&self, record: NewMailRecord, key: &str) -> DomainResult<bool>;
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome>;
     /// Whom the message was sent to, if Mail Logs (still) know it.
     async fn message_recipient(&self, message_id: &str) -> DomainResult<Option<String>>;
@@ -549,20 +542,9 @@ pub trait TlsPolicyRepository: Send + Sync {
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
 }
 
-/// Bounce-rule persistence (reset-to-defaults supported).
+/// The bounce messages that were received.
 #[async_trait]
-pub trait BounceRuleRepository: Send + Sync {
-    async fn list(&self) -> DomainResult<Vec<BounceRule>>;
-    async fn create(
-        &self,
-        pattern: &str,
-        classification: &str,
-        action: &str,
-        min_attempts: i32,
-        suppress_ttl: Option<i32>,
-    ) -> DomainResult<BounceRule>;
-    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule>;
-    async fn reset_defaults(&self) -> DomainResult<usize>;
+pub trait DsnRepository: Send + Sync {
     async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>>;
 }
 
@@ -578,14 +560,7 @@ pub trait FeedbackRepository: Send + Sync {
     ) -> DomainResult<FeedbackLoop>;
     async fn verify_loop(&self, id: Uuid) -> DomainResult<FeedbackLoop>;
     async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>>;
-    async fn record_report(
-        &self,
-        feedback_type: Option<&str>,
-        original_rcpt: Option<&str>,
-        user_agent: Option<&str>,
-        verified: bool,
-        raw: &str,
-    ) -> DomainResult<()>;
+    async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()>;
 }
 
 /// DMARC aggregate-report persistence.
@@ -663,7 +638,13 @@ impl NewInboundRoute {
                     ));
                 }
             }
-            _ => {}
+            _ => {
+                if self.destination.trim().is_empty() {
+                    return Err(DomainError::validation(
+                        "a forward route needs a destination, for example relay.internal:25",
+                    ));
+                }
+            }
         }
         // Only webhook routes may carry a signing secret.
         if self.kind != "webhook" && !self.webhook_secret_enc.is_empty() {
@@ -768,6 +749,8 @@ pub trait MonitorRepository: Send + Sync {
 /// Dashboard summary read model (counts over persisted logs).
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct DashboardSummary {
+    /// Set while older mail is still being counted; everything since then is.
+    pub counted_from: Option<chrono::DateTime<chrono::Utc>>,
     pub total_messages: i64,
     pub bounces: i64,
     pub suppressions: i64,

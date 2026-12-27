@@ -82,8 +82,17 @@ mod tests {
         async fn get(&self, _: &str) -> DomainResult<Option<ClusterNode>> {
             Ok(None)
         }
-        async fn set_adopted(&self, _: &str, _: i64, _: &str, _: &str) -> DomainResult<()> {
+        async fn set_adopted(
+            &self,
+            _: &str,
+            _: &iris_core::AppliedConfig,
+            _: &str,
+            _: bool,
+        ) -> DomainResult<()> {
             Ok(())
+        }
+        async fn adopted(&self, _: &str) -> DomainResult<Option<iris_core::AppliedConfig>> {
+            Ok(None)
         }
         async fn set_status(&self, id: &str, status: &str) -> DomainResult<()> {
             self.statuses

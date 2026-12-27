@@ -178,6 +178,7 @@ async fn migration_0023_runtime_reliability() {
 
 /// Undo 0024, so that a test can apply it to a database that holds data.
 const BEFORE_0024: &str = "
+    DROP TABLE alert_outbox;
     DROP TABLE retention_state, notification_channels;
     ALTER TABLE acme_certificates
         DROP CONSTRAINT acme_certificates_status_check, DROP CONSTRAINT acme_certificates_active_check,
@@ -303,5 +304,168 @@ async fn migration_0025_asks_again_if_there_is_other_data() {
                 .await
                 .unwrap();
         assert_eq!(confirmed, expected);
+    }
+}
+
+/// Undo 0026.
+const BEFORE_0026: &str = "
+    DROP TABLE config_restore_pending, config_versions;
+    DROP FUNCTION config_versions_are_immutable();
+    ALTER TABLE config_state DROP COLUMN version;
+";
+const MIGRATION_0026: &str = include_str!("../migrations/0026_config_history.sql");
+
+/// Spec 011 (0026): what a cluster has published becomes the first version, without
+/// passwords. A standalone server has no snapshot stored, so its history starts with
+/// the next apply.
+#[tokio::test]
+async fn migration_0026_keeps_the_active_configuration() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let redis = "redis://:LEAK@h:6379/0?password=LEAK";
+    let hooks = [
+        "https://h/?key=LEAK",
+        r#"http://h/?a="LEAK""#,
+        "https://u:LEA'LEAK@h/x",
+        r"https://u:LE\'LEAK@h/x",
+        "https://u:LEAK/LEAK@h/x",
+        "https://h/x#LEAK",
+        "http://[::1]:80/a",
+        "/mail",
+    ];
+    let lua = |s: &str| s.replace('\\', r"\\").replace('\'', r"\'");
+    let policy = |url: &dyn Fn(&str) -> String| {
+        let mut all = vec![format!("node = '{}' }}", lua(&url(redis)))];
+        all.extend(hooks.iter().map(|h| format!("'{}'", lua(&url(h)))));
+        all.join("\n")
+    };
+    let content = policy(&|u| u.to_string());
+    let snapshot = serde_json::json!({
+        "global": { "suppression_redis_url": redis, "verp": { "enabled": false } },
+        "inbound_routes": hooks.map(|h| serde_json::json!({ "destination": h })),
+    });
+    for (snapshot, versions) in [(serde_json::json!({}), 0), (snapshot, 1)] {
+        let db = TestDb::new().await;
+        sqlx::raw_sql(BEFORE_0026).execute(db.pool()).await.unwrap();
+        sqlx::query(
+            "UPDATE config_state SET content = $1, checksum = 'c', init_checksum = 'i',
+                 snapshot = $2, epoch = 3, applied_by = 'op'",
+        )
+        .bind(&content)
+        .bind(&snapshot)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::raw_sql(MIGRATION_0026)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let rows = sqlx::query("SELECT * FROM config_versions")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), versions);
+        let active: Option<i64> = sqlx::query_scalar("SELECT version FROM config_state")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(active, (versions == 1).then_some(1));
+        for r in rows {
+            // SQL and Rust mask the same way.
+            let mut expected = snapshot.clone();
+            iris_core::mask_strings(&mut expected);
+            assert_eq!(r.get::<serde_json::Value, _>("snapshot"), expected);
+            let masked: String = r.get("content");
+            assert_eq!(masked, policy(&iris_core::mask_credentials));
+            assert!(!masked.contains("LEAK") && !expected.to_string().contains("LEAK"));
+            let (author, revision): (String, String) = (r.get("author"), r.get("revision"));
+            assert_eq!((author.as_str(), revision.as_str()), ("op", "c"));
+            assert_eq!(r.get::<i64, _>("epoch"), 3);
+        }
+        // The active configuration itself still has its password.
+        let kept: String = sqlx::query_scalar("SELECT content FROM config_state")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(kept, content);
+    }
+}
+
+const BEFORE_0033: &str = "
+    DROP TABLE warmup_events;
+    DROP TABLE warmup_schedules;
+    ALTER TABLE ip_health DROP COLUMN reverse_dns;
+    CREATE TABLE warmup_schedules (
+        id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        vmta_id    uuid REFERENCES vmtas(id) ON DELETE CASCADE,
+        ip         text,
+        curve      jsonb NOT NULL DEFAULT '{}'::jsonb,
+        status     text NOT NULL DEFAULT 'active',
+        stage      integer NOT NULL DEFAULT 0,
+        started_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+    );
+";
+const MIGRATION_0033: &str = include_str!("../migrations/0033_ip_reputation.sql");
+
+/// Spec 016 FR-008: an upgrade does not make old warm-ups limit mail.
+#[tokio::test]
+async fn migration_0033_turns_old_warm_ups_into_drafts() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let pool = db.pool();
+    sqlx::raw_sql(BEFORE_0033).execute(pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO vmtas (name, ip_address, ehlo_domain) VALUES
+             ('a', '192.0.2.1', 'a.example'), ('b', '192.0.2.2', 'b.example'),
+             ('c', '192.0.2.2', 'c.example');
+         INSERT INTO warmup_schedules (ip, status, stage) VALUES
+             ('192.0.2.1', 'active', 3), ('192.0.2.2', 'whatever', 1), ('192.0.2.9', 'completed', 9);
+         INSERT INTO warmup_schedules (vmta_id, status) SELECT id, 'active' FROM vmtas
+             WHERE name = 'a';",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(MIGRATION_0033).execute(pool).await.unwrap();
+
+    let found: Vec<(Option<String>, Option<String>, String, i32)> = sqlx::query_as(
+        "SELECT w.ip, v.name, w.status, w.stage FROM warmup_schedules w
+         LEFT JOIN vmtas v ON v.id = w.vmta_id ORDER BY w.ip",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let row = |ip: Option<&str>, name: Option<&str>, status: &str| {
+        (
+            ip.map(String::from),
+            name.map(String::from),
+            status.to_string(),
+            0,
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            row(Some("192.0.2.1"), Some("a"), "draft"),
+            row(Some("192.0.2.2"), None, "draft"),
+            row(Some("192.0.2.9"), None, "completed"),
+            row(None, Some("a"), "draft"),
+        ]
+    );
+    for bad in [
+        "UPDATE warmup_schedules SET status = 'active'",
+        "UPDATE warmup_schedules SET stage = 1",
+        "UPDATE warmup_schedules SET plan = '{0}'",
+        "UPDATE warmup_schedules SET plan = '{50}', status = 'active' WHERE vmta_id IS NOT NULL",
+        "UPDATE warmup_schedules SET max_bounce_rate = 0",
+    ] {
+        assert!(sqlx::query(bad).execute(pool).await.is_err(), "{bad}");
     }
 }

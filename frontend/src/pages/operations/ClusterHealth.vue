@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
+import DeploymentPanel from '../../components/DeploymentPanel.vue'
 import PageHeader from '../../components/PageHeader.vue'
+import { setMaintenance, type Maintenance } from '../../services/cluster'
 import { useAuthStore } from '../../stores/auth'
 
 interface ClusterNode {
@@ -19,6 +21,7 @@ interface ConfigNode {
   adopted_checksum: string
   policy_format_supported: number
   config_state: string
+  maintenance?: Maintenance | null
 }
 interface Rollout {
   restarting_node: string | null
@@ -62,6 +65,8 @@ interface BufferBacklog {
 const status = ref<ClusterStatus | null>(null)
 const buffer = ref<BufferBacklog | null>(null)
 const error = ref('')
+// Of an action. Looking again does not remove it.
+const actionError = ref('')
 const auth = useAuthStore()
 
 // Inline kumo-proxy endpoint editing (spec 008). The proxy endpoint is the only
@@ -88,7 +93,7 @@ function cancelEditProxy(): void {
 
 async function saveProxy(nodeId: string): Promise<void> {
   proxySaving.value = true
-  error.value = ''
+  actionError.value = ''
   try {
     await apiFetch(`/cluster/nodes/${encodeURIComponent(nodeId)}/proxy`, {
       method: 'PUT',
@@ -98,11 +103,55 @@ async function saveProxy(nodeId: string): Promise<void> {
     proxyDraft.value = ''
     await load()
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    actionError.value = messageOf(e)
   } finally {
     proxySaving.value = false
   }
 }
+
+// Maintenance (spec 017).
+const REFRESH_MS = 10_000
+const starting = ref<string | null>(null)
+const reason = ref('')
+const changing = ref(false)
+const hasOthers = computed(() => (status.value?.config_nodes?.length ?? 0) > 1)
+
+function serviceState(n: ConfigNode): [string, string] {
+  const m = n.maintenance
+  if (!m) return ['In service', 'badge-ok']
+  if (m.state === 'empty') return ['Empty, can be switched off', 'badge-ok']
+  if (m.state === 'unknown') return ['Maintenance, does not report', 'badge-off']
+  const count = m.messages ?? 0
+  if (m.state === 'accepting') return ['Still accepts mail', 'badge-warn']
+  if (count === 0) return ['Maintenance begins', 'badge-warn']
+  return [`${count.toLocaleString()} ${count === 1 ? 'message' : 'messages'} left`, 'badge-warn']
+}
+
+async function changeMaintenance(nodeId: string, enabled: boolean, last = false): Promise<void> {
+  changing.value = true
+  actionError.value = ''
+  try {
+    const why = enabled ? { reason: reason.value.trim(), confirm_last: last } : {}
+    await setMaintenance(nodeId, { enabled, ...why })
+    starting.value = null
+    reason.value = ''
+    await load()
+  } catch (e: unknown) {
+    const isLast = e instanceof ApiError && e.code === 'LAST_NODE'
+    if (!isLast) {
+      actionError.value = messageOf(e)
+    } else if (window.confirm(`${nodeId} is the last node that accepts mail. Stop it anyway?`)) {
+      await changeMaintenance(nodeId, enabled, true)
+    }
+  } finally {
+    changing.value = false
+  }
+}
+
+const timer = setInterval(() => {
+  if (status.value?.config_nodes?.some((n) => n.maintenance)) void load()
+}, REFRESH_MS)
+onBeforeUnmount(() => clearInterval(timer))
 
 async function load(): Promise<void> {
   error.value = ''
@@ -128,6 +177,7 @@ onMounted(load)
       description="Leadership, quorum and the event-sync backlog across the cluster. In single-node mode this node is its own permanent leader."
     />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
 
     <template v-if="status">
       <p v-if="!status.enabled" class="banner banner-ok">
@@ -178,6 +228,75 @@ onMounted(load)
       </div>
 
       <template v-if="status.config_nodes && status.config_nodes.length">
+        <h3 class="section">Service</h3>
+        <div class="card table-card">
+          <table>
+            <thead>
+              <tr>
+                <th>Node</th>
+                <th>State</th>
+                <th>Reason</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="n in status.config_nodes" :key="n.node_id">
+                <td class="mono">{{ n.node_id }}</td>
+                <td><span :class="['badge', serviceState(n)[1]]">{{ serviceState(n)[0] }}</span></td>
+                <td>
+                  <input
+                    v-if="starting === n.node_id"
+                    v-model="reason"
+                    type="text"
+                    maxlength="200"
+                    placeholder="Reason (optional)"
+                    aria-label="Reason"
+                    @keyup.enter="changeMaintenance(n.node_id, true)"
+                    @keyup.esc="starting = null"
+                  />
+                  <template v-else-if="n.maintenance">
+                    {{ n.maintenance.reason || '—' }} ({{ n.maintenance.by }},
+                    {{ new Date(n.maintenance.since).toLocaleString() }})
+                  </template>
+                  <template v-else>—</template>
+                </td>
+                <td>
+                  <template v-if="auth.can('cluster:write')">
+                    <button
+                      v-if="n.maintenance"
+                      type="button"
+                      class="link"
+                      :disabled="changing"
+                      @click="changeMaintenance(n.node_id, false)"
+                    >
+                      End maintenance
+                    </button>
+                    <template v-else-if="starting === n.node_id">
+                      <button
+                        type="button"
+                        class="link"
+                        :disabled="changing"
+                        @click="changeMaintenance(n.node_id, true)"
+                      >
+                        Stop accepting mail
+                      </button>
+                      <button type="button" class="link" @click="starting = null">Cancel</button>
+                    </template>
+                    <button v-else-if="hasOthers" type="button" class="link" @click="starting = n.node_id">
+                      Start maintenance
+                    </button>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="published">
+          A node in maintenance refuses new mail with a temporary error and sends what it has.
+        </p>
+
+        <DeploymentPanel v-if="hasOthers" />
+
         <h3 class="section">Configuration propagation</h3>
         <p
           v-if="status.rollout && status.rollout.halted"
@@ -329,6 +448,9 @@ onMounted(load)
   cursor: pointer;
   font-size: 0.8125rem;
   padding: 0;
+}
+.link + .link {
+  margin-left: 0.75rem;
 }
 .link:disabled {
   color: var(--color-ink-soft);

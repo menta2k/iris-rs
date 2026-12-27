@@ -198,3 +198,61 @@ fn no_delivery_blocks_without_inbound_routes() {
     assert!(!r.content.contains("maildir_path"));
     assert!(!r.content.contains("iris_route_0"));
 }
+
+fn by_address(address: &str) -> InboundRouteEntry {
+    InboundRouteEntry {
+        match_kind: "address".into(),
+        ..route(address, "maildir", "/m", false)
+    }
+}
+
+fn rendered(inbound_routes: Vec<InboundRouteEntry>) -> String {
+    let r = render(&ConfigSnapshot {
+        inbound_routes,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(r.is_valid(), "{:?}", r.lint_issues);
+    r.content
+}
+
+/// Without this, only clients that may send anywhere could reach an inbound route.
+#[test]
+fn mail_for_routes_is_taken_from_everyone() {
+    let c = rendered(vec![route("In.Example.com", "maildir", "/m", false)]);
+    assert!(
+        c.contains("IRIS_ROUTE_DOMAINS = { ['in.example.com'] = 'all', }"),
+        "{c}"
+    );
+    assert_eq!(c.matches("kumo.on('get_listener_domain'").count(), 1);
+    assert!(
+        !c.contains("smtp_server_rcpt_to"),
+        "every address has a route"
+    );
+    assert!(!rendered(vec![]).contains("get_listener_domain"));
+}
+
+#[test]
+fn other_addresses_of_a_domain_with_single_routes_are_refused() {
+    let c = rendered(vec![by_address("Box@Example.com")]);
+    assert!(c.contains("['example.com'] = 'some'"), "{c}");
+    assert!(c.contains("IRIS_ROUTE_ADDRESSES = { ['box@example.com'] = true, }"));
+    assert!(c.contains("kumo.reject(550, '5.1.1 there is no such mailbox')"));
+    assert!(
+        c.contains("domain) == 'box@example.com'"),
+        "any case matches"
+    );
+}
+
+#[test]
+fn a_forward_route_goes_to_its_smarthost() {
+    for (destination, host) in [
+        ("mx.example.net:2525", "mx.example.net:2525"),
+        ("192.0.2.1", "[192.0.2.1]"),
+        ("192.0.2.1:26", "[192.0.2.1]:26"),
+    ] {
+        let c = rendered(vec![route("in.example.com", "forward", destination, false)]);
+        assert!(c.contains(&format!("mx_list = {{ '{host}' }}")), "{c}");
+        assert!(c.contains("msg:set_meta('queue', 'iris_route_0')"));
+    }
+}

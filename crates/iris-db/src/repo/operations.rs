@@ -4,9 +4,7 @@
 use async_trait::async_trait;
 use iris_core::entity::{EventProcessor, GlobalSettings, MonitorSettings, SubjectClassification};
 use iris_core::repo::{
-    ClassificationRepository, DashboardRepository, DashboardStats, DashboardSummary,
-    EventProcessorRepository, GlobalSettingsRepository, LabeledCount, MonitorRepository,
-    OutcomeBreakdown, SizeBin, VolumeBucket,
+    ClassificationRepository, EventProcessorRepository, GlobalSettingsRepository, MonitorRepository,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -33,7 +31,6 @@ pg_repo!(PgGlobalSettingsRepository);
 pg_repo!(PgClassificationRepository);
 pg_repo!(PgEventProcessorRepository);
 pg_repo!(PgMonitorRepository);
-pg_repo!(PgDashboardRepository);
 
 fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
     GlobalSettings {
@@ -42,6 +39,7 @@ fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
         auto_suppress_hard_bounces: r.get("auto_suppress_hard_bounces"),
         soft_bounce_threshold: r.get("soft_bounce_threshold"),
         fbl_require_verification: r.get("fbl_require_verification"),
+        record_message_events: r.get("record_message_events"),
     }
 }
 
@@ -63,6 +61,7 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
         let r = sqlx::query(
             "UPDATE global_settings SET bounce_domain=$1, suppression_ttl_secs=$2,
              auto_suppress_hard_bounces=$3, soft_bounce_threshold=$4, fbl_require_verification=$5,
+             record_message_events=$6,
              updated_at=now() WHERE id=1 RETURNING *",
         )
         .bind(&s.bounce_domain)
@@ -70,6 +69,7 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
         .bind(s.auto_suppress_hard_bounces)
         .bind(s.soft_bounce_threshold)
         .bind(s.fbl_require_verification)
+        .bind(s.record_message_events)
         .fetch_one(&self.pool)
         .await
         .map_err(map_sqlx)?;
@@ -213,187 +213,6 @@ impl MonitorRepository for PgMonitorRepository {
             enabled: r.get("enabled"),
             notify_email: r.get("notify_email"),
             thresholds: r.get("thresholds"),
-        })
-    }
-}
-
-#[async_trait]
-impl DashboardRepository for PgDashboardRepository {
-    async fn summary(&self) -> DomainResult<DashboardSummary> {
-        let count = |pool: &PgPool, sql: &'static str| {
-            let pool = pool.clone();
-            async move {
-                let r = sqlx::query(sql).fetch_one(&pool).await.map_err(map_sqlx)?;
-                Ok::<i64, DomainError>(r.get::<i64, _>("n"))
-            }
-        };
-        Ok(DashboardSummary {
-            total_messages: count(&self.pool, "SELECT count(*) AS n FROM mail_records").await?,
-            bounces: count(&self.pool, "SELECT count(*) AS n FROM bounce_records")
-                .await
-                .unwrap_or(0),
-            suppressions: count(&self.pool, "SELECT count(*) AS n FROM suppression_entries")
-                .await
-                .unwrap_or(0),
-            probes: count(&self.pool, "SELECT count(*) AS n FROM monitoring_probes")
-                .await
-                .unwrap_or(0),
-        })
-    }
-
-    async fn stats(&self) -> DomainResult<DashboardStats> {
-        // Outcome split (Reception/Feedback count toward the total but are
-        // neither delivered nor failed) is inlined per query below.
-        let by_type = sqlx::query(
-            "SELECT type AS label, count(*) AS n FROM mail_records
-             GROUP BY type ORDER BY n DESC",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_sqlx)?
-        .iter()
-        .map(|r| LabeledCount {
-            label: r.get("label"),
-            count: r.get("n"),
-        })
-        .collect();
-
-        let outcome_rows = |sql: &'static str| {
-            let pool = self.pool.clone();
-            async move {
-                let rows = sqlx::query(sql).fetch_all(&pool).await.map_err(map_sqlx)?;
-                Ok::<Vec<OutcomeBreakdown>, DomainError>(
-                    rows.iter()
-                        .map(|r| OutcomeBreakdown {
-                            label: r.get("label"),
-                            delivered: r.get("delivered"),
-                            bounced: r.get("bounced"),
-                            deferred: r.get("deferred"),
-                            total: r.get("total"),
-                        })
-                        .collect(),
-                )
-            }
-        };
-
-        let top_domains = outcome_rows(
-            "SELECT domain AS label, count(*) AS total,
-                count(*) FILTER (WHERE type = 'Delivery') AS delivered,
-                count(*) FILTER (WHERE type = 'Bounce') AS bounced,
-                count(*) FILTER (WHERE type IN ('TransientFailure', 'Delayed')) AS deferred
-             FROM mail_records WHERE domain IS NOT NULL AND domain <> ''
-             GROUP BY domain ORDER BY total DESC LIMIT 8",
-        )
-        .await
-        .unwrap_or_default();
-
-        let by_vmta = outcome_rows(
-            "SELECT egress_source AS label, count(*) AS total,
-                count(*) FILTER (WHERE type = 'Delivery') AS delivered,
-                count(*) FILTER (WHERE type = 'Bounce') AS bounced,
-                count(*) FILTER (WHERE type IN ('TransientFailure', 'Delayed')) AS deferred
-             FROM mail_records WHERE egress_source IS NOT NULL AND egress_source <> ''
-             GROUP BY egress_source ORDER BY total DESC LIMIT 8",
-        )
-        .await
-        .unwrap_or_default();
-
-        let by_classification = sqlx::query(
-            "SELECT classification AS label, count(*) AS n FROM mail_records
-             WHERE classification IS NOT NULL AND classification <> ''
-             GROUP BY classification ORDER BY n DESC LIMIT 10",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map(|rows| {
-            rows.iter()
-                .map(|r| LabeledCount {
-                    label: r.get("label"),
-                    count: r.get("n"),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-        let volume = sqlx::query(
-            "SELECT date_trunc('hour', occurred_at) AS bucket,
-                count(*) FILTER (WHERE type = 'Delivery') AS delivered,
-                count(*) FILTER (WHERE type = 'Bounce') AS bounced,
-                count(*) FILTER (WHERE type NOT IN ('Delivery', 'Bounce')) AS other
-             FROM mail_records
-             GROUP BY bucket ORDER BY bucket DESC LIMIT 48",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map(|rows| {
-            let mut v: Vec<VolumeBucket> = rows
-                .iter()
-                .map(|r| VolumeBucket {
-                    bucket: r.get("bucket"),
-                    delivered: r.get("delivered"),
-                    bounced: r.get("bounced"),
-                    other: r.get("other"),
-                })
-                .collect();
-            v.reverse(); // chronological for the chart
-            v
-        })
-        .unwrap_or_default();
-
-        let size_histogram = sqlx::query(
-            "SELECT
-                CASE
-                    WHEN size_bytes < 1024 THEN '< 1 KB'
-                    WHEN size_bytes < 10240 THEN '1–10 KB'
-                    WHEN size_bytes < 51200 THEN '10–50 KB'
-                    WHEN size_bytes < 102400 THEN '50–100 KB'
-                    WHEN size_bytes < 512000 THEN '100–500 KB'
-                    WHEN size_bytes < 1048576 THEN '500 KB–1 MB'
-                    ELSE '> 1 MB'
-                END AS label,
-                (CASE
-                    WHEN size_bytes < 1024 THEN 1024
-                    WHEN size_bytes < 10240 THEN 10240
-                    WHEN size_bytes < 51200 THEN 51200
-                    WHEN size_bytes < 102400 THEN 102400
-                    WHEN size_bytes < 512000 THEN 512000
-                    WHEN size_bytes < 1048576 THEN 1048576
-                    ELSE NULL
-                END)::bigint AS max_bytes,
-                count(*) AS n
-             FROM mail_records WHERE size_bytes IS NOT NULL
-             GROUP BY label, max_bytes ORDER BY max_bytes NULLS LAST",
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map(|rows| {
-            rows.iter()
-                .map(|r| SizeBin {
-                    label: r.get("label"),
-                    max_bytes: r.get("max_bytes"),
-                    count: r.get("n"),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-        let avg_size_bytes: i64 = sqlx::query(
-            "SELECT COALESCE(avg(size_bytes), 0)::bigint AS n
-             FROM mail_records WHERE size_bytes IS NOT NULL",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map(|r| r.get("n"))
-        .unwrap_or(0);
-
-        Ok(DashboardStats {
-            by_type,
-            top_domains,
-            by_vmta,
-            by_classification,
-            volume,
-            size_histogram,
-            avg_size_bytes,
         })
     }
 }

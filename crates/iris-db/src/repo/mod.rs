@@ -1,48 +1,80 @@
 //! sqlx implementations of the `iris-core` repository traits.
 
+mod alert_conditions;
+mod alerts;
+mod analytics;
 mod audit;
+mod bounce_rule;
 mod certificates;
 mod cluster;
+mod config_catalog;
+mod config_restore;
+mod config_versions;
+mod dashboard;
 mod deliverability;
+mod deployment;
+mod dkim_rotation;
+mod domain_health;
 mod inbound;
 mod ingest;
 mod injection;
+mod ip_health;
 mod mail;
+mod messages;
 mod monitoring;
 mod notifications;
 mod operations;
 mod outbound;
+mod policy_tests;
+mod queues;
 mod retention;
 mod role;
 mod suppression;
+mod suppression_directory;
 mod suppression_sync;
 mod user;
+mod warmup;
 mod worker_error;
 mod worker_status;
 
+pub use alert_conditions::PgAlertConditions;
+pub use alerts::PgAlertRepository;
+pub use analytics::PgAnalyticsRepository;
 pub use audit::PgAuditRepository;
+pub use bounce_rule::PgBounceRuleRepository;
 pub use certificates::PgCertificateRepository;
 pub use cluster::PgNodeRegistryRepository;
+pub use config_catalog::PgConfigCatalogRepository;
+pub use config_versions::PgConfigStateRepository;
+pub use dashboard::PgDashboardRepository;
 pub use deliverability::{
-    PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
+    PgDkimRepository, PgDmarcRepository, PgDsnRepository, PgFeedbackRepository,
     PgTlsPolicyRepository,
 };
+pub use deployment::PgDeploymentRepository;
+pub use dkim_rotation::PgDkimRotationRepository;
+pub use domain_health::PgDomainHealthRepository;
 pub use inbound::{PgInboundRepository, PgRspamdRepository};
 pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;
+pub use ip_health::PgIpHealthRepository;
 pub use mail::PgMailRepository;
+pub use messages::PgMessageRepository;
 pub use monitoring::PgMonitoringRepository;
 pub use notifications::PgNotificationRepository;
 pub use operations::{
-    PgClassificationRepository, PgDashboardRepository, PgEventProcessorRepository,
-    PgGlobalSettingsRepository, PgMonitorRepository,
+    PgClassificationRepository, PgEventProcessorRepository, PgGlobalSettingsRepository,
+    PgMonitorRepository,
 };
-pub use outbound::{PgConfigStateRepository, PgOutboundRepository};
+pub use outbound::PgOutboundRepository;
+pub use policy_tests::PgPolicyTestRepository;
+pub use queues::PgQueueRepository;
 pub use retention::PgRetentionRepository;
 pub use role::PgRoleRepository;
 pub use suppression::PgSuppressionRepository;
 pub use suppression_sync::PgSuppressionSync;
 pub use user::PgUserRepository;
+pub use warmup::PgWarmupRepository;
 pub use worker_error::PgWorkerErrorRepository;
 pub use worker_status::PgWorkerStatusRepository;
 

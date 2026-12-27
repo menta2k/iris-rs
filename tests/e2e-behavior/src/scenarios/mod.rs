@@ -1151,7 +1151,7 @@ fn create_scan_route(p: &dyn EnvironmentProvider, mode: &str) -> anyhow::Result<
             serde_json::json!({
                 "domain": "sink.test",
                 "kind": "forward",
-                "destination": "relay.test",
+                "destination": "sink.test:25",
                 "spam_scan": mode,
                 "enabled": true,
             }),

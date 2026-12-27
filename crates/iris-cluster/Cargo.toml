@@ -9,6 +9,7 @@ edition = "2021"
 # off-by-default `raft` feature, so single-node builds never pull openraft/redb.
 [dependencies]
 iris-core = { workspace = true }
+chrono = { workspace = true }
 # Only used by the openraft node (raft/node.rs); optional so a default build
 # (shim only) doesn't flag it unused.
 iris-config = { workspace = true, optional = true }
@@ -49,6 +50,7 @@ raft = [
 
 [dev-dependencies]
 iris-core = { workspace = true }
+chrono = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

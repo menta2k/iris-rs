@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import AlertBadge from './components/AlertBadge.vue'
 import NavSidebar from './components/NavSidebar.vue'
 import { useAuthStore } from './stores/auth'
 
@@ -50,6 +51,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
             <span class="burger" aria-hidden="true"></span>
           </button>
           <div class="appbar-spacer"></div>
+          <AlertBadge v-if="auth.can('alerts:read')" />
           <div v-if="auth.user" class="whoami">
             <span class="whoami-email">{{ auth.user.email }}</span>
             <span class="whoami-role">{{ auth.user.roles.join(', ') }}</span>

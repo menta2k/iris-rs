@@ -110,3 +110,19 @@ fn no_verp_block_when_disabled() {
     // And with neither configured, identical to the bare default.
     assert!(!baseline.content.contains("iris_verp_rewrite"));
 }
+
+/// Spec 012: the mail log names the sender, not the signed return address.
+#[test]
+fn log_records_carry_the_original_sender() {
+    let mut on = verp_snapshot();
+    on.global.log_hook_url = "http://iris:8080/log".into();
+    let mut off = on.clone();
+    off.global.verp.enabled = false;
+    let (on, off) = (render(&on).unwrap(), render(&off).unwrap());
+    assert!(on.is_valid(), "{:?}", on.lint_issues);
+    let kept = on.content.find("msg:set_meta('iris_sender'").unwrap();
+    assert!(kept < on.content.find("msg:set_sender(").unwrap());
+    assert!(on.content.contains("meta = { 'iris_sender' }"));
+    assert!(!off.content.contains("iris_sender"));
+    assert_ne!(on.init_checksum, off.init_checksum, "needs a restart");
+}

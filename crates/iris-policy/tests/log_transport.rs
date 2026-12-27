@@ -80,3 +80,37 @@ fn redis_stream_without_seed_falls_back() {
     assert!(!r.content.contains("'XADD'"));
     assert!(r.content.contains("client:post('http://iris:8080/log')"));
 }
+
+/// Spec 012: only with the setting on, receptions and failed attempts are shipped.
+#[test]
+fn message_events_are_shipped_only_when_recorded() {
+    for redis in [false, true] {
+        let global = |record_message_events| ResolvedGlobalSettings {
+            log_hook_url: "http://iris:8080/log".into(),
+            suppression_redis_url: "redis://127.0.0.1:6379/0".into(),
+            log_transport: if redis {
+                LogTransport::RedisStream {
+                    stream: "iris.mail.events".into(),
+                }
+            } else {
+                LogTransport::Http
+            },
+            record_message_events,
+            ..Default::default()
+        };
+        let policy = |on| {
+            let snapshot = ConfigSnapshot {
+                global: global(on),
+                ..Default::default()
+            };
+            render(&snapshot).unwrap()
+        };
+        let (off, on) = (policy(false), policy(true));
+        assert!(on.is_valid(), "{:?}", on.lint_issues);
+        assert!(off.content.contains("'TransientFailure' then"));
+        assert!(!on.content.contains("'TransientFailure' then"));
+        assert_eq!(off.init_checksum, on.init_checksum, "a reload is enough");
+    }
+    let json = serde_json::to_string(&ResolvedGlobalSettings::default()).unwrap();
+    assert!(!json.contains("record_message_events"), "changes revisions");
+}

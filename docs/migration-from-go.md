@@ -96,7 +96,9 @@ dependencies:
    MFA secrets cannot be exported from the old system in plaintext — operators
    **re-enroll TOTP** after cutover (`POST /auth/mfa/enroll`).
 2. **Outbound**: VMTAs → VMTA groups (reference VMTA ids) → listeners → routing
-   rules → warmup schedules → blueprints (`/blueprints/seed`) → automation rules.
+   rules → blueprints (`/blueprints/seed`) → automation rules.
+   Warm-up schedules have another form here: create them anew with a plan of daily numbers
+   for addresses that are still being warmed up.
 3. **Deliverability**: DKIM domains (see §5 for the private-key decision),
    TLS policies, bounce rules, feedback loops, suppressions.
 4. **Inbound**: inbound routes.

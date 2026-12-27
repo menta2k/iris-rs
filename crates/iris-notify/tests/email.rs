@@ -66,6 +66,7 @@ fn test() -> Notification {
         event: "test".into(),
         subject: "Hello\r\nBcc: x@example.org".into(),
         text: "It works".into(),
+        ..Notification::default()
     }
 }
 

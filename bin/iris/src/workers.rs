@@ -53,6 +53,20 @@ pub fn status_node_id(cfg: &Config) -> String {
     }
 }
 
+/// Every node looks after its own KumoMTA, whoever is the leader.
+pub fn spawn_queues(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    repo: Arc<dyn iris_core::NodeQueueRepository>,
+    mta: Arc<dyn iris_mta::MtaAdapter>,
+) {
+    let node_id = status_node_id(cfg);
+    let leader = Arc::new(iris_cluster::PermanentLeader::new(node_id.clone()));
+    let (job, report) = iris_workers::queue_jobs(repo, mta, node_id);
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), leader.clone())));
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(report), leader)));
+}
+
 /// Each source has its own connection because its reads block.
 fn source(cfg: &Config, stream: &str) -> StreamSource {
     StreamSource::new(redis::handle(cfg), stream, STREAM_GROUP, consumer_name(cfg))
@@ -74,6 +88,23 @@ pub fn spawn_log_stream(
     )));
 }
 
+/// Operator-set (spec 004 FR-008), the same value kumod signs with. It is never stored
+/// in the configuration nor rendered into the policy.
+fn verp_secret() -> Option<String> {
+    std::env::var("IRIS_VERP_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+/// Recognises return addresses that Iris signed, if that is configured.
+pub fn verp_key(cfg: &Config) -> Option<iris_core::VerpKey> {
+    let secret = cfg.verp.enabled.then(verp_secret).flatten()?;
+    Some(iris_core::VerpKey::new(
+        secret,
+        usize::from(cfg.verp.hmac_len),
+    ))
+}
+
 /// Ingest bounce messages (spec 004 US1). They suppress only with a return address
 /// signed with `IRIS_VERP_SECRET`, and only the recipient of the signed message;
 /// anything else could be forged, and is just recorded.
@@ -84,13 +115,8 @@ pub fn spawn_dsn(
     settings: Arc<SettingsProvider>,
 ) {
     let mut ingestor = DsnIngestor::new(repo, settings);
-    // Operator-set (FR-008), the same value kumod signs with. It is never stored
-    // in the configuration nor rendered into the policy.
-    let verp_secret = std::env::var("IRIS_VERP_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty());
     if cfg.verp.enabled {
-        match verp_secret {
+        match verp_secret() {
             Some(secret) => {
                 ingestor = ingestor.with_verp_secret(secret, usize::from(cfg.verp.hmac_len));
             }
@@ -121,6 +147,37 @@ pub fn spawn_probes(
 ) {
     let job = Arc::new(ProbeJob::new(services));
     supervisor.spawn(Arc::new(LeaderOnly::new(job, leadership)));
+}
+
+/// Check the sending domains and end key rotations (spec 018): one node does it, but every
+/// node deletes its own old key files.
+pub fn spawn_domains(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    checker: Arc<iris_workers::DomainChecker>,
+    rotations: Arc<dyn iris_core::DkimRotationRepository>,
+    applied: Arc<dyn iris_core::ConfigStateRepository>,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) {
+    let checks = Arc::new(iris_workers::DomainHealthJob::new(checker));
+    supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));
+    let retire = Arc::new(iris_workers::RetireKeysJob::new(rotations.clone(), applied));
+    supervisor.spawn(Arc::new(LeaderOnly::new(retire, leadership)));
+    let policy = cfg.kumomta.config_path.clone().into();
+    let files = Arc::new(iris_workers::KeyFilesJob::new(rotations, policy));
+    let everywhere = Arc::new(iris_cluster::PermanentLeader::new(status_node_id(cfg)));
+    supervisor.spawn(Arc::new(LeaderOnly::new(files, everywhere)));
+}
+
+/// Check the sending addresses and move their warm-ups on (specs 015 and 016).
+pub fn spawn_sending_ips(
+    supervisor: &Supervisor,
+    checks: Arc<iris_workers::IpHealthJob>,
+    warmup: iris_workers::WarmupJob,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) {
+    supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(warmup), leadership)));
 }
 
 /// Obtain certificates on one node and install them on every node (spec 010 US3).

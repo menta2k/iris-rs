@@ -2,6 +2,10 @@
 //! [`ConfigSnapshot`] renders to byte-identical Lua via a minijinja template;
 //! checksums and the lint gate are computed on the result.
 
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr};
+
+use iris_core::warmup::node_limit;
 use iris_core::{ConfigSnapshot, DomainError, DomainResult, NodeIdentity, RenderedPolicy};
 use minijinja::{context, Environment};
 
@@ -18,13 +22,93 @@ struct AllowedFromView {
     domains: Vec<String>,
 }
 
+/// Spec 016: a source with a limit per day.
+#[derive(Debug, serde::Serialize)]
+struct WarmupView {
+    id: String,
+    name: String,
+    fallback: String,
+}
+
+/// Who may send mail to inbound routes.
+#[derive(Debug, Default, serde::Serialize)]
+struct InboundView {
+    domains: Vec<RouteDomain>,
+    /// Empty if every domain has a route for all of its addresses.
+    addresses: Vec<String>,
+    needs_login: Vec<String>,
+    relay_hosts: Vec<RelayHosts>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct RouteDomain {
+    name: String,
+    all: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct RelayHosts {
+    via: String,
+    hosts: Vec<String>,
+}
+
+fn inbound_view(snap: &ConfigSnapshot) -> InboundView {
+    let mut domains: BTreeMap<String, bool> = BTreeMap::new();
+    let mut addresses = Vec::new();
+    for route in &snap.inbound_routes {
+        let value = route.domain.trim().to_lowercase();
+        let single = route.match_kind == "address";
+        let domain = value.rsplit('@').next().unwrap_or_default().to_string();
+        *domains.entry(domain).or_default() |= !single;
+        if single {
+            addresses.push(value);
+        }
+    }
+    if domains.is_empty() {
+        return InboundView::default();
+    }
+    if domains.values().all(|all| *all) {
+        addresses.clear();
+    }
+    let listeners = || snap.listeners.iter().filter(|l| l.enabled);
+    InboundView {
+        domains: domains
+            .into_iter()
+            .map(|(name, all)| RouteDomain { name, all })
+            .collect(),
+        addresses,
+        needs_login: listeners()
+            .filter(|l| l.require_auth)
+            .map(|l| received_via(&l.bind, l.port))
+            .collect(),
+        relay_hosts: listeners()
+            .map(|l| RelayHosts {
+                via: received_via(&l.bind, l.port),
+                hosts: l.relay_allowlist.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// `host[:port]` as kumod wants it: an address without a name goes in brackets.
+fn smarthost(value: String) -> String {
+    let value = value.trim();
+    if value.parse::<IpAddr>().is_ok() {
+        return format!("[{value}]");
+    }
+    match value.rsplit_once(':') {
+        Some((ip, port)) if ip.parse::<Ipv4Addr>().is_ok() => format!("[{ip}]:{port}"),
+        _ => value.to_string(),
+    }
+}
+
 /// The `received_via` that kumod reports for a listener: the address that the client
 /// connected to. That can be any address if the listener is bound to all of them,
 /// which is `*` here.
 fn received_via(bind: &str, port: i32) -> String {
-    match bind.trim_matches(['[', ']']).parse::<std::net::IpAddr>() {
+    match bind.trim_matches(['[', ']']).parse::<IpAddr>() {
         Ok(ip) if ip.is_unspecified() => format!("*:{port}"),
-        Ok(std::net::IpAddr::V6(ip)) => format!("[{ip}]:{port}"),
+        Ok(IpAddr::V6(ip)) => format!("[{ip}]:{port}"),
         _ => format!("{bind}:{port}"),
     }
 }
@@ -73,9 +157,16 @@ fn environment() -> Environment<'static> {
     env.set_trim_blocks(true);
     env.add_filter("tls_enum", tls_enum);
     env.add_filter("lua_str", lua_str);
+    env.add_filter("lua_comment", lua_comment);
+    env.add_filter("smarthost", smarthost);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
     env
+}
+
+/// Text for a `--` comment, which a line break would end.
+fn lua_comment(value: String) -> String {
+    value.replace(|c: char| c.is_control(), " ")
 }
 
 /// Render a snapshot into a [`RenderedPolicy`] (content + checksums + lint).
@@ -84,6 +175,10 @@ fn environment() -> Environment<'static> {
 /// # Errors
 /// Returns an internal error only if templating itself fails (a bug).
 pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
+    render_policy(snapshot, false)
+}
+
+fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<RenderedPolicy> {
     let snap = snapshot.clone().sorted();
     let env = environment();
     let tmpl = env.get_template("policy").expect("template present");
@@ -99,9 +194,19 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
             domains: l.allowed_from_domains.clone(),
         })
         .collect();
+    let warmups: Vec<WarmupView> = snap
+        .warmups
+        .iter()
+        .map(|w| WarmupView {
+            id: format!("{}:{}", w.id, w.ip),
+            name: w.name.clone(),
+            fallback: node_limit(w.first_day, 1),
+        })
+        .collect();
     let content = tmpl
         .render(context! {
             allowed_from => allowed_from,
+            inbound => inbound_view(&snap),
             listeners => snap.listeners,
             vmtas => snap.vmtas,
             vmta_groups => snap.vmta_groups,
@@ -110,7 +215,9 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
             tls_policies => snap.tls_policies,
             inbound_routes => snap.inbound_routes,
             smtp_auth_users => snap.smtp_auth_users,
+            warmups => warmups,
             global => snap.global,
+            maintenance => maintenance,
         })
         .map_err(|e| DomainError::internal(format!("policy render: {e}")))?;
     // Normalize a trailing newline so checksums are stable across templating tweaks.
@@ -175,5 +282,5 @@ pub fn render_for_node(
         }
         // else: leave as configured (unmapped IP / single-proxy fallback).
     }
-    render(&snap)
+    render_policy(&snap, node.maintenance)
 }

@@ -3,8 +3,9 @@
 //! state (adopted epoch/checksum/status) is written by the node itself.
 
 use async_trait::async_trait;
+use iris_core::deployment::Maintenance;
 use iris_core::entity::{ClusterNode, NodeRegistration};
-use iris_core::repo::NodeRegistryRepository;
+use iris_core::repo::{AppliedConfig, NodeRegistryRepository};
 use iris_core::DomainResult;
 use sqlx::{PgPool, Row};
 
@@ -39,13 +40,24 @@ fn row_to_node(r: &sqlx::postgres::PgRow) -> DomainResult<ClusterNode> {
         adopted_checksum: r.get("adopted_checksum"),
         policy_format_supported: r.get("policy_format_supported"),
         last_seen: r.get("last_seen"),
+        maintenance: r
+            .get::<Option<_>, _>("maintenance_since")
+            .map(|since| Maintenance {
+                since,
+                by: r.get::<Option<_>, _>("maintenance_by").unwrap_or_default(),
+                reason: r
+                    .get::<Option<_>, _>("maintenance_reason")
+                    .unwrap_or_default(),
+                refuses_since: r.get("maintenance_refuses_since"),
+            }),
     })
 }
 
 const SELECT_COLS: &str = "node_id, status, listeners::text AS listeners, hostname,
     spool_paths->>'data' AS spool_data_path, spool_paths->>'meta' AS spool_meta_path,
     owned_egress_ips::text AS owned_egress_ips, proxy_endpoint,
-    adopted_epoch, adopted_checksum, policy_format_supported, last_seen";
+    adopted_epoch, adopted_checksum, policy_format_supported, last_seen,
+    maintenance_since, maintenance_by, maintenance_reason, maintenance_refuses_since";
 
 #[async_trait]
 impl NodeRegistryRepository for PgNodeRegistryRepository {
@@ -121,23 +133,48 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
     async fn set_adopted(
         &self,
         node_id: &str,
-        epoch: i64,
-        checksum: &str,
+        config: &AppliedConfig,
         status: &str,
+        refuses_mail: bool,
     ) -> DomainResult<()> {
         sqlx::query(
             "UPDATE cluster_nodes
-             SET adopted_epoch = $2, adopted_checksum = $3, status = $4, last_seen = now()
+             SET adopted_epoch = $2, adopted_checksum = $3, status = $4, last_seen = now(),
+                 adopted_snapshot = $5::jsonb, adopted_format = $6,
+                 maintenance_refuses_since =
+                     CASE WHEN $7 THEN coalesce(maintenance_refuses_since, now()) END
              WHERE node_id = $1",
         )
         .bind(node_id)
-        .bind(epoch)
-        .bind(checksum)
+        .bind(config.epoch)
+        .bind(&config.checksum)
         .bind(status)
+        .bind(&config.snapshot)
+        .bind(config.policy_format)
+        .bind(refuses_mail)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;
         Ok(())
+    }
+
+    async fn adopted(&self, node_id: &str) -> DomainResult<Option<AppliedConfig>> {
+        let row = sqlx::query(
+            "SELECT adopted_snapshot::text AS snapshot, adopted_epoch, adopted_checksum,
+                    adopted_format FROM cluster_nodes
+             WHERE node_id = $1 AND adopted_snapshot IS NOT NULL AND adopted_format IS NOT NULL",
+        )
+        .bind(node_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(row.map(|r| AppliedConfig {
+            snapshot: r.get("snapshot"),
+            epoch: r.get("adopted_epoch"),
+            checksum: r.get("adopted_checksum"),
+            policy_format: r.get("adopted_format"),
+            ..AppliedConfig::default()
+        }))
     }
 
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()> {

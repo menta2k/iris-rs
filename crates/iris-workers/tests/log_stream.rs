@@ -19,6 +19,8 @@ use serde_json::json;
 struct FakeRepo {
     seen: Mutex<HashSet<String>>,
     suppressed: Mutex<Vec<NewSuppression>>,
+    /// Types of the events, which are stored apart from results.
+    events: Mutex<Vec<(String, String)>>,
 }
 
 #[async_trait]
@@ -44,6 +46,15 @@ impl IngestRepository for FakeRepo {
             inserted,
             suppressed,
         })
+    }
+    async fn ingest_event(&self, rec: NewMailRecord, key: &str) -> DomainResult<bool> {
+        let event = (rec.kind, key.to_string());
+        let mut events = self.events.lock().unwrap();
+        let new = !events.contains(&event);
+        if new {
+            events.push(event);
+        }
+        Ok(new)
     }
     async fn ingest_dsn(&self, _: NewDsn, _: IngestEffect) -> DomainResult<IngestOutcome> {
         Err(DomainError::internal("not used"))
@@ -152,4 +163,102 @@ async fn redis_direct_record_ingests_identically_to_http_path() {
     let value: serde_json::Value = serde_json::from_str(record_field).unwrap();
     let out = ing.ingest(&value).await.unwrap();
     assert!(out.inserted && out.suppressed);
+}
+
+/// Spec 012 FR-004: stored as the result, they would hide the real one.
+#[tokio::test]
+async fn what_happens_before_the_result_is_stored_apart() {
+    let repo = Arc::new(FakeRepo::default());
+    let ingestor = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
+    let record = |kind: &str, attempt: i64| {
+        json!({ "type": kind, "id": "m", "recipient": "a@b.c", "timestamp": 1_798_329_600,
+                "num_attempts": attempt, "response": "550 5.1.1 user unknown" })
+    };
+    for r in [
+        record("Reception", 0),
+        record("TransientFailure", 0),
+        record("TransientFailure", 1),
+        record("AdminRebind", 1),
+    ] {
+        assert!(ingestor.ingest(&r).await.unwrap().inserted);
+        assert!(!ingestor.ingest(&r).await.unwrap().inserted, "again");
+    }
+    assert!(repo.seen.lock().unwrap().is_empty());
+    assert!(
+        ingestor
+            .ingest(&record("Delivery", 2))
+            .await
+            .unwrap()
+            .inserted
+    );
+    assert_eq!(repo.events.lock().unwrap().len(), 4);
+    assert!(repo.suppressed.lock().unwrap().is_empty());
+}
+
+/// Spec 018 FR-006: the operator's rule decides before Iris does.
+#[tokio::test]
+async fn an_own_rule_decides_first() {
+    use iris_core::bounce_rule::{BounceRuleSettings, RuleAction};
+    use iris_core::{BounceRule, BounceRuleRepository};
+
+    struct Rules(Vec<BounceRule>);
+    #[async_trait]
+    impl BounceRuleRepository for Rules {
+        async fn list(&self) -> DomainResult<Vec<BounceRule>> {
+            Ok(self.0.clone())
+        }
+        async fn create(&self, _: BounceRuleSettings) -> DomainResult<BounceRule> {
+            unreachable!()
+        }
+        async fn update(
+            &self,
+            _: uuid::Uuid,
+            _: &BounceRuleSettings,
+            _: BounceRuleSettings,
+        ) -> DomainResult<BounceRule> {
+            unreachable!()
+        }
+        async fn delete(&self, _: uuid::Uuid) -> DomainResult<()> {
+            unreachable!()
+        }
+        async fn reorder(&self, _: &[uuid::Uuid]) -> DomainResult<()> {
+            unreachable!()
+        }
+    }
+    let rule = |position, pattern: &str, action| BounceRule {
+        id: uuid::Uuid::nil(),
+        position,
+        settings: BounceRuleSettings {
+            pattern: pattern.into(),
+            note: String::new(),
+            action,
+            min_attempts: 1,
+            suppress_ttl: Some(3_600),
+            enabled: true,
+        },
+    };
+    let rules = Rules(vec![
+        rule(1, "5.1.1", RuleAction::Ignore),
+        rule(2, "blocked", RuleAction::Suppress),
+    ]);
+    let repo = Arc::new(FakeRepo::default());
+    let provider = SettingsProvider::new(Arc::new(FakeSettings::new(GlobalSettings::default())))
+        .with_rules(Arc::new(rules));
+    let ing = LogIngestor::new(repo.clone(), Arc::new(provider));
+
+    let out = ing
+        .ingest(&bounce("1", "a@x.test", UNKNOWN_USER))
+        .await
+        .unwrap();
+    assert!(!out.suppressed);
+    let out = ing
+        .ingest(&bounce("2", "b@x.test", "550 5.7.1 blocked"))
+        .await
+        .unwrap();
+    assert!(out.suppressed);
+    let made = repo.suppressed.lock().unwrap();
+    assert_eq!(
+        (made[0].reason.as_str(), made[0].ttl_secs),
+        ("rule: blocked", Some(3_600))
+    );
 }

@@ -11,6 +11,7 @@ pub mod kick;
 pub mod scan;
 pub mod streams;
 pub mod throttle;
+pub mod warmup;
 
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ pub use kick::{publish_config_kick, subscribe_config_kick, CONFIG_KICK_CHANNEL};
 pub use scan::ScanNode;
 pub use streams::{Consumer, StreamMessage, StreamProducer};
 pub use throttle::throttle_backend_node;
+pub use warmup::RedisWarmupLimits;
 
 /// How long one attempt to reach Redis may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);

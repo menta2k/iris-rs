@@ -1,4 +1,4 @@
-//! Operations endpoints (US7): dashboard, queues + service control, global
+//! Operations endpoints (US7): dashboard, global
 //! settings, subject classifications, event processors (+test), retention
 //! (+run), system monitor (+test), and the sender diagnosis.
 
@@ -7,7 +7,6 @@ use axum::http::StatusCode;
 use axum::Json;
 use iris_core::entity::{GlobalSettings, MonitorSettings};
 use iris_core::{is_valid_domain, DomainError, Permission};
-use iris_mta::MtaCommand;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -34,6 +33,7 @@ pub async fn dashboard_summary(
         "bounces": summary.bounces,
         "suppressions": summary.suppressions,
         "probes": summary.probes,
+        "counted_from": summary.counted_from,
         "workers_healthy": super::workers::healthy(svc).await?,
     } })))
 }
@@ -47,36 +47,6 @@ pub async fn dashboard_stats(
     u.require(Permission::DashboardRead)?;
     let stats = s.services()?.dashboard.stats().await?;
     Ok(Json(json!({ "data": stats })))
-}
-
-// ---- Queues + service control ----
-
-pub async fn list_queues(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::QueueRead)?;
-    let queues = s.services()?.mta.list_queues().await?;
-    Ok(Json(json!({ "data": queues })))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct QueueAction {
-    pub action: String, // suspend | resume | bounce
-    pub queue: String,
-}
-
-pub async fn queue_action(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<QueueAction>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::QueueControl)?;
-    let cmd = match b.action.as_str() {
-        "suspend" => MtaCommand::SuspendQueue(b.queue),
-        "resume" => MtaCommand::ResumeQueue(b.queue),
-        "bounce" => MtaCommand::BounceQueue(b.queue),
-        other => return Err(DomainError::validation(format!("unknown action: {other}")).into()),
-    };
-    let summary = s.services()?.mta.execute(cmd).await?;
-    Ok(Json(json!({ "data": { "summary": summary } })))
 }
 
 // ---- Global settings ----
@@ -106,6 +76,7 @@ fn settings_json(g: &GlobalSettings) -> Value {
             "auto_suppress_hard_bounces": "live",
             "soft_bounce_threshold": "live",
             "fbl_require_verification": "live",
+            "record_message_events": "apply",
         },
     })
 }
@@ -121,10 +92,12 @@ pub struct SettingsBody {
     pub auto_suppress_hard_bounces: bool,
     pub soft_bounce_threshold: i32,
     pub fbl_require_verification: bool,
+    /// Missing in requests of older clients, which keeps the value.
+    pub record_message_events: Option<bool>,
 }
 
 impl SettingsBody {
-    fn validated(self) -> Result<GlobalSettings, DomainError> {
+    fn validated(self, old: &GlobalSettings) -> Result<GlobalSettings, DomainError> {
         let bounce_domain = self.bounce_domain.trim().trim_end_matches('.');
         if !bounce_domain.is_empty() && !is_valid_domain(bounce_domain) {
             return Err(DomainError::validation(
@@ -147,6 +120,9 @@ impl SettingsBody {
             auto_suppress_hard_bounces: self.auto_suppress_hard_bounces,
             soft_bounce_threshold: self.soft_bounce_threshold,
             fbl_require_verification: self.fbl_require_verification,
+            record_message_events: self
+                .record_message_events
+                .unwrap_or(old.record_message_events),
         })
     }
 }
@@ -165,8 +141,8 @@ pub async fn update_global_settings(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
     let svc = s.services()?;
-    let wanted = b.validated()?;
     let old = svc.global_settings.get().await?;
+    let wanted = b.validated(&old)?;
     let new = svc.global_settings.update(wanted).await?;
     crate::audit::record(
         svc.audit.as_ref(),

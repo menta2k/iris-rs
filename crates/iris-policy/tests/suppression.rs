@@ -24,7 +24,7 @@ fn renders_suppression_gate_when_redis_configured() {
     let c = rendered.content;
     // Reads iris's own key scheme on the configured Valkey, memoized.
     assert!(
-        c.contains("'EXISTS', 'suppress:' .. recipient"),
+        c.contains("'EXISTS', 'suppress:' .. string.lower(recipient)"),
         "expected an EXISTS lookup against the suppress:<address> key:\n{c}"
     );
     assert!(

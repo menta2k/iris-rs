@@ -12,11 +12,11 @@ use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
-    PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
-    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
-    PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
-    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
+    PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
+    PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository, PgDkimRepository,
+    PgDmarcRepository, PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository,
+    PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
+    PgMailRepository, PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
     PgNotificationRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
     PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
     PgWorkerErrorRepository, PgWorkerStatusRepository,
@@ -125,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
         Some(suppression_cache.clone()),
     ));
     let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
-    let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
+    let bounces = Arc::new(PgBounceRuleRepository::new(pool.clone()));
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -177,16 +177,14 @@ async fn main() -> anyhow::Result<()> {
             .with_admin_url(cfg.kumomta.base_url.clone()),
         )
     };
+    let mta_for_queues = mta.clone();
     let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let mut policy_service = PolicyService::new(
-        outbound.clone(),
+        Arc::new(PgConfigCatalogRepository::new(pool.clone())),
         config_state.clone(),
         audit.clone(),
         mta.clone(),
     )
-    .with_deliverability(dkim.clone(), tls.clone())
-    .with_inbound(inbound.clone())
-    .with_injection(injection_for_policy.clone())
     .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
     .with_rspamd_url(if cfg.rspamd.stub {
         String::new()
@@ -209,7 +207,6 @@ async fn main() -> anyhow::Result<()> {
     // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
     // config renders no VERP policy.
     .with_verp(cfg.verp.to_resolved())
-    .with_global_settings(global_settings.clone())
     // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
     .with_egress_tuning(
         cfg.throughput.cluster_throttles && cfg.cluster.enabled,
@@ -263,11 +260,26 @@ async fn main() -> anyhow::Result<()> {
     let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));
     let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
     let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
+    let analytics = Arc::new(iris_db::PgAnalyticsRepository::new(pool.clone()));
+    let queues = Arc::new(iris_db::PgQueueRepository::new(pool.clone()));
     let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
     let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
     let submitter = integrations::submitter(&cfg, outbound.clone());
     integrations::log_modes(&cfg);
     let notifier = Arc::new(integrations::notifier(&cfg)?);
+    let channels = Arc::new(PgNotificationRepository::new(pool.clone()));
+    let alerts = Arc::new(iris_db::PgAlertRepository::new(pool.clone()));
+    let blocklists = Arc::new(iris_api::Blocklists::new(
+        cfg.integrations.blocklists.clone(),
+        Arc::new(iris_api::SystemDns),
+    ));
+    let ip_health = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
+    let ip_checks = Arc::new(iris_workers::IpHealthJob::new(
+        ip_health.clone(),
+        blocklists.clone(),
+        Arc::new(iris_selftest::live::LiveDns::from_system()),
+    ));
+    let warmups = Arc::new(iris_db::PgWarmupRepository::new(pool.clone()));
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
     // working for known credentials during a Postgres outage (US1 / research D6).
@@ -310,6 +322,7 @@ async fn main() -> anyhow::Result<()> {
     // /cluster/status drift view and the reconcile worker. Only surfaced to the API
     // in cluster mode; single-node has no peers to track.
     let node_registry = Arc::new(PgNodeRegistryRepository::new(pool.clone()));
+    let deployments = Arc::new(iris_db::PgDeploymentRepository::new(pool.clone()));
 
     // Config-kick publisher (003 US1): announces a new published epoch so peers
     // reconcile promptly. Cluster-only and best-effort — absent/failed, nodes
@@ -334,7 +347,8 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // API.
-    let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
+    let worker_settings =
+        Arc::new(SettingsProvider::new(global_settings.clone()).with_rules(bounces.clone()));
     let certificates = Arc::new(PgCertificateRepository::new(pool.clone()));
     let probe_services = iris_workers::ProbeServices {
         repo: monitoring.clone(),
@@ -350,11 +364,38 @@ async fn main() -> anyhow::Result<()> {
         simulated: cfg.integration_settings().mailbox_status().mode
             == iris_core::IntegrationMode::Simulated,
     };
+    let dkim_rotations = Arc::new(iris_db::PgDkimRotationRepository::new(pool.clone()));
+    let domain_health = Arc::new(iris_db::PgDomainHealthRepository::new(pool.clone()));
+    let domain_checker = Arc::new(iris_workers::DomainChecker::new(
+        dkim.clone(),
+        outbound.clone(),
+        domain_health.clone(),
+        Arc::new(iris_selftest::live::LiveDns::from_system()),
+    ));
+    let warmup_job = iris_workers::WarmupJob {
+        schedules: warmups.clone(),
+        analytics: analytics.clone(),
+        health: ip_health.clone(),
+        applied: config_state.clone(),
+        nodes: cfg.cluster.enabled.then(|| node_registry.clone() as _),
+        limits: Arc::new(iris_redis::RedisWarmupLimits::new(redis_handle.clone())),
+    };
     let services = Services {
+        dkim_rotations: dkim_rotations.clone(),
+        domain_health,
+        domain_checker: domain_checker.clone(),
+        messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
+        analytics: analytics.clone(),
+        warmups: warmups.clone(),
+        policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
+        ip_health: ip_health.clone(),
+        ip_checks: ip_checks.clone(),
+        queues: queues.clone(),
+        verp_key: workers::verp_key(&cfg),
         auth,
         users,
         roles,
-        audit,
+        audit: audit.clone(),
         outbound,
         policy,
         mail,
@@ -362,9 +403,11 @@ async fn main() -> anyhow::Result<()> {
         worker_errors,
         worker_status,
         dkim,
+        suppression_directory: suppressions.clone(),
         suppressions,
         tls,
         bounces,
+        dsn: Arc::new(PgDsnRepository::new(pool.clone())),
         feedback,
         dmarc,
         inbound,
@@ -377,15 +420,13 @@ async fn main() -> anyhow::Result<()> {
         retention: retention.clone(),
         monitor,
         certificates: certificates.clone(),
-        notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
+        notifications: channels.clone(),
+        alerts: alerts.clone(),
         dashboard,
         mta,
-        notifier,
+        notifier: notifier.clone(),
         submitter,
-        blocklists: Arc::new(iris_api::Blocklists::new(
-            cfg.integrations.blocklists.clone(),
-            Arc::new(iris_api::SystemDns),
-        )),
+        blocklists,
         integrations: cfg.integration_settings(),
         certificate_dir: cfg.integrations.certificate_dir.clone(),
         cloudflare_api_url: cfg.integrations.cloudflare_api_url.clone(),
@@ -402,6 +443,9 @@ async fn main() -> anyhow::Result<()> {
         } else {
             None
         },
+        maintenance: deployments.clone(),
+        deployments: deployments.clone(),
+        traffic: Arc::default(),
         config_kick,
     };
     let state = AppState::with_services(
@@ -423,10 +467,35 @@ async fn main() -> anyhow::Result<()> {
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
     }
+    workers::spawn_queues(&cfg, &supervisor, queues, mta_for_queues);
+    supervisor.spawn(Arc::new(LeaderOnly::new(
+        Arc::new(iris_workers::StatisticsJob::new(analytics)),
+        leadership.clone(),
+    )));
     supervisor.spawn(Arc::new(LeaderOnly::new(
         Arc::new(RetentionJob::new(retention.clone())),
         leadership.clone(),
     )));
+    workers::spawn_domains(
+        &cfg,
+        &supervisor,
+        domain_checker,
+        dkim_rotations,
+        config_state.clone(),
+        leadership.clone(),
+    );
+    workers::spawn_sending_ips(&supervisor, ip_checks, warmup_job, leadership.clone());
+    let conditions = Arc::new(iris_db::PgAlertConditions::new(pool.clone()));
+    let checks = Arc::new(iris_workers::AlertsJob::new(alerts.clone(), conditions));
+    supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));
+    let sender = Arc::new(iris_workers::AlertSenderJob::new(
+        alerts,
+        channels,
+        notifier,
+        build_cipher(&cfg)?,
+        cfg.integration_settings().notifications_status(true),
+    ));
+    supervisor.spawn(Arc::new(LeaderOnly::new(sender, leadership.clone())));
     workers::spawn_certificates(
         &cfg,
         &supervisor,
@@ -444,6 +513,10 @@ async fn main() -> anyhow::Result<()> {
     // policy from the shared snapshot + its registered node identity.
     if cfg.cluster.enabled {
         let node_id = leadership.state().node_id.as_str().to_string();
+        supervisor.spawn(Arc::new(LeaderOnly::new(
+            Arc::new(iris_workers::DeploymentJob::new(deployments.clone(), audit)),
+            leadership.clone(),
+        )));
 
         // Self-registration (003 US2, T024, FR-011/012): record this node's
         // self-declared identity so every node can render node-relative egress and
@@ -487,6 +560,7 @@ async fn main() -> anyhow::Result<()> {
             node_id.clone(),
             i32::try_from(iris_core::CURRENT_POLICY_FORMAT).unwrap_or(i32::MAX),
         )
+        .with_deployments(deployments.clone())
         .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
             dkim_for_reconcile,
             cipher_for_reconcile,

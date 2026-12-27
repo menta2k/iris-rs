@@ -47,7 +47,10 @@ const allGroups: NavGroup[] = [
   {
     title: 'Overview',
     icon: 'overview',
-    items: [{ label: 'Dashboard', to: '/', permission: 'dashboard:read' }],
+    items: [
+      { label: 'Dashboard', to: '/', permission: 'dashboard:read' },
+      { label: 'Providers', to: '/providers', permission: 'dashboard:read' },
+    ],
   },
   {
     title: 'Sending',
@@ -57,16 +60,21 @@ const allGroups: NavGroup[] = [
       { label: 'VMTAs', to: '/outbound/vmtas', permission: 'vmta:read' },
       { label: 'VMTA Groups', to: '/outbound/groups', permission: 'vmta:read' },
       { label: 'Routing Rules', to: '/outbound/routing', permission: 'routing:read' },
+      { label: 'Sending IPs', to: '/outbound/sending-ips', permission: 'vmta:read' },
       { label: 'IP Warmup', to: '/outbound/warmup', permission: 'vmta:read' },
       { label: 'Delivery Blueprints', to: '/outbound/blueprints', permission: 'vmta:read' },
       { label: 'Shaping Automation', to: '/outbound/automation', permission: 'vmta:read' },
       { label: 'KumoMTA Config', to: '/operations/kumo-config', permission: 'vmta:read' },
+      { label: 'Config History', to: '/operations/config-history', permission: 'vmta:read' },
     ],
   },
   {
     title: 'Monitoring',
     icon: 'monitoring',
     items: [
+      { label: 'Alerts', to: '/operations/alerts', permission: 'alerts:read' },
+      { label: 'Alert Rules', to: '/operations/alert-rules', permission: 'alerts:read' },
+      { label: 'Message Search', to: '/operations/messages', permission: 'mail:read' },
       { label: 'Mail Logs', to: '/operations/mail-logs', permission: 'mail:read' },
       { label: 'Bounces', to: '/operations/bounces', permission: 'mail:read' },
       { label: 'Bounce Actions', to: '/operations/dsn', permission: 'mail:read' },
@@ -80,6 +88,7 @@ const allGroups: NavGroup[] = [
     title: 'Deliverability',
     icon: 'deliverability',
     items: [
+      { label: 'Domain Health', to: '/domain-safety/health', permission: 'dkim:read' },
       { label: 'DKIM Domains', to: '/domain-safety/dkim', permission: 'dkim:read' },
       { label: 'Suppressions', to: '/domain-safety/suppressions', permission: 'suppression:read' },
       { label: 'TLS Policy', to: '/domain-safety/tls', permission: 'dkim:read' },
@@ -101,6 +110,7 @@ const allGroups: NavGroup[] = [
     title: 'Operations',
     icon: 'operations',
     items: [
+      { label: 'Queues', to: '/operations/queues', permission: 'queue:read' },
       { label: 'Operations Console', to: '/operations/console', permission: 'settings:read' },
       { label: 'Cluster Health', to: '/operations/cluster', permission: 'cluster:read' },
       { label: 'Subject Classifications', to: '/operations/classifications', permission: 'settings:read' },
@@ -113,7 +123,10 @@ const allGroups: NavGroup[] = [
   {
     title: 'Tools',
     icon: 'tools',
-    items: [{ label: 'Self Test', to: '/tools/self-test', permission: 'tools:read' }],
+    items: [
+      { label: 'Policy Simulator', to: '/tools/simulator', permission: 'routing:read' },
+      { label: 'Self Test', to: '/tools/self-test', permission: 'tools:read' },
+    ],
   },
   {
     title: 'Access & Security',

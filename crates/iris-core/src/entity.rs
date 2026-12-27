@@ -25,6 +25,8 @@ pub struct ClusterNode {
     pub adopted_checksum: String,
     pub policy_format_supported: i32,
     pub last_seen: chrono::DateTime<chrono::Utc>,
+    /// Set while the node takes no new mail (spec 017).
+    pub maintenance: Option<crate::deployment::Maintenance>,
 }
 
 /// The self-declared facts a node proposes to the leader at registration (spec
@@ -134,17 +136,6 @@ pub struct RoutingRule {
     pub enabled: bool,
 }
 
-/// An IP warmup schedule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WarmupSchedule {
-    pub id: Uuid,
-    pub vmta_id: Option<Uuid>,
-    pub ip: Option<String>,
-    pub curve: Value,
-    pub status: String, // "active" | "paused" | "completed"
-    pub stage: i32,
-}
-
 /// A delivery blueprint (seed + status).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeliveryBlueprint {
@@ -228,19 +219,6 @@ pub struct TlsPolicy {
     pub id: Uuid,
     pub domain: String,
     pub mode: String, // require | relax | disable
-}
-
-/// A bounce classification + action rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BounceRule {
-    pub id: Uuid,
-    pub pattern: String,
-    pub classification: String,
-    pub action: String,
-    pub min_attempts: i32,
-    pub suppress_ttl: Option<i32>,
-    pub builtin: bool,
-    pub enabled: bool,
 }
 
 /// A captured async DSN (delivery status notification).
@@ -361,6 +339,8 @@ pub struct GlobalSettings {
     pub auto_suppress_hard_bounces: bool,
     pub soft_bounce_threshold: i32,
     pub fbl_require_verification: bool,
+    /// Record receptions and failed attempts too (spec 012).
+    pub record_message_events: bool,
 }
 
 impl Default for GlobalSettings {
@@ -371,6 +351,7 @@ impl Default for GlobalSettings {
             auto_suppress_hard_bounces: true,
             soft_bounce_threshold: 5,
             fbl_require_verification: true,
+            record_message_events: false,
         }
     }
 }

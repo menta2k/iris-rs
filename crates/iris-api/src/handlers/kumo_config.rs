@@ -2,10 +2,14 @@
 //! status; plus `/service-control`. Apply is gated by `vmta:write`; service
 //! control by `service:control`. Both are audited (apply via `PolicyService`).
 
+use std::collections::BTreeMap;
+
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::Json;
-use iris_core::{DomainError, ErrorKind, Permission};
+use iris_core::{ClusterNode, DomainError, ErrorKind, Permission};
 use iris_mta::MtaCommand;
+use iris_policy::ApplyRequest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -13,43 +17,154 @@ use uuid::Uuid;
 use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::handlers::cluster::derive_config_state;
 use crate::handlers::integrations::mark_simulated;
-use crate::state::AppState;
+use crate::state::{AppState, Services};
 
-pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaRead)?;
-    let r = s.services()?.policy.preview().await?;
-    Ok(Json(json!({
-        "content": r.content,
-        "checksum": r.checksum,
-        "init_checksum": r.init_checksum,
-        "lint_issues": r.lint_issues,
-        "valid": r.is_valid(),
-    })))
+/// The registered nodes. Empty without a cluster.
+pub(super) async fn cluster_nodes(svc: &Services) -> Result<Vec<ClusterNode>, ApiError> {
+    match &svc.node_registry {
+        Some(registry) if svc.cluster_enabled => Ok(registry.list().await?),
+        _ => Ok(vec![]),
+    }
 }
 
-pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+/// The nodes that do not use the active configuration.
+pub(super) async fn behind(svc: &Services, nodes: &[ClusterNode]) -> Result<Vec<String>, ApiError> {
+    let active = svc.policy.applied().await?;
+    if nodes.is_empty() || active.checksum.is_empty() {
+        return Ok(vec![]);
+    }
+    let behind = |n: &&ClusterNode| derive_config_state(n, &active) != "in_sync";
+    Ok(nodes
+        .iter()
+        .filter(behind)
+        .map(|n| n.node_id.clone())
+        .collect())
+}
+
+/// What those nodes use, by node.
+async fn own_snapshots(
+    svc: &Services,
+    nodes: &[ClusterNode],
+) -> Result<BTreeMap<String, String>, ApiError> {
+    let mut own = BTreeMap::new();
+    if let Some(registry) = &svc.node_registry {
+        for node in behind(svc, nodes).await? {
+            if let Some(config) = registry.adopted(&node).await? {
+                own.insert(node, config.snapshot);
+            }
+        }
+    }
+    Ok(own)
+}
+
+/// The policy of the saved configuration, and what applying it would change.
+#[utoipa::path(get, path = "/api/v1/kumo-config/preview",
+    responses(
+        (status = 200, description = "`content`, `checksum`, `init_checksum`, `lint_issues` and \
+            `valid`; `revision`, to send with Apply; `active_version`; `changes` against it; \
+            `restart_required`; and in a cluster `nodes` with `node_id`, `changed` and \
+            `restart_required`"),
+        (status = 403, description = "`vmta:read` is missing"),
+    ))]
+pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::VmtaRead)?;
+    let svc = s.services()?;
+    let nodes = cluster_nodes(svc).await?;
+    let own = own_snapshots(svc, &nodes).await?;
+    let p = svc.policy.preview(&nodes, &own).await?;
+    let mut body = json!({
+        "content": p.policy.content,
+        "checksum": p.policy.checksum,
+        "init_checksum": p.policy.init_checksum,
+        "lint_issues": p.policy.lint_issues,
+        "valid": p.policy.is_valid(),
+        "revision": p.revision,
+        "active_version": p.active_version,
+        "changes": p.changes,
+        "restart_required": p.restart_required,
+    });
+    if svc.cluster_enabled {
+        body["nodes"] = json!(p.nodes);
+    }
+    Ok(Json(body))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyBody {
+    /// The `revision` of the preview that was reviewed.
+    pub expected_revision: Option<String>,
+    pub note: Option<String>,
+    pub rollout: Option<super::maintenance::RolloutBody>,
+}
+
+/// Applies the saved configuration. In a cluster it is published, and every node installs
+/// its own policy.
+#[utoipa::path(post, path = "/api/v1/kumo-config/apply",
+    request_body(content = Object, description = "Optional. `expected_revision`: the `revision` \
+        of the reviewed preview, anything else is refused; `note`: up to 500 characters; \
+        `rollout`, in a cluster: `mode` `all` (default) or `one_by_one`, which stops at the \
+        first node with a problem, then with `soak_secs` (15 to 3600, 30 by default; how long \
+        KumoMTA must answer) and `order` (every node once)"),
+    responses(
+        (status = 200, description = "Applied or published, with `version` and `version_created` \
+            (false if this configuration was active already), and \
+            `deployment_id` if it goes node by node"),
+        (status = 403, description = "`vmta:write` is missing, or `cluster:write` for \
+            `one_by_one`"),
+        (status = 409, description = "`REVISION_CHANGED` with `details.current_revision`: not \
+            what was reviewed, nothing was done. `DEPLOYMENT_ACTIVE`: another one still goes \
+            node by node. `CONFLICT`: not the leader, a node is off, or the policy is invalid"),
+    ))]
+pub async fn apply(
+    State(s): State<AppState>,
+    u: AuthUser,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
+    let body: ApplyBody = if body.is_empty() {
+        ApplyBody::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| DomainError::validation(format!("unusable request: {e}")))?
+    };
+    let svc = s.services()?;
+    let rollout = super::maintenance::rollout(svc, body.rollout).await?;
+    if rollout.is_some() {
+        // Whoever starts one must be able to end it, because it blocks every other Apply.
+        u.require(Permission::ClusterWrite)?;
+    }
+    let request = ApplyRequest {
+        actor: u.0.email.clone(),
+        expected_revision: body.expected_revision,
+        note: body.note,
+        rollout,
+    };
     // 002-cluster-ha US3 (FR-008/FR-011, research D4): fence config apply. Only
     // the quorum-backed leader may apply, AND the apply commits a monotonic epoch
     // (= the Raft term) via compare-and-set, so a leader that was deposed between
     // the leadership check and the write is still fenced out. Single-node mode
     // uses the permanent-leader shim at a fixed term, so this is a no-op there.
-    let svc = s.services()?;
-    let granted = match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
+    let gate = match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
+        iris_cluster::ApplyGate::Granted(term) => Ok(term),
         iris_cluster::ApplyGate::NotLeader => {
-            return Err(iris_core::DomainError::conflict(
-                "this node is not the cluster leader; apply configuration on the leader node",
-            )
-            .into());
+            Err("this node is not the cluster leader; apply configuration on the leader node")
         }
-        iris_cluster::ApplyGate::Fenced => {
-            return Err(iris_core::DomainError::conflict(
-                "this node has been superseded by a newer leader; refusing to apply stale configuration",
-            )
-            .into());
+        iris_cluster::ApplyGate::Fenced => Err(
+            "this node has been superseded by a newer leader; refusing to apply stale configuration",
+        ),
+    };
+    let granted = match gate {
+        Ok(term) => term,
+        Err(message) => {
+            let e = DomainError::conflict(message);
+            svc.policy
+                .audit_refusal(&request.actor, "kumo_config.apply", None, &e)
+                .await;
+            return Err(e.into());
         }
-        iris_cluster::ApplyGate::Granted(term) => term,
     };
 
     // 003 US1 (apply-as-publish, research D1/D2): in a cluster the leader does NOT
@@ -61,7 +176,7 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
     if svc.cluster_enabled {
         let out = svc
             .policy
-            .publish(&u.0.email, i64::try_from(granted.get()).unwrap_or(i64::MAX))
+            .publish(&request, i64::try_from(granted.get()).unwrap_or(i64::MAX))
             .await?;
         // Same race as the inline path (002 LOW-2): the fence CAS and the publish
         // are not atomic. If a newer leader bumped the epoch while we published,
@@ -91,11 +206,14 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
             "epoch": out.epoch,
             "checksum": out.checksum,
             "policy_format": out.policy_format,
+            "version": out.saved.version,
+            "version_created": out.saved.created,
+            "deployment_id": out.saved.deployment,
             "summary": "published cluster-shared config; nodes reconcile and install locally",
         })));
     }
 
-    let outcome = svc.policy.apply(&u.0.email).await?;
+    let (outcome, saved) = svc.policy.apply(&request).await?;
 
     // 002-cluster-ha LOW-2 (security review): the fence CAS and the apply are not
     // a single atomic step — a leader deposed *during* the render/MTA write can
@@ -125,6 +243,8 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
         "applied_path": outcome.applied_path,
         "restarted": outcome.restarted,
         "manual_restart_required": outcome.manual_restart_required,
+        "version": saved.version,
+        "version_created": saved.created,
         "summary": outcome.summary,
     })))
 }
@@ -145,12 +265,14 @@ pub async fn status(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value
     u.require(Permission::VmtaRead)?;
     let svc = s.services()?;
     let st = svc.policy.status(svc.cluster_enabled).await?;
+    let behind = behind(svc, &cluster_nodes(svc).await?).await?;
     Ok(Json(json!({ "data": {
         "drift": st.drift,
         "restart_required": st.restart_required,
         "applied_checksum": st.applied_checksum,
         "current_checksum": st.current_checksum,
         "valid": st.valid,
+        "behind": behind,
     } })))
 }
 

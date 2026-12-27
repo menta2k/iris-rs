@@ -15,13 +15,13 @@ use async_trait::async_trait;
 use iris_cluster::{
     classify, reconcile_decision, restart_gate, InstallClass, ReconcileDecision, RolloutGate,
 };
-use iris_core::entity::{ClusterNode, Vmta};
 use iris_core::{
-    ConfigSnapshot, ConfigStateRepository, DkimRepository, DomainError, DomainResult, NodeIdentity,
-    NodeRegistryRepository, RenderedPolicy, SecretMaterializer,
+    deployment::{Turn, TurnState},
+    AppliedConfig, ConfigSnapshot, ConfigStateRepository, DeploymentRepository, DkimRepository,
+    DomainError, DomainResult, NodeRegistryRepository, RenderedPolicy, SecretMaterializer,
 };
 use iris_mta::MtaAdapter;
-use iris_policy::render_for_node;
+use iris_policy::{decode_snapshot, node_identity, peer_proxies, render_for_node};
 use iris_secrets::{write_env_file, write_key_file, Cipher};
 
 // The `SecretMaterializer` trait now lives in `iris-core` so both the cluster
@@ -193,63 +193,6 @@ impl SecretMaterializer for InjectionCredentialMaterializer {
     }
 }
 
-/// Every *other* node's kumo-proxy address, keyed by node id.
-fn peer_proxies(nodes: &[ClusterNode], me: &str) -> BTreeMap<String, String> {
-    nodes
-        .iter()
-        .filter(|n| n.node_id != me)
-        .filter_map(|n| Some((n.node_id.clone(), n.proxy_endpoint.clone()?)))
-        .collect()
-}
-
-/// Decode a published snapshot for this node.
-///
-/// A node re-adopts the published snapshot on every restart, including one that a
-/// <= v0.3.0 leader published before an upgrade. Those carry no per-node scope, so
-/// resolve it from the registry exactly as that version did: the node's listeners
-/// are its registry listeners, and egress ownership is each node's
-/// `owned_egress_ips`. Without this, an upgrade restart would drop them.
-fn decode_snapshot(
-    json: &str,
-    me: &ClusterNode,
-    nodes: &[ClusterNode],
-) -> DomainResult<ConfigSnapshot> {
-    let decode_err = |e| DomainError::internal(format!("decode snapshot: {e}"));
-    let raw: serde_json::Value = serde_json::from_str(json).map_err(decode_err)?;
-    // v0.4.0 wrote the scope keys but not the `node_scoped` marker.
-    let has_key = |list: &str, key: &str| {
-        raw[list]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|i| i.get(key).is_some()))
-    };
-    let scoped = has_key("listeners", "node_id") || has_key("vmtas", "owner_node");
-    let snapshot: ConfigSnapshot = serde_json::from_value(raw).map_err(decode_err)?;
-    if snapshot.node_scoped || scoped {
-        return Ok(snapshot);
-    }
-
-    // Own IPs take precedence over a peer's conflicting claim, as before.
-    let owner_of = |ip: &String| {
-        std::iter::once(me)
-            .chain(nodes)
-            .find(|n| n.owned_egress_ips.contains(ip))
-            .map(|n| n.node_id.clone())
-    };
-    let vmtas = snapshot
-        .vmtas
-        .into_iter()
-        .map(|v| Vmta {
-            owner_node: owner_of(&v.ip_address),
-            ..v
-        })
-        .collect();
-    Ok(ConfigSnapshot {
-        listeners: me.listeners.clone(),
-        vmtas,
-        ..snapshot
-    })
-}
-
 /// Per-node config reconcile worker. Holds the node's convergence state in memory
 /// (last adopted epoch + last installed init-checksum, for reload-vs-restart).
 #[allow(missing_debug_implementations)]
@@ -263,9 +206,34 @@ pub struct ConfigReconciler {
     adopted_epoch: i64,
     adopted_checksum: Option<String>,
     last_init_checksum: Option<String>,
-    /// Peers' proxy endpoints used by the last adopt. They live in the registry,
-    /// not the published snapshot, so a change must trigger a re-render by itself.
-    adopted_proxies: Option<BTreeMap<String, String>>,
+    /// What the last adopt used from the registry.
+    adopted_surroundings: Option<Surroundings>,
+    deployments: Option<Arc<dyn DeploymentRepository>>,
+    /// What KumoMTA has may differ from what is recorded: an install or the recording of it
+    /// failed.
+    unsure: bool,
+}
+
+/// Why a node looks at a configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// It is published for all.
+    Published,
+    /// It is this node's turn in a deployment, which lets only one restart at a time.
+    Turn,
+    /// The same, after it was installed: the deployment watches how KumoMTA does.
+    Watched,
+    /// The node has it already, and must not take the published one.
+    Kept,
+}
+
+/// What a node's policy depends on besides the published snapshot. It lives in the
+/// registry, so a change must trigger a re-render by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Surroundings {
+    /// Peers' proxy endpoints.
+    proxies: BTreeMap<String, String>,
+    maintenance: bool,
 }
 
 impl ConfigReconciler {
@@ -287,8 +255,18 @@ impl ConfigReconciler {
             adopted_epoch: 0,
             adopted_checksum: None,
             last_init_checksum: None,
-            adopted_proxies: None,
+            adopted_surroundings: None,
+            deployments: None,
+            unsure: false,
         }
+    }
+
+    /// Take a configuration that goes through the cluster node by node only when it is
+    /// this node's turn (spec 017).
+    #[must_use]
+    pub fn with_deployments(mut self, deployments: Arc<dyn DeploymentRepository>) -> Self {
+        self.deployments = Some(deployments);
+        self
     }
 
     /// Attach a secret materializer (003 US3 / 004 US4): secrets the adopted
@@ -307,45 +285,86 @@ impl ConfigReconciler {
         self.adopted_epoch
     }
 
-    /// Build this node's render identity (spec 008 consolidation): its own node
-    /// facts (hostname/spool from the registry) plus egress ownership *derived
-    /// from the shared snapshot's VMTAs* — a VMTA whose `owner_node` is this node
-    /// is bound directly; one owned by another node hops that node's kumo-proxy
-    /// (its `proxy_endpoint` from the registry). Listeners are no longer part of
-    /// node identity — they live in the snapshot and are filtered per node at
-    /// render time.
-    fn node_identity(
-        &self,
-        me: &ClusterNode,
-        snapshot: &ConfigSnapshot,
-        proxies: &BTreeMap<String, String>,
-    ) -> NodeIdentity {
-        let mut owned_egress_ips = Vec::new();
-        let mut egress_owner_map = BTreeMap::new();
-        for v in &snapshot.vmtas {
-            let Some(owner) = &v.owner_node else {
-                continue;
-            };
-            if owner == &self.node_id {
-                owned_egress_ips.push(v.ip_address.clone());
-            } else if let Some(proxy) = proxies.get(owner) {
-                egress_owner_map.insert(v.ip_address.clone(), proxy.clone());
-            }
-        }
-        NodeIdentity {
-            node_id: me.node_id.clone(),
-            hostname: me.hostname.clone(),
-            spool_data_path: me.spool_data_path.clone(),
-            spool_meta_path: me.spool_meta_path.clone(),
-            owned_egress_ips,
-            egress_owner_map,
-        }
-    }
-
     /// Run one reconcile pass. Idempotent: adopts the published epoch if it is
     /// newer and renderable, otherwise does nothing. Returns the decision taken.
     pub async fn reconcile_once(&mut self) -> DomainResult<ReconcileDecision> {
         let published = self.config_state.get().await?;
+        let deployment = self.deployments.clone().zip(published.deployment);
+        let Some((deployments, id)) = deployment else {
+            return self.adopt(&published, Why::Published).await;
+        };
+        let Some(turn) = deployments.turn(id, &self.node_id).await? else {
+            return self.adopt(&published, Why::Published).await; // a node that was added since
+        };
+        if turn.state.holds() {
+            // It can still have to render again, for example for maintenance.
+            return match self.registry.adopted(&self.node_id).await? {
+                Some(own) => self.adopt(&own, Why::Kept).await,
+                None => {
+                    tracing::debug!(node_id = %self.node_id,
+                        "config: not this node's turn, and it has none yet");
+                    Ok(ReconcileDecision::UpToDate)
+                }
+            };
+        }
+        // Later it is a node like any other, for example after a restart of Iris.
+        let why = match turn.state {
+            TurnState::Installing => Why::Turn,
+            TurnState::Checking => Why::Watched,
+            _ => Why::Published,
+        };
+        let result = self.adopt(&published, why).await;
+        self.report_turn(&*deployments, id, &turn, &published, &result)
+            .await?;
+        result
+    }
+
+    /// Tells the deployment how this node is doing.
+    async fn report_turn(
+        &self,
+        deployments: &dyn DeploymentRepository,
+        id: i64,
+        turn: &Turn,
+        published: &AppliedConfig,
+        result: &DomainResult<ReconcileDecision>,
+    ) -> DomainResult<()> {
+        let node = &self.node_id;
+        match (turn.state, result) {
+            (TurnState::Installing, Err(e)) => deployments.failed(id, node, &e.message).await,
+            (TurnState::Installing, Ok(ReconcileDecision::Incompatible)) => {
+                let error = "this configuration needs a newer version of Iris";
+                deployments.failed(id, node, error).await
+            }
+            (TurnState::Installing, Ok(_)) if self.has(published) => {
+                deployments.installed(id, node).await
+            }
+            // Installed once more, for example after a restart of this machine.
+            (TurnState::Checking, Ok(ReconcileDecision::Adopt)) => {
+                deployments.installed(id, node).await
+            }
+            // An old KumoMTA that answers proves nothing. The leader notices the silence.
+            (TurnState::Checking, _) if result.is_err() || !self.has(published) => Ok(()),
+            (TurnState::Checking, _) => match self.mta.check().await {
+                Ok(()) => deployments.healthy(id, node).await,
+                // After a restart KumoMTA needs a moment.
+                Err(_) if turn.healthy_since.is_none() => Ok(()),
+                Err(e) => deployments.failed(id, node, &e.message).await,
+            },
+            _ => Ok(()),
+        }
+    }
+
+    fn has(&self, config: &AppliedConfig) -> bool {
+        self.adopted_epoch == config.epoch
+            && self.adopted_checksum.as_ref() == Some(&config.checksum)
+    }
+
+    /// Takes `published` if the node does not have it or its surroundings changed.
+    async fn adopt(
+        &mut self,
+        published: &AppliedConfig,
+        why: Why,
+    ) -> DomainResult<ReconcileDecision> {
         let decision = reconcile_decision(
             published.epoch,
             published.policy_format,
@@ -355,13 +374,23 @@ impl ConfigReconciler {
             self.supported_format,
         );
         let nodes = self.registry.list().await?;
-        let proxies = peer_proxies(&nodes, &self.node_id);
-        let proxies_changed = published.epoch == self.adopted_epoch
-            && self.adopted_proxies.as_ref().is_some_and(|p| *p != proxies);
+        let me = nodes.iter().find(|n| n.node_id == self.node_id);
+        let surroundings = Surroundings {
+            proxies: peer_proxies(&nodes, &self.node_id),
+            maintenance: me.is_some_and(|n| n.maintenance.is_some()),
+        };
+        let changed = published.epoch == self.adopted_epoch
+            && self
+                .adopted_surroundings
+                .as_ref()
+                .is_some_and(|s| *s != surroundings);
         match decision {
-            ReconcileDecision::UpToDate if proxies_changed => {
+            ReconcileDecision::UpToDate if changed => {
                 tracing::info!(node_id = %self.node_id,
-                    "config: a peer's proxy endpoint changed; re-rendering");
+                    "config: maintenance or a peer's proxy endpoint changed; re-rendering");
+            }
+            ReconcileDecision::UpToDate if self.unsure => {
+                tracing::info!(node_id = %self.node_id, "config: installing it once more");
             }
             ReconcileDecision::UpToDate => return Ok(decision),
             ReconcileDecision::Incompatible => {
@@ -377,18 +406,20 @@ impl ConfigReconciler {
             ReconcileDecision::Adopt => {}
         }
 
-        let Some(me) = nodes.iter().find(|n| n.node_id == self.node_id) else {
+        let Some(me) = me else {
             tracing::warn!(node_id = %self.node_id, "config: node not registered yet; deferring adopt");
             return Ok(ReconcileDecision::UpToDate);
         };
         let snapshot = decode_snapshot(&published.snapshot, me, &nodes)?;
-        let identity = self.node_identity(me, &snapshot, &proxies);
+        let identity = node_identity(me, &snapshot, &surroundings.proxies);
 
         // Materialize secrets (DKIM key files) BEFORE rendering/installing (FR-020/021):
         // the policy references key paths that must exist on this node before the
         // referencing signer activates. A failure here aborts the adopt — the node
         // keeps its previous policy rather than installing one with missing keys.
-        for materializer in &self.materializers {
+        // What the node keeps has its files already, and the database may have others by now.
+        let materializers = self.materializers.iter().filter(|_| why != Why::Kept);
+        for materializer in materializers {
             if let Err(e) = materializer.materialize(&snapshot).await {
                 tracing::error!(node_id = %self.node_id, error = %e,
                     "config: secret materialization failed; keeping current policy");
@@ -413,7 +444,16 @@ impl ConfigReconciler {
         // serialize across the cluster — at most one node restarting at a time,
         // halting if a peer is down. Reload-only installs skip the gate (no intake
         // gap), so they never serialize.
-        if restart {
+        // A node in maintenance gets no mail anyway, and one that repairs itself is the peer
+        // that others wait for.
+        let ungated = matches!(why, Why::Turn | Why::Watched)
+            || surroundings.maintenance
+            || (why == Why::Kept && self.unsure);
+        if restart && ungated {
+            self.registry
+                .set_status(&self.node_id, "restarting")
+                .await?;
+        } else if restart {
             let others: Vec<(String, String)> = self
                 .registry
                 .list()
@@ -447,24 +487,23 @@ impl ConfigReconciler {
 
         // Install. A failed restart marks this node `down` so peers halt (FR-023).
         if let Err(e) = self.mta.apply_config(&rendered, restart).await {
+            self.unsure = true;
             if restart {
+                self.last_init_checksum = None;
                 let _ = self.registry.set_status(&self.node_id, "down").await;
             }
             return Err(e);
         }
 
         self.last_init_checksum = Some(rendered.init_checksum.clone());
+        self.unsure = true;
+        self.registry
+            .set_adopted(&self.node_id, published, "active", surroundings.maintenance)
+            .await?;
+        self.unsure = false;
         self.adopted_epoch = published.epoch;
         self.adopted_checksum = Some(published.checksum.clone());
-        self.adopted_proxies = Some(proxies);
-        self.registry
-            .set_adopted(
-                &self.node_id,
-                published.epoch,
-                &published.checksum,
-                "active",
-            )
-            .await?;
+        self.adopted_surroundings = Some(surroundings);
         tracing::info!(
             target: iris_cluster::CONFIG_PROPAGATION_TARGET,
             node_id = %self.node_id,

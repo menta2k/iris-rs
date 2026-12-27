@@ -7,6 +7,8 @@ edition = "2021"
 workspace = true
 
 [dependencies]
+iris-core = { workspace = true }
+psl = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 chrono = { workspace = true }

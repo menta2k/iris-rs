@@ -42,4 +42,10 @@ defineProps<Props>()
   flex-shrink: 0;
   padding-top: 0.15rem;
 }
+@media (max-width: 640px) {
+  .page-header,
+  .page-header-actions {
+    flex-wrap: wrap;
+  }
+}
 </style>

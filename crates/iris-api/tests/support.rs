@@ -13,9 +13,9 @@ use axum::Router;
 use iris_api::{build_router, AppState, Services};
 use iris_auth::AuthService;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
+    PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
-    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
+    PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
     PgMonitoringRepository, PgNodeRegistryRepository, PgNotificationRepository,
     PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
@@ -28,6 +28,7 @@ use iris_testkit::{base_database_url, TestDb};
 use serde_json::Value;
 use tower::ServiceExt;
 
+pub const VERP_SECRET: &str = "test-verp-secret";
 pub const SESSION_SECRET: &str = "contract-test-session-secret";
 pub const OWNER_EMAIL: &str = "owner@example.com";
 pub const OWNER_PASSWORD: &str = "correct horse battery staple"; // >= 12 chars
@@ -49,6 +50,8 @@ pub struct Harness {
     pub db: TestDb,
     pub app: Router,
     pub auth: Arc<AuthService>,
+    /// Without records at first.
+    pub dns: Arc<iris_testkit::FakeDns>,
     streams: Arc<std::sync::Mutex<StreamsResult>>,
 }
 
@@ -122,7 +125,7 @@ impl Harness {
         let dkim = Arc::new(PgDkimRepository::new(pool.clone()));
         let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), None));
         let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
-        let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
+        let bounces = Arc::new(PgBounceRuleRepository::new(pool.clone()));
         let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
         let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
         let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -140,9 +143,13 @@ impl Harness {
         ));
         let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new("/tmp/iris-test.lua", true));
         let policy = Arc::new(
-            PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
-                .with_deliverability(dkim.clone(), tls.clone())
-                .with_inbound(inbound.clone()),
+            PolicyService::new(
+                Arc::new(iris_db::PgConfigCatalogRepository::new(pool.clone())),
+                config_state,
+                audit.clone(),
+                mta.clone(),
+            )
+            .with_log_hook_url("http://127.0.0.1:1/log"),
         );
 
         let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
@@ -159,7 +166,26 @@ impl Harness {
         let injection = Arc::new(PgInjectionRepository::new(pool.clone()));
 
         let streams = Arc::new(std::sync::Mutex::new(Ok(Vec::new())));
+        let domain_health = Arc::new(iris_db::PgDomainHealthRepository::new(pool.clone()));
+        let dns = Arc::new(iris_testkit::FakeDns::default());
+        let ip_health = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
         let mut services = Services {
+            warmups: Arc::new(iris_db::PgWarmupRepository::new(pool.clone())),
+            policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
+            ip_checks: Arc::new(iris_workers::IpHealthJob::new(
+                ip_health.clone(),
+                Arc::new(iris_api::Blocklists::new(vec![], Arc::new(NoDns))),
+                dns.clone(),
+            )),
+            ip_health,
+            dkim_rotations: Arc::new(iris_db::PgDkimRotationRepository::new(pool.clone())),
+            domain_checker: Arc::new(iris_workers::DomainChecker::new(
+                dkim.clone(),
+                outbound.clone(),
+                domain_health.clone(),
+                dns.clone(),
+            )),
+            domain_health,
             auth: auth.clone(),
             users,
             roles,
@@ -167,13 +193,19 @@ impl Harness {
             outbound,
             policy,
             mail,
+            messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
+            analytics: Arc::new(iris_db::PgAnalyticsRepository::new(pool.clone())),
+            queues: Arc::new(iris_db::PgQueueRepository::new(pool.clone())),
+            verp_key: Some(iris_core::VerpKey::new(VERP_SECRET, 16)),
             ingest,
             worker_errors,
             worker_status: Arc::new(iris_db::PgWorkerStatusRepository::new(pool.clone())),
             dkim,
+            suppression_directory: suppressions.clone(),
             suppressions,
             tls,
             bounces,
+            dsn: Arc::new(PgDsnRepository::new(pool.clone())),
             feedback,
             dmarc,
             inbound,
@@ -187,6 +219,7 @@ impl Harness {
             monitor,
             certificates: Arc::new(PgCertificateRepository::new(pool.clone())),
             notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
+            alerts: Arc::new(iris_db::PgAlertRepository::new(pool.clone())),
             dashboard,
             mta,
             notifier,
@@ -214,6 +247,9 @@ impl Harness {
             } else {
                 None
             },
+            maintenance: Arc::new(iris_db::PgDeploymentRepository::new(pool.clone())),
+            deployments: Arc::new(iris_db::PgDeploymentRepository::new(pool.clone())),
+            traffic: Arc::default(),
             config_kick: None,
         };
         adjust(&mut services);
@@ -226,6 +262,7 @@ impl Harness {
             db,
             app,
             auth,
+            dns,
             streams,
         })
     }
@@ -247,6 +284,16 @@ impl Harness {
             iris_auth::LoginResult::Complete { token } => token,
             iris_auth::LoginResult::MfaRequired { .. } => unreachable!(),
         }
+    }
+
+    /// A session of a user who may only do `permission`.
+    pub async fn token_with(&self, permission: &str) -> String {
+        self.exec(&format!(
+            "WITH r AS (INSERT INTO roles (name) VALUES ('only {permission}') RETURNING id)
+             INSERT INTO role_permissions SELECT id, '{permission}' FROM r"
+        ))
+        .await;
+        self.token_for_role(&format!("only {permission}")).await
     }
 
     /// Run a raw SQL statement against the test schema (seed helper).
@@ -274,6 +321,8 @@ impl Harness {
         }
     }
 
+    /// A string is sent as it is, anything else as JSON. An answer that is no JSON is
+    /// returned as a string.
     pub async fn request(
         &self,
         method: &str,
@@ -285,7 +334,9 @@ impl Harness {
         if let Some(t) = bearer {
             builder = builder.header("authorization", format!("Bearer {t}"));
         }
-        let req = if let Some(b) = body {
+        let req = if let Some(Value::String(raw)) = body {
+            builder.body(Body::from(raw)).unwrap()
+        } else if let Some(b) = body {
             builder
                 .header("content-type", "application/json")
                 .body(Body::from(serde_json::to_vec(&b).unwrap()))
@@ -302,7 +353,8 @@ impl Harness {
         let json = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into())
         };
         (status, json)
     }
