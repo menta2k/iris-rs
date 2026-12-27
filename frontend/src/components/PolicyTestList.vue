@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../services/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '../services/http'
 import {
@@ -54,7 +55,7 @@ async function run(): Promise<void> {
 }
 
 async function remove(test: PolicyTest): Promise<void> {
-  if (!window.confirm(`Delete the test ${test.name}?`)) return
+  if (!(await ask(`Delete the test ${test.name}?`, 'Delete'))) return
   try {
     await deleteTest(test.id)
     emit('deleted', test.id)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
 import SystemMonitor from '../../components/SystemMonitor.vue'
@@ -31,6 +32,17 @@ const settings = reactive<GlobalSettings>({
   fbl_require_verification: true,
   record_message_events: false,
 })
+const unit = ref(1)
+const duration = computed({
+  get:()=>settings.suppression_ttl_secs / unit.value,
+  set:(value:number)=>{settings.suppression_ttl_secs=Math.round(value*unit.value)},
+})
+const ready = ref(false)
+const initial = ref('')
+const monitorDirty = ref(false)
+const dirty = computed(() => ready.value && initial.value !== JSON.stringify(settings))
+useUnsavedChanges(() => dirty.value || monitorDirty.value)
+const saving = ref(false)
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The settings as stored that need Apply config, to tell whether saving changed them. */
 const saved = ref({ bounce_domain: '', record_message_events: false })
@@ -60,6 +72,9 @@ onMounted(async () => {
 })
 function assignSettings(reply: SettingsReply): void {
   Object.assign(settings, reply.data)
+  unit.value = [86400,3600,60,1].find(n=>settings.suppression_ttl_secs%n===0) ?? 1
+  initial.value = JSON.stringify(settings)
+  ready.value = true
   applies.value = reply.applies
   const { bounce_domain, record_message_events } = reply.data
   saved.value = { bounce_domain, record_message_events }
@@ -70,8 +85,10 @@ function appliesText(name: keyof GlobalSettings): string {
   return when === 'apply' ? 'Takes effect after Apply config.' : 'Takes effect within 10 seconds.'
 }
 
-function saveSettings(): Promise<void> {
-  return run(async () => {
+async function saveSettings(): Promise<void> {
+  if (!ready.value || saving.value || !auth.can('settings:write')) return
+  saving.value=true
+  await run(async () => {
     const before = saved.value
     assignSettings(
       await apiFetch<SettingsReply>('/global-settings', { method: 'PUT', body: { ...settings } }),
@@ -83,6 +100,7 @@ function saveSettings(): Promise<void> {
       ? 'Global settings saved'
       : `Global settings saved. Use Apply config to ${saved.value.record_message_events ? 'start' : 'stop'} recording message details.`
   })
+  saving.value=false
 }
 function diagnose(): Promise<void> {
   return run(async () => {
@@ -103,7 +121,7 @@ function diagnose(): Promise<void> {
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <div class="ops">
-      <fieldset>
+      <fieldset :disabled="!ready || saving || !auth.can('settings:write')">
         <legend>Global Settings</legend>
         <div data-setting="bounce_domain">
           <label>Bounce domain <input v-model="settings.bounce_domain" type="text" /></label>
@@ -114,9 +132,13 @@ function diagnose(): Promise<void> {
         </div>
         <div data-setting="suppression_ttl_secs">
           <label>
-            Suppression duration (seconds)
-            <input v-model.number="settings.suppression_ttl_secs" type="number" min="0" max="315360000" />
+            Suppression duration
+            <input v-model.number="duration" type="number" min="0" :max="315360000/unit" />
           </label>
+          <select v-model="unit" aria-label="Duration unit">
+            <option :value="1">Seconds</option><option :value="60">Minutes</option>
+            <option :value="3600">Hours</option><option :value="86400">Days</option>
+          </select>
           <p class="hint">
             For new automatic suppressions; 0 never expires. {{ appliesText('suppression_ttl_secs') }}
           </p>
@@ -152,10 +174,10 @@ function diagnose(): Promise<void> {
             {{ appliesText('record_message_events') }}
           </p>
         </div>
-        <div class="row"><button type="button" @click="saveSettings">Save settings</button></div>
+        <div v-if="auth.can('settings:write')" class="row sticky-actions"><span v-if="dirty">Unsaved changes</span><button type="button" @click="saveSettings">Save settings</button></div>
       </fieldset>
 
-      <SystemMonitor v-if="auth.can('settings:read')" />
+      <SystemMonitor @dirty="monitorDirty = $event" v-if="auth.can('settings:read')" />
       <fieldset v-if="auth.can('queue:read')">
         <legend>Queues</legend>
         <p class="hint">
@@ -177,7 +199,7 @@ function diagnose(): Promise<void> {
 <style scoped>
 .ops {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem,100%), 1fr));
   gap: 1.25rem;
   align-items: start;
 }
@@ -189,7 +211,7 @@ function diagnose(): Promise<void> {
 .hint {
   margin: 0.2rem 0 0.75rem;
   font-size: 0.8rem;
-  color: var(--color-text-muted, #64748b);
+  color: var(--color-ink-soft);
 }
 .row {
   display: flex;

@@ -3,7 +3,7 @@
 // what to show.
 
 import { defineStore } from 'pinia'
-import { apiFetch } from '../services/http'
+import { apiFetch, cancelRequests } from '../services/http'
 import { clearToken, getToken, setToken } from '../services/token'
 
 export interface CurrentUser {
@@ -84,10 +84,12 @@ export const useAuthStore = defineStore('auth', {
     },
 
     logout(): void {
+      const token = this.token
+      cancelRequests()
       clearToken()
       this.token = null
       this.user = null
-      void apiFetch('/auth/logout', { method: 'POST' }).catch(() => undefined)
+      if (token) void apiFetch('/auth/logout', { method: 'POST', token }).catch(() => undefined)
     },
   },
 })

@@ -211,7 +211,7 @@ function slug(title: string): string {
 </script>
 
 <template>
-  <nav class="nav" :class="{ 'is-open': open }" aria-label="Primary">
+  <nav v-focus-trap="open ? {onClose: () => $emit('close')} : undefined" class="nav" :class="{ 'is-open': open }" aria-label="Primary">
     <div class="nav-brand">
       <span class="brand-mark">I</span>
       <span class="brand-text">

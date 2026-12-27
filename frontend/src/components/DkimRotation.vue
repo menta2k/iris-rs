@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../services/feedback'
 import { computed, ref } from 'vue'
 import { endRotation, startRotation, switchRotation, type DomainHealth } from '../services/domainHealth'
 import { ApiError } from '../services/http'
@@ -30,7 +31,7 @@ async function run(what: () => Promise<unknown>): Promise<void> {
   }
 }
 async function end(question: string): Promise<void> {
-  if (window.confirm(question)) await run(() => endRotation(props.domain.id))
+  if ((await ask(question, 'End rotation'))) await run(() => endRotation(props.domain.id))
 }
 </script>
 

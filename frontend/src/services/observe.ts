@@ -27,6 +27,9 @@ export interface PageMeta {
 }
 
 export interface MailFilter {
+  q?: string
+  since?: string
+  source?: string
   kind?: string
   domain?: string
   recipient?: string
@@ -122,6 +125,9 @@ export function streamEvents(
         void response.body?.cancel().catch(() => {})
         if (signal.aborted) return
         if (response.status === 401 || response.status === 403) {
+          if (response.status === 401 && token && token === getToken()) {
+            window.dispatchEvent(new Event('iris:expired'))
+          }
           onState(response.status === 401 ? 'unauthorized' : 'forbidden')
           return
         }

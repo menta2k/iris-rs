@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
 import Pager from '../../components/Pager.vue'
@@ -16,7 +17,7 @@ const STATUS: Record<QueueStatus, string> = {
 
 const auth = useAuthStore()
 const found = ref<QueuePage | null>(null)
-const search = ref('')
+const search = ref(new URLSearchParams(location.search).get('search') ?? '')
 const node = ref('')
 const page = ref(1)
 const pageSize = ref(50)
@@ -63,7 +64,7 @@ function close(): void {
 }
 async function forget(nodeId: string): Promise<void> {
   const question = `Forget ${nodeId}? Its queues are not shown any more, and actions do not wait for it. It comes back if it reports again.`
-  if (!window.confirm(question)) return
+  if (!(await ask(question, 'Forget node'))) return
   try {
     await forgetQueueNode(nodeId)
     if (node.value === nodeId) node.value = ''
@@ -132,7 +133,7 @@ onUnmounted(() => clearInterval(timer))
         {{ found.meta.total.toLocaleString() }} queues
       </p>
       <div v-if="found.data.length" class="scroll">
-        <table>
+        <table class="mobile-records">
           <thead>
             <tr>
               <th scope="col">Queue</th>
@@ -145,15 +146,15 @@ onUnmounted(() => clearInterval(timer))
           </thead>
           <tbody>
             <tr v-for="q in found.data" :key="q.name">
-              <td>
+              <td data-label="Queue">
                 <button type="button" class="link" @click="show(q)">{{ parseQueue(q.name).domain || q.name }}</button>
                 <span class="soft sub">{{ parseQueue(q.name).tenant || 'No pool' }}<template v-if="parseQueue(q.name).campaign">, campaign {{ parseQueue(q.name).campaign }}</template><template v-if="parseQueue(q.name).routing">, via {{ parseQueue(q.name).routing }}</template></span>
               </td>
-              <td class="num">{{ q.messages.toLocaleString() }}</td>
-              <td class="num" :class="{ soft: q.growth_1h === null }">{{ growth(q.growth_1h) }}</td>
-              <td>{{ q.oldest_at ? formatSpan(q.oldest_at) : '—' }}</td>
-              <td>{{ q.status === 'suspended' ? '—' : next(q.next_attempt_at) }}</td>
-              <td><span class="state" :class="q.status">{{ STATUS[q.status] }}</span></td>
+              <td data-label="Waiting" class="num">{{ q.messages.toLocaleString() }}</td>
+              <td data-label="Last hour" class="num" :class="{ soft: q.growth_1h === null }">{{ growth(q.growth_1h) }}</td>
+              <td data-label="Oldest">{{ q.oldest_at ? formatSpan(q.oldest_at) : '—' }}</td>
+              <td data-label="Next attempt">{{ q.status === 'suspended' ? '—' : next(q.next_attempt_at) }}</td>
+              <td data-label="Status"><span class="state" :class="q.status">{{ STATUS[q.status] }}</span></td>
             </tr>
           </tbody>
         </table>

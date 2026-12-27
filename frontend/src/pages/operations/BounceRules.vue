@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
 import {
@@ -96,7 +97,7 @@ function move(index: number, by: -1 | 1): Promise<void> {
   return change(() => orderBounceRules(swapped))
 }
 async function remove(rule: BounceRule): Promise<void> {
-  if (!window.confirm(`Delete the rule "${rule.pattern}"? Addresses it has suppressed stay suppressed.`)) return
+  if (!(await ask(`Delete the rule "${rule.pattern}"? Addresses it has suppressed stay suppressed.`, 'Delete'))) return
   await change(() => deleteBounceRule(rule.id))
 }
 function edit(rule: BounceRule | null): void {

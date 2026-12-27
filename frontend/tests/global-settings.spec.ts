@@ -1,3 +1,4 @@
+import { useAuthStore } from '../src/stores/auth'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -42,6 +43,7 @@ async function save(wrapper: VueWrapper): Promise<string> {
 describe('Global settings', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    useAuthStore().user = {id:'owner',email:'owner@example.test',roles:[],permissions:['settings:write']}
     vi.clearAllMocks()
     vi.mocked(apiFetch).mockImplementation(async (path: string, options?: { body?: unknown }) => {
       return { data: { ...saved, ...(options?.body as object | undefined) }, applies }

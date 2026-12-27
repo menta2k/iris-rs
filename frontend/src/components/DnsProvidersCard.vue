@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../services/feedback'
 import { ref } from 'vue'
 import {
   createDnsProvider,
@@ -43,7 +44,7 @@ const add = (): Promise<void> =>
 
 const remove = (provider: DnsProvider): Promise<void> =>
   run(async () => {
-    if (!window.confirm(`Delete ${provider.name}? Its token is deleted too.`)) return ''
+    if (!(await ask(`Delete ${provider.name}? Its token is deleted too.`, 'Delete'))) return ''
     await deleteDnsProvider(provider.id)
     emit('changed')
     return 'Deleted.'

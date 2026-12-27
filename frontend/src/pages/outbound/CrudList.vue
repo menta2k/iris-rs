@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
+import SavedFilters from '../../components/SavedFilters.vue'
+import DataTable from '../../components/DataTable.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { ask, notify } from '../../services/feedback'
 import { useRoute } from 'vue-router'
 import {
   createResource,
@@ -189,6 +193,8 @@ const singular = computed(
 function openCreate(): void {
   editingId.value = null
   resetForm()
+  initial.value = JSON.stringify(form)
+  reveal.value = advanced.value = false
   showAdd.value = true
 }
 
@@ -212,15 +218,20 @@ function openEdit(row: Row): void {
       form[f.key] = row[f.key]
     }
   }
+  initial.value = JSON.stringify(form)
+  reveal.value = advanced.value = false
   showAdd.value = true
 }
 
-function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape') showAdd.value = false
+const initial = ref('')
+useUnsavedChanges(() => showAdd.value && initial.value !== JSON.stringify(form))
+const reveal = ref(false)
+const advanced = ref(false)
+async function closeForm() {
+  if (saving.value) return
+  if (initial.value !== JSON.stringify(form) && !(await ask('Discard your unsaved changes?', 'Discard'))) return
+  showAdd.value = false
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onUnmounted(() => window.removeEventListener('keydown', onKey))
-
 const filteredRows = computed<Row[]>(() => {
   const q = query.value.trim().toLowerCase()
   if (!q || spec.value.paged) return rows.value
@@ -278,6 +289,7 @@ function resetForm(): void {
 
 async function changed(note?: {ok:boolean; text:string}) {
   const turn = generation
+  if (!note) notify('Changes saved')
   actionNote.value = note?.ok ? note.text : ''
   await refresh()
   if (turn === generation && note && !note.ok) error.value = note.text
@@ -317,6 +329,7 @@ async function submit(): Promise<void> {
     editingId.value = null
     resetForm()
     showAdd.value = false
+    notify('Saved ' + singular.value)
     await refresh()
   } catch (e: unknown) {
     if (turn === generation) error.value = messageOf(e)
@@ -429,10 +442,10 @@ watch(
     <p v-if="actionNote" class="action-note" role="status">{{ actionNote }}</p>
 
     <Teleport to="body">
-      <div v-if="canWrite && showAdd" class="drawer-scrim" @click="showAdd = false" />
+      <div v-if="canWrite && showAdd" class="drawer-scrim" @click="closeForm" />
       <aside
         v-if="canWrite && showAdd"
-        v-focus-trap="{ onClose: () => (showAdd = false) }"
+        v-focus-trap="{ onClose: closeForm }"
         class="drawer"
         role="dialog"
         aria-modal="true"
@@ -440,7 +453,7 @@ watch(
       >
         <div class="drawer-head">
           <h3>{{ editingId ? 'Edit' : 'New' }} {{ singular }}</h3>
-          <button type="button" class="btn-ghost close" aria-label="Close" @click="showAdd = false">
+          <button type="button" class="btn-ghost close" aria-label="Close" @click="closeForm">
             ✕
           </button>
         </div>
@@ -461,8 +474,12 @@ watch(
               </li>
             </ul>
           </div>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+          <p v-if="visibleFields.some(f=>f.required)" class="muted">* Required fields</p>
+          <button v-if="visibleFields.some(f=>f.type==='password')" type="button" class="btn-ghost small" :aria-pressed="reveal" @click="reveal=!reveal">{{ reveal ? 'Hide':'Show' }} passwords</button>
+          <button v-if="visibleFields.some(f=>f.type==='json' && !f.required)" type="button" class="btn-ghost" :aria-expanded="advanced" @click="advanced=!advanced">{{ advanced ? 'Hide':'Show' }} advanced JSON settings</button>
           <div class="fields">
-            <label v-for="f in visibleFields" :key="f.key" :class="{ inline: f.type === 'checkbox' }">
+            <label v-for="f in visibleFields" v-show="advanced || f.type!=='json' || f.required || !!fieldErrors[f.key]" :key="f.key" :class="{ inline: f.type === 'checkbox' }">
               <input
                 v-if="f.type === 'checkbox'"
                 :id="`field-${f.key}`"
@@ -516,7 +533,7 @@ watch(
                 v-else-if="f.type !== 'checkbox'"
                 :id="`field-${f.key}`"
                 v-model="form[f.key]"
-                :type="f.type"
+                :type="f.type==='password' && reveal ? 'text' : f.type"
                 :placeholder="f.placeholder"
                 :aria-invalid="!!fieldErrors[f.key]"
                 :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
@@ -528,7 +545,7 @@ watch(
             </label>
           </div>
           <div class="drawer-foot">
-            <button type="button" class="btn-ghost" @click="showAdd = false">Cancel</button>
+            <button type="button" class="btn-ghost" @click="closeForm">Cancel</button>
             <button type="submit" :disabled="saving">{{ editingId ? 'Save' : 'Create' }} {{ singular }}</button>
           </div>
         </form>
@@ -543,39 +560,17 @@ watch(
       <span v-if="!spec.paged" class="count">{{ filteredRows.length }} of {{ rows.length }}</span>
     </div>
 
+    <SavedFilters :scope="spec.path" :filters="{q:query}" @apply="query=$event.q" />
     <Pager v-if="spec.paged" v-model:page="page" v-model:page-size="pageSize" :total="total" />
-    <div class="card table-card table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th v-for="c in spec.columns" :key="c">{{ c.replace(/_/g, ' ') }}</th>
-            <th v-if="canAct" class="actions-col" aria-label="Actions"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="(row, i) in filteredRows" :key="spec.path + String(row.id ?? i)">
-            <td v-for="c in spec.columns" :key="c">{{ display(row[c], c) }}</td>
-            <td v-if="canAct" class="actions-cell">
-              <button v-if="reports || probes" type="button" class="btn-ghost small" @click="selected = row">Details</button>
-              <ResourceActions :spec="spec" :row="row" :singular="singular"
-                @edit="openEdit(row)" @changed="changed" @failed="failed" />
-            </td>
-          </tr>
-          <tr v-if="loading || error && !rows.length"><td :colspan="spec.columns.length + 1">{{ loading ? 'Loading…' : 'Records unavailable' }}</td></tr>
-          <tr v-else-if="rows.length === 0 && !query">
-            <td :colspan="canAct ? spec.columns.length + 1 : spec.columns.length" class="empty">
-              Nothing here yet.
-              <template v-if="canWrite">Use <strong>+ New</strong> above to add the first one.</template>
-            </td>
-          </tr>
-          <tr v-else-if="filteredRows.length === 0">
-            <td :colspan="canAct ? spec.columns.length + 1 : spec.columns.length" class="empty">
-              No matches for “{{ query }}”.
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <DataTable :key="spec.path" :name="spec.title" :rows="filteredRows" :columns="spec.columns"
+      :value="(row,c)=>display(row[c],c)" :loading="loading" :error="error" :actions="canAct" :paged="!!spec.paged"
+      :exportable="!!spec.paged" :empty="query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
+      <template #actions="{row}">
+        <button v-if="reports || probes" type="button" class="btn-ghost small" @click="selected = row">Details</button>
+        <ResourceActions :spec="spec" :row="row" :singular="singular"
+          @edit="openEdit(row)" @changed="changed" @failed="failed" />
+      </template>
+    </DataTable>
   </section>
 </template>
 

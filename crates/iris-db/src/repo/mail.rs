@@ -112,11 +112,22 @@ impl MailRecordRepository for PgMailRepository {
             &self.pool,
             &search,
             "SELECT * FROM mail_records",
-            &["recipient", "domain", "classification", "response"],
+            &[
+                "recipient",
+                "sender",
+                "kumo_id",
+                "domain",
+                "classification",
+                "response",
+            ],
             Some("occurred_at"),
             |sql| {
+                if let Some(since) = filter.since {
+                    sql.push(" AND occurred_at >= ").push_bind(since);
+                }
                 for (column, value) in [
                     ("type", &filter.kind),
+                    ("egress_source", &filter.source),
                     ("domain", &filter.domain),
                     ("recipient", &filter.recipient),
                     ("classification", &filter.classification),

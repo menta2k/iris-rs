@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
 import { ApiError } from '../../services/http'
@@ -99,7 +100,7 @@ async function change(what: () => Promise<unknown>): Promise<void> {
 }
 async function remove(w: Warmup): Promise<void> {
   const effect = running(w) ? ' Its mail is no longer limited.' : ''
-  if (!window.confirm(`Delete the warm-up of ${nameOf(w)}?${effect}`)) return
+  if (!(await ask(`Delete the warm-up of ${nameOf(w)}?${effect}`, 'Delete'))) return
   await change(() => deleteWarmup(w.id))
 }
 /** Without floating-point leftovers such as 0.10000000000000002. */

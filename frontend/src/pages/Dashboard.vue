@@ -5,6 +5,8 @@ import { useAuthStore } from '../stores/auth'
 import { fetchQueues } from '../services/queues'
 import PageHeader from '../components/PageHeader.vue'
 import DashboardStats from '../components/DashboardStats.vue'
+import ActivityPanel from '../components/ActivityPanel.vue'
+import { fetchAlertSummary, type AlertSummary } from '../services/alerts'
 import TopProviders from '../components/TopProviders.vue'
 
 interface Summary {
@@ -41,33 +43,36 @@ const queued = ref<number | null>(null)
 const queueCount = ref(0)
 const error = ref('')
 
-onMounted(async () => {
-  try {
-    const reply = await apiFetch<{ data: Summary }>('/dashboard/summary')
-    summary.value = reply.data
-  } catch (e: unknown) {
-    error.value = e instanceof ApiError ? e.message : 'Failed to load dashboard'
-  }
-  // Queue depth is best-effort: needs queue:read and a node that has reported. Hide the
-  // tile rather than fail the dashboard when either is missing.
-  if (auth.can('queue:read')) {
-    try {
-      const { meta } = await fetchQueues({ page: 1, pageSize: 1 })
-      if (meta.nodes.length) queued.value = meta.messages
-      queueCount.value = meta.total
-    } catch {
-      queued.value = null
-    }
-  }
-  // Cluster health is best-effort: hide the panel if it's unavailable or the
-  // user can't read it, without failing the rest of the dashboard.
-  try {
-    const reply = await apiFetch<{ data: ClusterStatus }>('/cluster/status')
-    cluster.value = reply.data
-  } catch {
-    cluster.value = null
-  }
-})
+const hours = ref(24)
+const updated = ref('')
+const refreshing = ref(false)
+const version = ref(0)
+const alerts = ref<AlertSummary>()
+const stale = ref(false)
+const range = [[1,'This hour'],[6,'6 hours'],[24,'24 hours'],[168,'7 days'],[720,'30 days']]
+async function refresh() {
+  if (refreshing.value) return
+  refreshing.value=true
+  error.value=''
+  version.value++
+  const tasks:Promise<void>[] = [
+    apiFetch<{data:Summary}>('/dashboard/summary').then(reply=>{
+      summary.value=reply.data
+      updated.value=new Date().toLocaleTimeString()
+    }).catch((e:unknown)=>{ error.value=e instanceof ApiError ? e.message : 'Failed to load dashboard' }),
+  ]
+  if (auth.can('queue:read')) tasks.push(fetchQueues({page:1,pageSize:1}).then(({meta})=>{
+    queued.value=meta.nodes.length ? meta.messages:null
+    queueCount.value=meta.total
+    stale.value=meta.nodes.some(node=>node.stale || !!node.error)
+  }).catch(()=>{ queued.value=null }))
+  if (auth.can('cluster:read')) tasks.push(apiFetch<{data:ClusterStatus}>('/cluster/status')
+    .then(reply=>{cluster.value=reply.data}).catch(()=>{cluster.value=null}))
+  if (auth.can('alerts:read')) tasks.push(fetchAlertSummary().then(value=>{alerts.value=value}).catch(()=>{alerts.value=undefined}))
+  await Promise.all(tasks)
+  refreshing.value=false
+}
+onMounted(refresh)
 
 const healthyNodes = computed(() => cluster.value?.nodes.filter((n) => n.healthy).length ?? 0)
 const totalNodes = computed(() => cluster.value?.nodes.length ?? 0)
@@ -79,43 +84,18 @@ const configDrift = computed(
   () => totalConfigNodes.value > 0 && inSyncNodes.value < totalConfigNodes.value,
 )
 
-const tiles: { key: Exclude<keyof Summary, 'workers_healthy' | 'counted_from'>; label: string; glyph: string; tone: string }[] = [
-  { key: 'total_messages', label: 'Messages', glyph: '✉', tone: 'primary' },
-  { key: 'bounces', label: 'Bounces', glyph: '↩', tone: 'danger' },
-  { key: 'suppressions', label: 'Suppressions', glyph: '⊘', tone: 'warn' },
-  { key: 'probes', label: 'Inbox Probes', glyph: '◎', tone: 'info' },
-]
-
-interface Shortcut {
-  title: string
-  desc: string
-  to: string
-  glyph: string
-  permission?: string
-}
-
-const allShortcuts: Shortcut[] = [
-  { glyph: '↗', title: 'Sending', desc: 'VMTAs, groups and routing rules', to: '/outbound/vmtas', permission: 'vmta:read' },
-  { glyph: '⚙', title: 'KumoMTA Config', desc: 'Preview and apply the generated policy', to: '/operations/kumo-config', permission: 'vmta:read' },
-  { glyph: '✉', title: 'Mail Logs', desc: 'Live delivery, bounce and feedback events', to: '/operations/mail-logs', permission: 'mail:read' },
-  { glyph: '✓', title: 'Deliverability', desc: 'DKIM, suppressions and domain readiness', to: '/domain-safety/dkim', permission: 'dkim:read' },
-  { glyph: '⤵', title: 'Inbound Routes', desc: 'Maildir, forward and webhook routing', to: '/inbound/routes', permission: 'webhook:read' },
-  { glyph: '◎', title: 'Inbox Monitoring', desc: 'Seed accounts and placement probes', to: '/monitoring/accounts', permission: 'monitoring:read' },
-  { glyph: '⚡', title: 'Operations', desc: 'Global settings and tools', to: '/operations/console', permission: 'settings:read' },
-  { glyph: '◆', title: 'Users & Access', desc: 'Accounts, roles and the audit log', to: '/security/users', permission: 'user:read' },
-]
-
-const shortcuts = computed(() =>
-  allShortcuts.filter((s) => s.permission === undefined || auth.can(s.permission)),
-)
 </script>
 
 <template>
   <section>
-    <PageHeader
-      title="Dashboard"
-      description="A snapshot of mail activity, and quick access to every area of the control plane."
-    />
+    <PageHeader title="Dashboard" :description="updated ? 'Summary updated at '+updated : 'Mail delivery and system health'">
+      <template #actions>
+        <select v-model="hours" aria-label="Activity range">
+          <option v-for="[value,label] in range" :key="value" :value="value">{{label}}</option>
+        </select>
+        <button class="btn-ghost" :disabled="refreshing" @click="refresh">{{refreshing?'Refreshing…':'Refresh'}}</button>
+      </template>
+    </PageHeader>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
@@ -124,32 +104,35 @@ const shortcuts = computed(() =>
       <router-link v-if="auth.can('worker-logs:read')" to="/operations/workers">Open Workers</router-link>
     </p>
 
-    <div v-if="summary" class="tiles">
-      <div v-for="t in tiles" :key="t.key" class="tile card">
-        <div class="tile-text">
-          <span class="label">{{ t.label }}</span>
-          <span class="value">{{ summary[t.key].toLocaleString() }}</span>
-        </div>
-        <span class="avatar" :class="`tone-${t.tone}`">{{ t.glyph }}</span>
-      </div>
-      <router-link v-if="queued !== null" to="/operations/queues" class="tile card queue-tile">
-        <div class="tile-text">
-          <span class="label">Queued now</span>
-          <span class="value">{{ queued.toLocaleString() }}</span>
-          <span class="sub">in {{ queueCount.toLocaleString() }} queue{{ queueCount === 1 ? '' : 's' }}</span>
-        </div>
-        <span class="avatar tone-success">⧗</span>
+    <div class="health card">
+      <span v-if="summary" class="badge" :class="summary.workers_healthy ? 'badge-ok':'badge-bad'">
+        {{summary.workers_healthy?'Workers healthy':'Processing interrupted'}}
+      </span>
+      <router-link v-if="auth.can('alerts:read')" to="/operations/alerts"
+        :class="{bad:alerts?.critical}">
+        {{alerts ? (alerts.critical+alerts.warning+alerts.info)+' open alerts' : 'View alerts'}}
+      </router-link>
+      <router-link v-if="auth.can('queue:read')" to="/operations/queues">
+        {{queued===null?'Queue depth unavailable':queued.toLocaleString()+' queued in '+queueCount+' queues'}}{{stale && queued!==null?' · partial data':''}}
+      </router-link>
+      <router-link v-if="cluster" to="/operations/cluster"
+        :class="{bad:cluster.enabled && (!cluster.has_quorum || healthyNodes!==totalNodes || configDrift)}">
+        {{cluster.enabled ? healthyNodes+'/'+totalNodes+' nodes healthy' : 'Single node'}}
+        {{cluster.enabled && !cluster.has_quorum ? ' · quorum lost':''}}{{configDrift?' · drift':''}}
       </router-link>
     </div>
-    <p v-else-if="!error" class="loading">Loading summary…</p>
     <p v-if="summary?.counted_from" class="loading" role="status">
       Older mail is still being counted. The numbers are complete since
       {{ new Date(summary.counted_from).toLocaleString() }}.
     </p>
 
-    <h3 class="section-title">Statistics</h3>
-    <TopProviders />
-    <DashboardStats />
+    <ActivityPanel :key="version" :hours="hours" :partial="!!summary?.counted_from" />
+    <TopProviders :key="'providers'+version" />
+    <details class="history">
+      <summary>Historical statistics and message sizes</summary>
+      <p v-if="summary">All recorded mail · {{summary.total_messages.toLocaleString()}} messages · {{summary.bounces.toLocaleString()}} bounces · {{summary.suppressions.toLocaleString()}} suppressions · {{summary.probes.toLocaleString()}} probes</p>
+      <DashboardStats :key="'history'+version" />
+    </details>
 
     <template v-if="cluster">
       <h3 class="section-title">Cluster</h3>
@@ -193,16 +176,6 @@ const shortcuts = computed(() =>
       </router-link>
     </template>
 
-    <h3 class="section-title">Jump to</h3>
-    <div class="shortcuts">
-      <router-link v-for="s in shortcuts" :key="s.to" :to="s.to" class="shortcut card">
-        <span class="glyph">{{ s.glyph }}</span>
-        <span class="shortcut-text">
-          <span class="shortcut-title">{{ s.title }}</span>
-          <span class="shortcut-desc">{{ s.desc }}</span>
-        </span>
-      </router-link>
-    </div>
   </section>
 </template>
 
@@ -214,83 +187,12 @@ const shortcuts = computed(() =>
   background: rgba(255, 159, 67, 0.16);
   color: var(--color-warn);
 }
-/* Vuexy KPI tiles: label + headline number, with a tonal icon avatar. */
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-  gap: 1rem;
-}
-.tile {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 1.25rem 1.4rem;
-}
-.tile-text {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-}
-.label {
-  color: var(--color-ink-soft);
-  font-size: 0.8125rem;
-  font-weight: 500;
-}
-.value {
-  /* Millions still fit beside the icon. */
-  font-size: 1.5rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  line-height: 1.1;
-  color: var(--color-ink);
-  font-variant-numeric: tabular-nums;
-}
-.avatar {
-  flex-shrink: 0;
-  width: 2.65rem;
-  height: 2.65rem;
-  display: grid;
-  place-items: center;
-  border-radius: 0.5rem;
-  font-size: 1.25rem;
-}
-.tone-primary {
-  background: rgba(115, 103, 240, 0.16);
-  color: var(--color-brand-300);
-}
-.tone-danger {
-  background: rgba(255, 76, 81, 0.16);
-  color: var(--color-danger);
-}
-.tone-warn {
-  background: rgba(255, 159, 67, 0.16);
-  color: var(--color-warn);
-}
-.tone-info {
-  background: rgba(0, 186, 209, 0.16);
-  color: var(--color-info);
-}
-.tone-success {
-  background: rgba(40, 199, 111, 0.16);
-  color: var(--color-success);
-}
-.sub {
-  color: var(--color-ink-faint);
-  font-size: 0.75rem;
-}
-.queue-tile {
-  text-decoration: none;
-  transition: border-color 0.12s ease;
-}
-.queue-tile:hover {
-  border-color: var(--color-brand-400);
-}
-.loading {
-  color: var(--color-ink-faint);
-  font-size: 0.875rem;
-}
-
+.health {display:flex;flex-wrap:wrap;align-items:center;gap:1rem 2rem;font-size:.875rem;padding:1rem;margin-bottom:1rem}
+.health a:not(.bad) {color:var(--color-ink)}
+.history {margin-top:1rem}
+.history summary {color:var(--color-brand-300);cursor:pointer}
+.history p,.loading {font-size:.875rem;color:var(--color-ink-soft);margin:.75rem 0}
+select {width:auto}
 .section-title {
   margin: 2.1rem 0 0.9rem;
 }
@@ -334,48 +236,5 @@ const shortcuts = computed(() =>
   font-size: 0.8125rem;
   font-weight: 600;
   white-space: nowrap;
-}
-.shortcuts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
-  gap: 0.85rem;
-}
-.shortcut {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  padding: 1rem 1.2rem;
-  text-decoration: none;
-  color: inherit;
-  transition: background 0.12s ease;
-}
-.shortcut:hover {
-  background: rgba(225, 222, 245, 0.05);
-  text-decoration: none;
-}
-.glyph {
-  flex-shrink: 0;
-  width: 2.4rem;
-  height: 2.4rem;
-  display: grid;
-  place-items: center;
-  border-radius: 0.5rem;
-  background: rgba(115, 103, 240, 0.16);
-  color: var(--color-brand-300);
-  font-size: 1.1rem;
-}
-.shortcut-text {
-  display: grid;
-  gap: 0.15rem;
-  flex: 1;
-  min-width: 0;
-}
-.shortcut-title {
-  font-weight: 600;
-  font-size: 0.9375rem;
-}
-.shortcut-desc {
-  font-size: 0.8125rem;
-  color: var(--color-ink-soft);
 }
 </style>

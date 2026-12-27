@@ -109,3 +109,36 @@ async fn events_stream_requires_auth() {
     assert_eq!(status, 401, "events stream must require auth");
     let _ = json!({});
 }
+
+#[tokio::test]
+async fn activity_and_mail_investigation_filters() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let token = h.owner_token().await;
+    let t = Some(token.as_str());
+    h.exec("INSERT INTO mail_records (kumo_id,type,sender,egress_source,occurred_at) VALUES ('first','Delivery','sample@example.test','west',now()), ('second','Bounce','sample@example.test','east',now()), ('old','Delivery','sample@example.test','west','2000-01-01')").await;
+    let (status, page) = h
+        .request(
+            "GET",
+            "/api/v1/mail-records?q=sample&source=west&since=2020-01-01T00:00:00Z",
+            t,
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(page["meta"]["total"], 1);
+    assert_eq!(page["data"][0]["kumo_id"], "first");
+    let (status, body) = h
+        .request("GET", "/api/v1/dashboard/activity?hours=6", t, None)
+        .await;
+    assert_eq!(status, 200);
+    assert!(body["end"].is_string());
+    assert!(body["data"].is_array());
+    assert_eq!(
+        h.request("GET", "/api/v1/dashboard/activity?hours=2000", t, None)
+            .await
+            .0,
+        400
+    );
+}

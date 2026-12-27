@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import DeploymentPanel from '../../components/DeploymentPanel.vue'
@@ -140,7 +141,7 @@ async function changeMaintenance(nodeId: string, enabled: boolean, last = false)
     const isLast = e instanceof ApiError && e.code === 'LAST_NODE'
     if (!isLast) {
       actionError.value = messageOf(e)
-    } else if (window.confirm(`${nodeId} is the last node that accepts mail. Stop it anyway?`)) {
+    } else if ((await ask(`${nodeId} is the last node that accepts mail. Stop it anyway?`, 'Stop node'))) {
       await changeMaintenance(nodeId, enabled, true)
     }
   } finally {

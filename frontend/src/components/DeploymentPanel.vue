@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../services/feedback'
 // The configuration that goes through the cluster node by node right now, or the last one.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -78,9 +79,9 @@ async function resolve(action: Resolution, then?: string): Promise<void> {
   }
 }
 
-function cancel(): void {
+async function cancel(): Promise<void> {
   const question = 'Cancel? Nodes that do not have the configuration yet keep the earlier one.'
-  if (window.confirm(question)) void resolve('cancel')
+  if ((await ask(question, 'Cancel deployment'))) void resolve('cancel')
 }
 
 onMounted(load)

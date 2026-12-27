@@ -97,6 +97,7 @@ function hourLabel(iso: string): string {
     <p v-if="error" class="muted">{{ error }}</p>
     <p v-else-if="loading" class="muted">Loading statistics…</p>
 
+    <p v-else-if="stats && !stats.by_type.length && !stats.volume.length && !stats.top_domains.length && !stats.by_vmta.length && !stats.by_classification.length && !stats.size_histogram.length" class="muted">Statistics will appear as mail is processed.</p>
     <template v-else-if="stats">
       <!-- Delivery rate: status breakdown, every slice carries a label + count. -->
       <div class="grid">
@@ -236,7 +237,7 @@ function hourLabel(iso: string): string {
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem,100%), 1fr));
   gap: 1rem;
   margin-bottom: 1rem;
 }

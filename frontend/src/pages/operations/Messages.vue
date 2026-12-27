@@ -94,7 +94,7 @@ onMounted(() => {
         <p v-if="meta?.truncated" class="soft">
           Many messages match, so only the newest are listed. Choose a shorter time to see others.
         </p>
-        <table>
+        <table class="mobile-records">
           <thead>
             <tr>
               <th>Last event</th>
@@ -106,20 +106,20 @@ onMounted(() => {
           </thead>
           <tbody>
             <tr v-for="m in messages" :key="m.message_id">
-              <td class="nowrap">
+              <td data-label="Last event" class="nowrap">
                 <button type="button" class="link" @click="selected = m.message_id">
                   {{ new Date(m.last_event_at).toLocaleString() }}
                 </button>
               </td>
-              <td>
+              <td data-label="Status">
                 <span :class="['badge', statusBadge(m.status)]">{{ statusName(m.status) }}</span>
                 <div v-if="m.attempts && m.attempts > 1" class="soft">
                   {{ m.attempts }} attempts
                 </div>
               </td>
-              <td class="address">{{ m.recipient ?? '—' }}</td>
-              <td class="address">{{ m.sender || '—' }}</td>
-              <td class="answer">{{ m.response ?? '—' }}</td>
+              <td data-label="Recipient" class="address">{{ m.recipient ?? '—' }}</td>
+              <td data-label="Sender" class="address">{{ m.sender || '—' }}</td>
+              <td data-label="Answer" class="answer">{{ m.response ?? '—' }}</td>
             </tr>
           </tbody>
         </table>

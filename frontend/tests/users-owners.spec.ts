@@ -26,6 +26,7 @@ beforeEach(() => setActivePinia(createPinia()))
 async function open(...permissions: string[]) {
   useAuthStore().user = { id: 'me', email: 'me@example.com', roles: [], permissions }
   const page = mount(Users)
+  await page.get('button').trigger('click')
   await flushPromises()
   return page
 }
@@ -33,14 +34,14 @@ async function open(...permissions: string[]) {
 it('lets only owners manage owners', async () => {
   const page = await open('user:read', 'user:write')
   const [boss, op] = page.findAll('tbody tr')
-  expect(boss.findAll('button')).toHaveLength(0)
-  expect(op.findAll('button')).toHaveLength(3)
+  expect(boss.findAll('.user-actions button')).toHaveLength(0)
+  expect(op.findAll('.user-actions button')).toHaveLength(3)
   expect(page.find('option[value="owner"]').attributes('disabled')).toBeDefined()
   expect(page.find('option[value="operator"]').attributes('disabled')).toBeUndefined()
 })
 
 it('lets an owner manage everybody', async () => {
   const page = await open('*')
-  expect(page.findAll('tbody tr')[0].findAll('button')).toHaveLength(3)
+  expect(page.findAll('tbody tr')[0].findAll('.user-actions button')).toHaveLength(3)
   expect(page.find('option[value="owner"]').attributes('disabled')).toBeUndefined()
 })

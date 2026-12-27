@@ -11,6 +11,7 @@ const router = useRouter()
 
 const step = ref<Step>('credentials')
 const email = ref('')
+const reveal = ref(false)
 const password = ref('')
 const code = ref('')
 const mfaToken = ref('')
@@ -82,12 +83,13 @@ async function submitMfa(): Promise<void> {
           Password
           <input
             v-model="password"
-            type="password"
+            :type="reveal ? 'text' : 'password'"
             name="password"
             autocomplete="current-password"
             required
           />
         </label>
+        <button type="button" class="tab reveal" :aria-pressed="reveal" @click="reveal=!reveal">{{reveal?'Hide':'Show'}} password</button>
         <button type="submit" class="full" :disabled="busy">
           {{ busy ? 'Signing in…' : 'Continue' }}
         </button>
@@ -114,6 +116,7 @@ async function submitMfa(): Promise<void> {
 </template>
 
 <style scoped>
+.reveal {color:var(--color-brand-300);justify-self:end;font-size:.875rem}
 .login-wrap {
   width: 100%;
   min-height: calc(100vh - 3.5rem);

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import SavedFilters from '../../components/SavedFilters.vue'
+import DataTable from '../../components/DataTable.vue'
+import { ask, notify } from '../../services/feedback'
 import Pager from '../../components/Pager.vue'
 import { usePagedList } from '../../composables/usePagedList'
 import { onMounted, ref } from 'vue'
@@ -45,6 +48,7 @@ async function loadRoles() {
   }
 }
 
+const adding = ref(false)
 const busy = ref(false)
 const target = ref<User | null>(null)
 const chosen = ref<string[]>([])
@@ -60,10 +64,11 @@ function edit(user: User, reset: boolean) {
 
 async function changeRoles() {
   const user = target.value
-  if (busy.value || !user || !window.confirm(`Replace roles for ${user.email}?`)) return
+  if (busy.value || !user || !(await ask(`Replace roles for ${user.email}?`, 'Replace roles'))) return
   busy.value = true
   try {
     await updateUser(user.id, {roles: chosen.value})
+    notify('Roles updated')
     target.value = null
     if (user.id === auth.user?.id) {
       auth.logout()
@@ -90,6 +95,8 @@ async function addUser(): Promise<void> {
       password: newPassword.value,
       roles: [newRole.value],
     })
+    notify('User created')
+    adding.value=false
     newEmail.value = ''
     newPassword.value = ''
     await refresh()
@@ -102,10 +109,11 @@ async function addUser(): Promise<void> {
 
 async function toggleEnabled(user: User): Promise<void> {
   error.value = ''
-  if (busy.value || !window.confirm(`${user.enabled ? 'Disable' : 'Enable'} ${user.email}?`)) return
+  if (busy.value || !(await ask(`${user.enabled ? 'Disable' : 'Enable'} ${user.email}?`, user.enabled ? 'Disable' : 'Enable'))) return
   busy.value = true
   try {
     await updateUser(user.id, { enabled: !user.enabled })
+    notify(user.enabled ? 'Account disabled':'Account enabled')
     await refresh()
   } catch (e: unknown) {
     error.value = messageOf(e)
@@ -120,62 +128,43 @@ onMounted(loadRoles)
 
 <template>
   <section>
-    <PageHeader title="Users" description="Operator accounts, their roles, and MFA status. Disable an account to revoke access." />
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-
-    <input v-model="query" type="search" placeholder="Search users…" />
-    <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
-    <div class="card table-card">
-      <table>
-        <thead>
-          <tr>
-            <th>Email</th>
-            <th>Roles</th>
-            <th>Enabled</th>
-            <th>MFA</th>
-            <th v-if="auth.can('user:write')"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="u in users" :key="u.id">
-            <td>{{ u.email }}</td>
-            <td>
-              <span v-for="r in u.roles" :key="r" class="badge">{{ r }}</span>
-            </td>
-            <td>
-              <span :class="['badge', u.enabled ? 'badge-ok' : 'badge-off']">{{ u.enabled ? 'yes' : 'no' }}</span>
-            </td>
-            <td>
-              <span :class="['badge', u.mfa_confirmed ? 'badge-ok' : 'badge-off']">{{ u.mfa_confirmed ? 'on' : 'off' }}</span>
-            </td>
-            <td v-if="auth.can('user:write')" class="actions-cell">
-              <template v-if="mayManage(u)">
-              <button type="button" class="btn-ghost small" :disabled="busy" @click="edit(u, false)">Edit roles</button>
-              <button v-if="u.id !== auth.user?.id" type="button" class="btn-ghost small" :disabled="busy" @click="edit(u, true)">Reset password</button>
-              <button type="button" :disabled="busy" class="btn-ghost small"  @click="toggleEnabled(u)">
-                {{ u.enabled ? 'Disable' : 'Enable' }}
-              </button>
-              </template>
-            </td>
-          </tr>
-          <tr v-if="!error && !loading && users.length === 0">
-            <td colspan="5" class="empty">No users.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <form v-if="auth.can('user:write')" class="card add" @submit.prevent="addUser">
+    <PageHeader title="Users" description="Operator accounts, their roles, and MFA status. Disable an account to prevent new sign-ins.">
+      <template #actions><button v-if="auth.can('user:write')" :aria-expanded="adding" @click="adding=!adding;newPassword=''">{{ adding ? 'Cancel' : '+ Add user' }}</button></template>
+    </PageHeader>
+    <form v-if="adding && auth.can('user:write')" class="card add" @submit.prevent="addUser">
       <h3>Add user</h3>
       <div class="add-row">
-        <input v-model="newEmail" type="email" placeholder="email" required />
-        <input v-model="newPassword" type="password" placeholder="password (12+ chars)" required />
-        <select v-model="newRole">
+        <label>Email<input v-model="newEmail" type="email" placeholder="email" autocomplete="off" required /></label>
+        <label>Initial password<input v-model="newPassword" type="password" placeholder="password (12+ chars)" autocomplete="new-password" required /></label>
+        <label>Role<select v-model="newRole">
           <option v-for="r in roles" :key="r.id" :value="r.name" :disabled="!mayGive(r.name)">{{ r.name }}</option>
-        </select>
+        </select></label>
         <button type="submit" :disabled="busy">Create</button>
       </div>
     </form>
+
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <input v-model="query" type="search" placeholder="Search users…" />
+    <SavedFilters scope="security/Users" :filters="{q:query}" @apply="query=$event.q" />
+    <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
+    <DataTable name="Users" :rows="users" :columns="['email','roles','enabled','mfa_confirmed']"
+      :labels="{enabled:'Status', mfa_confirmed:'MFA'}" :actions="auth.can('user:write')" paged
+      :error="error" :loading="loading" :empty="query ? 'No matching users.' : 'No users.'">
+      <template #roles="{row}"><span v-for="r in row.roles" :key="r" class="badge">{{ r }}</span></template>
+      <template #enabled="{row}"><span class="badge" :class="row.enabled ? 'badge-ok':'badge-off'">{{ row.enabled ? 'Active':'Disabled' }}</span></template>
+      <template #mfa_confirmed="{row}"><span class="badge" :class="row.mfa_confirmed ? 'badge-ok':'badge-off'">{{ row.mfa_confirmed ? 'Enabled':'Off' }}</span></template>
+      <template #actions="{row:u}">
+        <details v-if="mayManage(u)" class="user-actions">
+          <summary :aria-label="'Manage '+u.email">Manage</summary>
+          <div>
+            <button type="button" class="btn-ghost small" :disabled="busy" @click="edit(u,false)">Edit roles</button>
+            <button v-if="u.id !== auth.user?.id" type="button" class="btn-ghost small" :disabled="busy" @click="edit(u,true)">Reset password</button>
+            <button type="button" class="btn-ghost small" :disabled="busy" @click="toggleEnabled(u)">{{ u.enabled ? 'Disable' : 'Enable' }}</button>
+          </div>
+        </details>
+      </template>
+    </DataTable>
     <Teleport to="body">
       <div v-if="target" class="drawer-scrim" />
       <aside v-if="target" v-focus-trap="{ onClose: () => { if (!busy) target = null } }"
@@ -198,41 +187,9 @@ onMounted(loadRoles)
 
 <style scoped>
 .role {display:flex; gap:.6rem; margin:.8rem 0;}
-.table-card {
-  padding: 0;
-  overflow: hidden;
-}
-.table-card :deep(th),
-.table-card :deep(td) {
-  padding-left: 1.25rem;
-}
-.badge + .badge {
-  margin-left: 0.3rem;
-}
-.actions-cell {
-  text-align: right;
-}
-.small {
-  padding: 0.3rem 0.65rem !important;
-  font-size: 0.75rem !important;
-}
-.empty {
-  color: var(--color-ink-faint);
-  text-align: center;
-}
-.add {
-  margin-top: 1.5rem;
-}
-.add-row {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.add-row input,
-.add-row select {
-  flex: 1;
-  min-width: 11rem;
-  width: auto;
-}
+.user-actions summary {cursor:pointer;color:var(--color-brand-300);padding:.35rem}
+.user-actions>div {display:grid;gap:.4rem}
+.add {margin-bottom:1rem}
+.add-row {display:flex;flex-wrap:wrap;gap:1rem;align-items:end}
+.add-row label {flex:1 1 11rem}
 </style>
