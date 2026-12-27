@@ -32,6 +32,7 @@ mod suppression;
 mod suppression_directory;
 mod suppression_sync;
 mod user;
+mod warmup;
 mod worker_error;
 mod worker_status;
 
@@ -71,6 +72,7 @@ pub use role::PgRoleRepository;
 pub use suppression::PgSuppressionRepository;
 pub use suppression_sync::PgSuppressionSync;
 pub use user::PgUserRepository;
+pub use warmup::PgWarmupRepository;
 pub use worker_error::PgWorkerErrorRepository;
 pub use worker_status::PgWorkerStatusRepository;
 

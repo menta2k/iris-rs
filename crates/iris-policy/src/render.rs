@@ -2,6 +2,7 @@
 //! [`ConfigSnapshot`] renders to byte-identical Lua via a minijinja template;
 //! checksums and the lint gate are computed on the result.
 
+use iris_core::warmup::node_limit;
 use iris_core::{ConfigSnapshot, DomainError, DomainResult, NodeIdentity, RenderedPolicy};
 use minijinja::{context, Environment};
 
@@ -16,6 +17,14 @@ const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
 struct AllowedFromView {
     via: String,
     domains: Vec<String>,
+}
+
+/// Spec 016: a source with a limit per day.
+#[derive(Debug, serde::Serialize)]
+struct WarmupView {
+    id: String,
+    name: String,
+    fallback: String,
 }
 
 /// The `received_via` that kumod reports for a listener: the address that the client
@@ -109,6 +118,15 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             domains: l.allowed_from_domains.clone(),
         })
         .collect();
+    let warmups: Vec<WarmupView> = snap
+        .warmups
+        .iter()
+        .map(|w| WarmupView {
+            id: format!("{}:{}", w.id, w.ip),
+            name: w.name.clone(),
+            fallback: node_limit(w.first_day, 1),
+        })
+        .collect();
     let content = tmpl
         .render(context! {
             allowed_from => allowed_from,
@@ -120,6 +138,7 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             tls_policies => snap.tls_policies,
             inbound_routes => snap.inbound_routes,
             smtp_auth_users => snap.smtp_auth_users,
+            warmups => warmups,
             global => snap.global,
             maintenance => maintenance,
         })

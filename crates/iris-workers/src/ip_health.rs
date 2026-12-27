@@ -1,4 +1,4 @@
-//! Asks the blocklists about every sending address (spec 015 FR-001).
+//! Asks the blocklists and DNS about every sending address (specs 015 and 016).
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -6,9 +6,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
+use iris_core::ip_health::{DnsStatus, ReverseDns};
 use iris_core::{DomainResult, IpHealthRepository, IpListing};
 use iris_selftest::blocklist::{list_name, Blocklists, Listing};
+use iris_selftest::dns::reverse_dns;
 use iris_selftest::spf::is_public;
+use iris_selftest::DnsProbe;
 
 use crate::Job;
 
@@ -20,6 +23,7 @@ const IPS_PER_RUN: i64 = 5;
 pub struct IpHealthJob {
     repo: Arc<dyn IpHealthRepository>,
     lists: Arc<Blocklists>,
+    dns: Arc<dyn DnsProbe>,
 }
 
 impl std::fmt::Debug for IpHealthJob {
@@ -30,15 +34,21 @@ impl std::fmt::Debug for IpHealthJob {
 
 impl IpHealthJob {
     #[must_use]
-    pub fn new(repo: Arc<dyn IpHealthRepository>, lists: Arc<Blocklists>) -> Self {
-        Self { repo, lists }
+    pub fn new(
+        repo: Arc<dyn IpHealthRepository>,
+        lists: Arc<Blocklists>,
+        dns: Arc<dyn DnsProbe>,
+    ) -> Self {
+        Self { repo, lists, dns }
     }
 
-    async fn ask(&self, ip: &str) -> Vec<IpListing> {
-        // No list knows private addresses.
-        let Some(ip) = ip.parse::<IpAddr>().ok().filter(|ip| is_public(*ip)) else {
-            return vec![];
-        };
+    /// Whether there is a list to ask about this address.
+    #[must_use]
+    pub fn asks_lists(&self, ip: &str) -> bool {
+        !self.lists.is_empty() && ip.parse().is_ok_and(is_public)
+    }
+
+    async fn ask(&self, ip: IpAddr) -> Vec<IpListing> {
         let answers = self.lists.check(ip).await;
         answers
             .into_iter()
@@ -52,6 +62,25 @@ impl IpHealthJob {
                 detail: a.detail,
             })
             .collect()
+    }
+
+    /// Checks one address and stores the result.
+    ///
+    /// # Errors
+    /// If it cannot be stored.
+    pub async fn check(&self, ip: &str) -> DomainResult<()> {
+        // No list knows private addresses, and nobody else sees their name.
+        let Some(address) = ip.parse::<IpAddr>().ok().filter(|ip| is_public(*ip)) else {
+            let private = ReverseDns {
+                status: DnsStatus::Unknown,
+                name: None,
+                detail: "It is not a public address.".into(),
+            };
+            return self.repo.save(ip, &[], &private).await;
+        };
+        let (listings, name) =
+            tokio::join!(self.ask(address), reverse_dns(self.dns.as_ref(), address));
+        self.repo.save(ip, &listings, &name).await
     }
 }
 
@@ -68,7 +97,7 @@ impl Job for IpHealthJob {
     async fn tick(&self) -> DomainResult<()> {
         let before = Utc::now() - chrono::Duration::hours(CHECK_AFTER_HOURS);
         for ip in self.repo.due(before, IPS_PER_RUN).await? {
-            self.repo.save(&ip, &self.ask(&ip).await).await?;
+            self.check(&ip).await?;
         }
         self.repo.clean_up().await
     }

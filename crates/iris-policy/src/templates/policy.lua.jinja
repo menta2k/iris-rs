@@ -342,6 +342,10 @@ local IRIS_PIN_POOLS = {}
 IRIS_PIN_POOLS[{{ g.name | lua_str }}] = { {% for m in g.members %}{ name = {{ m.vmta_name | lua_str }}, weight = {{ m.weight }} },{% endfor %} }
 {%- endif %}
 {%- endfor %}
+{% if warmups %}
+-- Mail over the day's number of a source that is being warmed up goes through the others.
+local IRIS_PIN_WARMING = { {% for w in warmups %}[{{ w.name | lua_str }}] = true, {% endfor %}}
+{% endif %}
 -- A stable arithmetic (djb2) hash over the message id — pure +/*/% so it passes
 -- the Lua syntax gate (no bitwise ops) and runs identically on every node. Like
 -- iris_core::pin_egress_source it is deterministic and weight-honoring; the two
@@ -571,6 +575,15 @@ kumo.on('get_egress_pool', function(pool_name)
   if _base and IRIS_PIN_POOLS[_base] then
     local _w = 1
     for _, s in ipairs(IRIS_PIN_POOLS[_base]) do if s.name == _pinned then _w = s.weight end end
+{% if warmups %}
+    if IRIS_PIN_WARMING[_pinned] then
+      local _all = {}
+      for _, s in ipairs(IRIS_PIN_POOLS[_base]) do
+        table.insert(_all, { name = s.name, weight = s.name == _pinned and 1000 or 1 })
+      end
+      return kumo.make_egress_pool { name = pool_name, entries = _all }
+    end
+{% endif %}
     return kumo.make_egress_pool { name = pool_name, entries = { { name = _pinned, weight = _w } } }
   end
 {%- endif %}
@@ -613,6 +626,37 @@ end)
 -- Shaping automation owns per-path config (subsumes the manual tuning handler).
 kumo.on('get_egress_path_config', iris_shaper.get_egress_path_config)
 {%- else %}
+{%- if warmups %}
+
+-- Warm-up of new sending addresses (spec 016): a source takes no more than its number of
+-- messages per day, over all destinations; the rest goes through the other sources of its
+-- pool. Iris writes the current number to Redis. If there is no answer, the last one
+-- stays, and before any was read, that of the first day.
+local iris_warmup_lookup = kumo.memoize(function(id)
+{%- if global.suppression_redis_url %}
+  local redis = require 'redis'
+  local conn = redis.open { node = {{ global.suppression_redis_url | lua_str }}{% if global.suppression_redis_cluster %}, cluster = true{% endif %},
+    connect_timeout = '2 seconds', wait_timeout = '2 seconds', response_timeout = '2 seconds' }
+  local limit = conn:query('GET', 'iris:warmup:' .. id)
+  if type(limit) == 'string' and limit ~= '' then return limit end
+{%- endif %}
+  error('no warm-up limit for ' .. id)
+end, {
+  name = 'iris_warmup',
+  ttl = '60 seconds',
+  capacity = 1000,
+  allow_stale_reads = true,
+})
+local function iris_warmup_rates(id, first_day)
+  local ok, limit = pcall(iris_warmup_lookup, id)
+  if not ok then
+    kumo.log_error('warm-up: ' .. tostring(limit))
+    limit = first_day
+  end
+  if limit == 'none' then return nil end
+  return { ['iris-warmup-' .. id] = limit }
+end{{ "\n" }}
+{%- endif %}
 kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
   -- A per-domain TLS policy (US4) overrides the source's default TLS mode for
   -- that destination, e.g. require STARTTLS to a given receiver.
@@ -626,6 +670,11 @@ kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
     return kumo.make_egress_path {
       ehlo_domain = {{ v.ehlo_domain | lua_str }},
       enable_tls = domain_tls or {{ (v.tls_mode | tls_enum) | lua_str }}{{ path_tuning(global.path_tuning) }},
+{% for w in warmups %}
+{% if w.name == v.name %}
+      additional_source_selection_rates = iris_warmup_rates({{ w.id | lua_str }}, {{ w.fallback | lua_str }}),
+{% endif %}
+{% endfor %}
     }
   end
 {%- endif %}

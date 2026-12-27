@@ -85,6 +85,12 @@ impl Blocklists {
         Self { zones, dns }
     }
 
+    /// Whether there is no list to ask.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.zones.is_empty()
+    }
+
     async fn ask(&self, ip: IpAddr, zone: &str) -> (Listing, String) {
         let query = format!("{}.{zone}", reversed(ip));
         let answer = tokio::time::timeout(LOOKUP_TIMEOUT, self.dns.addresses(&query))

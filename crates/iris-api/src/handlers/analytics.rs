@@ -45,7 +45,7 @@ impl AnalyticsQuery {
     }
 }
 
-fn row(counts: &Counts, deferrals_known: bool, complaints_known: bool) -> Value {
+pub(super) fn row(counts: &Counts, deferrals_known: bool, complaints_known: bool) -> Value {
     let mut row = json!(counts);
     let rates = json!(counts.rates(deferrals_known, complaints_known));
     if let (Some(row), Value::Object(rates)) = (row.as_object_mut(), rates) {

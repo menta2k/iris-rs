@@ -26,11 +26,9 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../pages/outbound/CrudList.vue'),
     meta: { resource: 'routing' },
   },
-  {
-    path: '/outbound/warmup',
-    component: () => import('../pages/outbound/CrudList.vue'),
-    meta: { resource: 'warmup' },
-  },
+  { path: '/outbound/warmup', component: () => import('../pages/outbound/Warmup.vue') },
+  { path: '/outbound/sending-ips', component: () => import('../pages/outbound/SendingIps.vue') },
+  { path: '/outbound/sending-ips/:id', component: () => import('../pages/outbound/SendingIp.vue') },
   {
     path: '/outbound/blueprints',
     component: () => import('../pages/outbound/CrudList.vue'),

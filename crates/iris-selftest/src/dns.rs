@@ -6,6 +6,8 @@
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
+use iris_core::ip_health::{DnsStatus, ReverseDns};
+
 use crate::dkim;
 use crate::probe::DnsProbe;
 use crate::report::{CheckCategory, CheckResult, CheckStatus};
@@ -125,6 +127,49 @@ pub async fn check_vmta(
     }
 
     out
+}
+
+/// The name of `ip`, and whether it leads back to it. Many receivers refuse mail otherwise.
+pub async fn reverse_dns(dns: &dyn DnsProbe, ip: IpAddr) -> ReverseDns {
+    let result = |status, name: Option<&String>, detail: String| ReverseDns {
+        status,
+        name: name.map(|n| n.trim_end_matches('.').to_string()),
+        detail,
+    };
+    let names = match dns.reverse(ip).await {
+        Ok(names) => names,
+        Err(_) => return result(DnsStatus::Unknown, None, "DNS did not answer.".into()),
+    };
+    let Some(first) = names.first() else {
+        let detail = format!("{ip} has no name in DNS (PTR record).");
+        return result(DnsStatus::Wrong, None, detail);
+    };
+    let mut unanswered = false;
+    for name in &names {
+        match dns.lookup_ip(name.trim_end_matches('.')).await {
+            Ok(ips) if ips.contains(&ip) => {
+                return result(
+                    DnsStatus::Ok,
+                    Some(name),
+                    "The name leads back to it.".into(),
+                );
+            }
+            Ok(_) => {}
+            Err(_) => unanswered = true,
+        }
+    }
+    if unanswered {
+        return result(
+            DnsStatus::Unknown,
+            Some(first),
+            "DNS did not answer.".into(),
+        );
+    }
+    let detail = format!(
+        "Its name {} does not lead back to {ip}.",
+        first.trim_end_matches('.')
+    );
+    result(DnsStatus::Wrong, Some(first), detail)
 }
 
 /// DKIM check: the `selector._domainkey.domain` TXT publishes a v=DKIM1 record whose key matches

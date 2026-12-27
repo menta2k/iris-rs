@@ -27,4 +27,14 @@
 
 ## Redis
 
-`iris:warmup:<vmta name>` = limit per node, e.g. `500/day,max_burst=21`. Missing means no limit only if the policy's own fallback is empty.
+`iris:warmup:<vmta id>:<address>` = limit per node, e.g. `460/day,max_burst=20`, or `none`. Written every minute, kept 30 days. If it is missing, the number of the first day in the policy counts.
+
+## Decisions
+
+- The limit is N − N/24 per day plus N/24 at once, so 24 hours never have more than N.
+- It is divided by all registered nodes, also those in maintenance, because they still send what they have; not with `cluster_throttles`.
+- The policy has only the first day's number, so a new day is no change to apply.
+- `stage_since` stays empty until the published configuration contains the warm-up.
+- Only pauses by Iris end by themselves. After a resume by a person, older signals do not count.
+- Differences of warm-ups between versions cannot be restored; a restore leaves warm-ups as they are.
+- No new policy format: older nodes ignore the limit, so the release notes ask to update all nodes first.

@@ -28,6 +28,9 @@ pub struct Services {
     pub mail: Arc<dyn MailRecordRepository>,
     pub messages: Arc<dyn MessageRepository>,
     pub analytics: Arc<dyn iris_core::AnalyticsRepository>,
+    pub warmups: Arc<dyn iris_core::WarmupRepository>,
+    pub ip_health: Arc<dyn iris_core::IpHealthRepository>,
+    pub ip_checks: Arc<iris_workers::IpHealthJob>,
     /// Queues of all nodes (spec 014).
     pub queues: Arc<dyn iris_core::QueueRepository>,
     /// Finds the message that a complaint is about. `None` without signed addresses.

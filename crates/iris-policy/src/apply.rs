@@ -292,6 +292,17 @@ impl PolicyService {
         self.pending_of(self.catalog.read().await?)
     }
 
+    /// Whether traffic shaping automation decides about limits.
+    #[must_use]
+    pub fn shaping_enabled(&self) -> bool {
+        self.shaping.enabled
+    }
+
+    /// The snapshot of the active version, without credentials.
+    pub async fn active_snapshot(&self) -> DomainResult<Option<serde_json::Value>> {
+        Ok(self.state.active_version().await?.map(|v| v.snapshot))
+    }
+
     /// Whether the active configuration records receptions and failed attempts.
     pub async fn records_message_events(&self) -> DomainResult<bool> {
         let active = self.state.active_version().await?;

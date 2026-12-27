@@ -55,7 +55,14 @@ pub fn assemble(catalog: &ConfigCatalog, global: ResolvedGlobalSettings) -> Conf
         .filter(|c| auth && c.enabled)
         .map(|c| c.username.clone())
         .collect();
+    // Traffic shaping decides about limits itself.
+    let warmups = if global.shaping.enabled {
+        vec![]
+    } else {
+        catalog.warmups.clone()
+    };
     ConfigSnapshot {
+        warmups,
         global,
         listeners: catalog.listeners.clone(),
         vmtas: catalog.vmtas.clone(),

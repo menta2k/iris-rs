@@ -1,20 +1,13 @@
-//! What blocklists say about the sending addresses (spec 015).
+//! What blocklists and DNS say about the sending addresses (specs 015 and 016).
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use iris_core::ip_health::{IpHealth, ReverseDns, StoredListing};
 use iris_core::{DomainResult, IpHealthRepository, IpListing};
-use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
 
 use super::map_sqlx;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Stored {
-    zone: String,
-    since: DateTime<Utc>,
-    detail: String,
-}
 
 #[derive(Debug, Clone)]
 pub struct PgIpHealthRepository {
@@ -29,7 +22,7 @@ impl PgIpHealthRepository {
 }
 
 /// What is stored after these answers.
-fn next(before: &[Stored], answers: &[IpListing], now: DateTime<Utc>) -> Vec<Stored> {
+fn next(before: &[StoredListing], answers: &[IpListing], now: DateTime<Utc>) -> Vec<StoredListing> {
     answers
         .iter()
         .filter_map(|a| {
@@ -38,7 +31,7 @@ fn next(before: &[Stored], answers: &[IpListing], now: DateTime<Utc>) -> Vec<Sto
                 Some(false) => None,
                 // It was listed, and nothing says that it is not any more.
                 None => old.cloned(),
-                Some(true) => Some(Stored {
+                Some(true) => Some(StoredListing {
                     zone: a.list.clone(),
                     since: old.map_or(now, |s| s.since),
                     detail: a.detail.clone(),
@@ -64,9 +57,14 @@ impl IpHealthRepository for PgIpHealthRepository {
         .map_err(map_sqlx)
     }
 
-    async fn save(&self, ip: &str, answers: &[IpListing]) -> DomainResult<()> {
+    async fn save(
+        &self,
+        ip: &str,
+        answers: &[IpListing],
+        reverse_dns: &ReverseDns,
+    ) -> DomainResult<()> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        let before: Option<Json<Vec<Stored>>> =
+        let before: Option<Json<Vec<StoredListing>>> =
             sqlx::query_scalar("SELECT listed_on FROM ip_health WHERE ip = $1 FOR UPDATE")
                 .bind(ip)
                 .fetch_optional(&mut *tx)
@@ -83,18 +81,39 @@ impl IpHealthRepository for PgIpHealthRepository {
             .map(|a| a.list.as_str())
             .collect();
         sqlx::query(
-            "INSERT INTO ip_health (ip, listed_on, unknown_lists, checked_at)
-             VALUES ($1, $2, $3, now())
+            "INSERT INTO ip_health (ip, listed_on, unknown_lists, reverse_dns, checked_at)
+             VALUES ($1, $2, $3, $4, now())
              ON CONFLICT (ip) DO UPDATE SET listed_on = EXCLUDED.listed_on,
-                 unknown_lists = EXCLUDED.unknown_lists, checked_at = now()",
+                 unknown_lists = EXCLUDED.unknown_lists, reverse_dns = EXCLUDED.reverse_dns,
+                 checked_at = now()",
         )
         .bind(ip)
         .bind(Json(listed))
         .bind(&unknown)
+        .bind(Json(reverse_dns))
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx)?;
         tx.commit().await.map_err(map_sqlx)
+    }
+
+    async fn list(&self) -> DomainResult<Vec<IpHealth>> {
+        let rows = sqlx::query("SELECT * FROM ip_health ORDER BY ip")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+        Ok(rows
+            .iter()
+            .map(|r| IpHealth {
+                ip: r.get("ip"),
+                listed_on: r.get::<Json<Vec<StoredListing>>, _>("listed_on").0,
+                unknown_lists: r.get("unknown_lists"),
+                reverse_dns: r
+                    .get::<Option<Json<ReverseDns>>, _>("reverse_dns")
+                    .map(|dns| dns.0),
+                checked_at: r.get("checked_at"),
+            })
+            .collect())
     }
 
     async fn clean_up(&self) -> DomainResult<()> {

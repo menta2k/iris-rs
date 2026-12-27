@@ -211,6 +211,10 @@ pub struct ConfigSnapshot {
     // snapshot) unless a listener requires auth, so the default render is unchanged.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub smtp_auth_users: Vec<String>,
+    /// Spec 016: sources with a limited number of messages per day. Left out of the JSON
+    /// when empty, so that the revision of existing configurations stays the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warmups: Vec<WarmupSource>,
     /// Spec 008: the snapshot was assembled by a binary that keeps per-node scope
     /// in the catalog (`Listener.node_id` / `Vmta.owner_node`). Absent on snapshots
     /// published by <= v0.3.0, whose per-node listeners and egress ownership must
@@ -235,11 +239,25 @@ impl Default for ConfigSnapshot {
             tls_policies: Vec::new(),
             inbound_routes: Vec::new(),
             smtp_auth_users: Vec::new(),
+            warmups: Vec::new(),
             node_scoped: false,
             epoch: 0,
             policy_format: CURRENT_POLICY_FORMAT,
         }
     }
+}
+
+/// A VMTA that is being warmed up. Its current limit is not here but in Redis, because it
+/// changes every day, and a change here has to be applied.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WarmupSource {
+    /// Of the VMTA.
+    pub id: uuid::Uuid,
+    pub name: String,
+    /// Another address of the same VMTA begins with its first day.
+    pub ip: String,
+    /// In force as long as KumoMTA has not been able to read the current limit.
+    pub first_day: i32,
 }
 
 /// Per-node render input combined with the shared [`ConfigSnapshot`] to produce
@@ -374,6 +392,7 @@ impl ConfigSnapshot {
         });
         self.smtp_auth_users.sort();
         self.smtp_auth_users.dedup();
+        self.warmups.sort_by(|a, b| a.name.cmp(&b.name));
         self
     }
 }

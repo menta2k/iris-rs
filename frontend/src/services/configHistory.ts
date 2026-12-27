@@ -90,6 +90,7 @@ const ENTITIES: Record<string, [string, string]> = {
   listener: ['Listener', 'listeners'],
   vmta: ['VMTA', 'VMTAs'],
   vmta_group: ['VMTA group', 'VMTA groups'],
+  warmup: ['warm-up', 'warm-ups'],
   routing_rule: ['Routing rule', 'routing rules'],
   dkim: ['DKIM domain', 'DKIM domains'],
   tls_policy: ['TLS policy', 'TLS policies'],

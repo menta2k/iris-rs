@@ -9,9 +9,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::entity::{
-    AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup, WarmupSchedule,
-};
+use crate::entity::{AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup};
 use crate::error::DomainResult;
 use crate::model::{Page, Pagination};
 
@@ -212,16 +210,6 @@ pub struct NewRoutingRule {
     pub enabled: bool,
 }
 
-/// Create/replace input for a warmup schedule.
-#[derive(Debug, Clone)]
-pub struct NewWarmupSchedule {
-    pub vmta_id: Option<Uuid>,
-    pub ip: Option<String>,
-    pub curve: Value,
-    pub status: String,
-    pub stage: i32,
-}
-
 /// Create/replace input for a delivery blueprint.
 #[derive(Debug, Clone)]
 pub struct NewBlueprint {
@@ -262,13 +250,6 @@ pub trait OutboundRepository: Send + Sync {
     async fn create_routing_rule(&self, new: NewRoutingRule) -> DomainResult<RoutingRule>;
     async fn update_routing_rule(&self, id: Uuid, new: NewRoutingRule)
         -> DomainResult<RoutingRule>;
-
-    // Warmup schedules
-    async fn list_warmup(&self) -> DomainResult<Vec<WarmupSchedule>>;
-    async fn create_warmup(&self, new: NewWarmupSchedule) -> DomainResult<WarmupSchedule>;
-    async fn update_warmup(&self, id: Uuid, new: NewWarmupSchedule)
-        -> DomainResult<WarmupSchedule>;
-    async fn set_warmup_status(&self, id: Uuid, status: &str) -> DomainResult<WarmupSchedule>;
 
     // Delivery blueprints
     async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>>;

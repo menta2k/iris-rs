@@ -27,6 +27,7 @@ pub mod status;
 pub mod stream_loop;
 pub mod supervisor;
 pub mod suppression_sync;
+pub mod warmup;
 
 pub use alerts::{AlertSenderJob, AlertsJob};
 pub use cert_files::CertificateFiles;
@@ -60,3 +61,4 @@ pub use supervisor::{
     WorkerSnapshot, WorkerState,
 };
 pub use suppression_sync::SuppressionSyncWorker;
+pub use warmup::{applied_warmups, signals as warmup_signals, WarmupJob};

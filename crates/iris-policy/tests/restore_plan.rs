@@ -17,6 +17,7 @@ fn catalog() -> ConfigCatalog {
     submission.require_auth = true;
     ConfigCatalog {
         record_message_events: false,
+        warmups: vec![],
         listeners: vec![submission],
         vmta_groups: vec![group("pool", &[&a])],
         vmtas: vec![a],

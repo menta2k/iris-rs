@@ -1,15 +1,14 @@
-//! Outbound config CRUD (US2): listeners, VMTAs, groups, routing rules, warmup,
+//! Outbound config CRUD (US2): listeners, VMTAs, groups, routing rules,
 //! blueprints, automation. Gated by `vmta:*` / `routing:*`; writes are audited.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use iris_core::entity::{
-    AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup, WarmupSchedule,
+    AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup,
 };
 use iris_core::repo::{
     NewAutomationRule, NewBlueprint, NewListener, NewRoutingRule, NewVmta, NewVmtaGroup,
-    NewWarmupSchedule,
 };
 use iris_core::{DomainError, Permission};
 use serde::Deserialize;
@@ -20,7 +19,7 @@ use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-fn id(s: &str) -> Result<Uuid, DomainError> {
+pub(super) fn id(s: &str) -> Result<Uuid, DomainError> {
     Uuid::parse_str(s).map_err(|_| DomainError::validation("invalid id"))
 }
 
@@ -579,111 +578,6 @@ pub async fn update_routing(
     Ok(Json(json!({ "data": routing_json(&r) })))
 }
 
-// ---------- Warmup ----------
-#[derive(Debug, Deserialize)]
-pub struct WarmupBody {
-    #[serde(default)]
-    pub vmta_id: Option<String>,
-    #[serde(default)]
-    pub ip: Option<String>,
-    #[serde(default)]
-    pub curve: Value,
-    #[serde(default = "active")]
-    pub status: String,
-    #[serde(default)]
-    pub stage: i32,
-}
-fn active() -> String {
-    "active".into()
-}
-impl WarmupBody {
-    fn into_new(self) -> Result<NewWarmupSchedule, DomainError> {
-        let vmta_id = match self.vmta_id {
-            Some(v) => Some(id(&v)?),
-            None => None,
-        };
-        Ok(NewWarmupSchedule {
-            vmta_id,
-            ip: self.ip,
-            curve: if self.curve.is_null() {
-                json!({})
-            } else {
-                self.curve
-            },
-            status: self.status,
-            stage: self.stage,
-        })
-    }
-}
-fn warmup_json(w: &WarmupSchedule) -> Value {
-    json!({ "id": w.id, "vmta_id": w.vmta_id, "ip": w.ip, "curve": w.curve, "status": w.status, "stage": w.stage })
-}
-pub async fn list_warmup(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaRead)?;
-    let items = s.services()?.outbound.list_warmup().await?;
-    Ok(Json(
-        json!({ "data": items.iter().map(warmup_json).collect::<Vec<_>>() }),
-    ))
-}
-pub async fn create_warmup(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<WarmupBody>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    u.require(Permission::VmtaWrite)?;
-    let svc = s.services()?;
-    let w = svc.outbound.create_warmup(b.into_new()?).await?;
-    audit(svc, &u, "warmup.create", &w.id.to_string()).await;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "data": warmup_json(&w) })),
-    ))
-}
-pub async fn update_warmup(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(pid): Path<String>,
-    Json(b): Json<WarmupBody>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaWrite)?;
-    let svc = s.services()?;
-    let w = svc.outbound.update_warmup(id(&pid)?, b.into_new()?).await?;
-    audit(svc, &u, "warmup.update", &pid).await;
-    Ok(Json(json!({ "data": warmup_json(&w) })))
-}
-pub async fn pause_warmup(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(pid): Path<String>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaWrite)?;
-    let svc = s.services()?;
-    let w = svc.outbound.set_warmup_status(id(&pid)?, "paused").await?;
-    audit(svc, &u, "warmup.pause", &pid).await;
-    Ok(Json(json!({ "data": warmup_json(&w) })))
-}
-pub async fn resume_warmup(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(pid): Path<String>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaWrite)?;
-    let svc = s.services()?;
-    let w = svc.outbound.set_warmup_status(id(&pid)?, "active").await?;
-    audit(svc, &u, "warmup.resume", &pid).await;
-    Ok(Json(json!({ "data": warmup_json(&w) })))
-}
-pub async fn warmup_stats(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaRead)?;
-    // Stats are derived from mail_records (US3); until then, per-schedule stage.
-    let items = s.services()?.outbound.list_warmup().await?;
-    let stats: Vec<Value> = items
-        .iter()
-        .map(|w| json!({ "id": w.id, "stage": w.stage, "status": w.status }))
-        .collect();
-    Ok(Json(json!({ "data": stats })))
-}
-
 // ---------- Blueprints ----------
 #[derive(Debug, Deserialize)]
 pub struct BlueprintBody {
@@ -783,6 +677,9 @@ pub async fn seed_blueprints(
 }
 
 // ---------- Automation ----------
+fn active() -> String {
+    "active".into()
+}
 #[derive(Debug, Deserialize)]
 pub struct AutomationBody {
     pub name: String,

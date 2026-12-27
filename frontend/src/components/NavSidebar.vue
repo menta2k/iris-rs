@@ -60,6 +60,7 @@ const allGroups: NavGroup[] = [
       { label: 'VMTAs', to: '/outbound/vmtas', permission: 'vmta:read' },
       { label: 'VMTA Groups', to: '/outbound/groups', permission: 'vmta:read' },
       { label: 'Routing Rules', to: '/outbound/routing', permission: 'routing:read' },
+      { label: 'Sending IPs', to: '/outbound/sending-ips', permission: 'vmta:read' },
       { label: 'IP Warmup', to: '/outbound/warmup', permission: 'vmta:read' },
       { label: 'Delivery Blueprints', to: '/outbound/blueprints', permission: 'vmta:read' },
       { label: 'Shaping Automation', to: '/outbound/automation', permission: 'vmta:read' },

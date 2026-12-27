@@ -6,7 +6,7 @@
 // request bodies in `crates/iris-api/src/handlers/*.rs`. When a field is added to
 // a `*Body` struct, nothing forces the descriptor to match, so the UI silently
 // stops exposing it (this bit us repeatedly: inbound-route delivery, VMTA proxy,
-// warmup curve, ...). This test parses the `*Body` structs and fails if any field
+// ...). This test parses the `*Body` structs and fails if any field
 // is neither in the matching descriptor nor explicitly allow-listed below.
 
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
@@ -25,7 +25,6 @@ const BODY_TO_RESOURCE: Record<string, string> = {
   ListenerBody: 'listeners',
   VmtaBody: 'vmtas',
   RoutingBody: 'routing',
-  WarmupBody: 'warmup',
   BlueprintBody: 'blueprints',
   AutomationBody: 'automation',
   DkimBody: 'dkim',
@@ -50,6 +49,8 @@ const NON_DESCRIPTOR_BODIES = new Set<string>([
   'AlertRuleBody', // AlertRules.vue
   'IncidentNoteBody', // Incident.vue
   'SilenceBody', // SilenceForm.vue
+  'WarmupBody', // Warmup.vue
+  'WarmupPlanBody', // Warmup.vue
   'BounceRuleBody', // BounceRules.vue
   'RotationBody', // DkimRotation.vue
   'RuleOrderBody', // BounceRules.vue

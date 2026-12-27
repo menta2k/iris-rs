@@ -462,6 +462,24 @@ impl PgAlertConditions {
         })
     }
 
+    async fn warmups(&self) -> sqlx::Result<Findings> {
+        let rows = sqlx::query(
+            "SELECT v.name, w.pause_reason FROM warmup_schedules w JOIN vmtas v ON v.id = w.vmta_id
+             WHERE w.status = 'paused' AND w.paused_by_iris ORDER BY v.name",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let bad = rows.iter().map(|r| Bad {
+            subject: r.get("name"),
+            value: None,
+            text: r
+                .get::<Option<String>, _>("pause_reason")
+                .unwrap_or_default(),
+            node: None,
+        });
+        Ok(found(bad.collect()))
+    }
+
     async fn suppressions(&self, times: f64) -> sqlx::Result<Findings> {
         let row = sqlx::query(
             "SELECT count(*) FILTER (WHERE created_at > now() - interval '1 hour') AS last_hour,
@@ -508,6 +526,7 @@ impl AlertConditions for PgAlertConditions {
             }
             AlertKind::DomainFailing => self.domains().await,
             AlertKind::IpListed => self.listings().await,
+            AlertKind::WarmupPaused => self.warmups().await,
             AlertKind::SuppressionsRising => self.suppressions(limit).await,
         }
         .map_err(map_sqlx)

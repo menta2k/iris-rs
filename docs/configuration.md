@@ -132,6 +132,7 @@ What the conditions mean:
 | Configuration not taken | a node uses another configuration than the applied one; not during a rollout |
 | Bounces, deferrals | percent of messages in this hour and the one before, per provider or VMTA |
 | Complaints | percent of delivered messages in 24 hours |
+| Warm-up paused | Iris paused the [warm-up](./kumomta-config.md#warm-up-of-a-new-address) of a VMTA |
 | Blocklists | an address of a VMTA is on a list of `integrations.blocklists`; checked every 4 hours |
 | Suppressions rising | at least 50 new ones in an hour and more than 5 times the average of 7 days; manual ones and imports do not count |
 

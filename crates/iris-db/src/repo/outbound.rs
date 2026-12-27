@@ -1,14 +1,13 @@
 //! Outbound configuration persistence (US2): listeners, VMTAs, groups, routing
-//! rules, warmup schedules, blueprints, automation rules.
+//! rules, blueprints, automation rules.
 
 use async_trait::async_trait;
 use iris_core::entity::{
     AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup, VmtaGroupMember,
-    WarmupSchedule,
 };
 use iris_core::repo::{
     NewAutomationRule, NewBlueprint, NewListener, NewRoutingRule, NewVmta, NewVmtaGroup,
-    NewWarmupSchedule, OutboundRepository,
+    OutboundRepository,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -74,17 +73,6 @@ pub(super) fn row_to_routing(r: &sqlx::postgres::PgRow) -> RoutingRule {
         mailclass: r.get("mailclass"),
         egress_pool: r.get("egress_pool"),
         enabled: r.get("enabled"),
-    }
-}
-
-fn row_to_warmup(r: &sqlx::postgres::PgRow) -> WarmupSchedule {
-    WarmupSchedule {
-        id: r.get("id"),
-        vmta_id: r.get("vmta_id"),
-        ip: r.get("ip"),
-        curve: r.get("curve"),
-        status: r.get("status"),
-        stage: r.get("stage"),
     }
 }
 
@@ -367,62 +355,6 @@ impl OutboundRepository for PgOutboundRepository {
         .map_err(map_sqlx)?
         .ok_or_else(|| DomainError::not_found("routing rule not found"))?;
         Ok(row_to_routing(&r))
-    }
-
-    // ---- Warmup ----
-    async fn list_warmup(&self) -> DomainResult<Vec<WarmupSchedule>> {
-        let rows = sqlx::query("SELECT * FROM warmup_schedules ORDER BY created_at")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_warmup).collect())
-    }
-
-    async fn create_warmup(&self, n: NewWarmupSchedule) -> DomainResult<WarmupSchedule> {
-        let r = sqlx::query(
-            "INSERT INTO warmup_schedules (vmta_id, ip, curve, status, stage)
-             VALUES ($1,$2,$3,$4,$5) RETURNING *",
-        )
-        .bind(n.vmta_id)
-        .bind(&n.ip)
-        .bind(&n.curve)
-        .bind(&n.status)
-        .bind(n.stage)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(row_to_warmup(&r))
-    }
-
-    async fn update_warmup(&self, id: Uuid, n: NewWarmupSchedule) -> DomainResult<WarmupSchedule> {
-        let r = sqlx::query(
-            "UPDATE warmup_schedules SET vmta_id=$2, ip=$3, curve=$4, status=$5, stage=$6,
-             updated_at=now() WHERE id=$1 RETURNING *",
-        )
-        .bind(id)
-        .bind(n.vmta_id)
-        .bind(&n.ip)
-        .bind(&n.curve)
-        .bind(&n.status)
-        .bind(n.stage)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx)?
-        .ok_or_else(|| DomainError::not_found("warmup schedule not found"))?;
-        Ok(row_to_warmup(&r))
-    }
-
-    async fn set_warmup_status(&self, id: Uuid, status: &str) -> DomainResult<WarmupSchedule> {
-        let r = sqlx::query(
-            "UPDATE warmup_schedules SET status=$2, updated_at=now() WHERE id=$1 RETURNING *",
-        )
-        .bind(id)
-        .bind(status)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx)?
-        .ok_or_else(|| DomainError::not_found("warmup schedule not found"))?;
-        Ok(row_to_warmup(&r))
     }
 
     // ---- Blueprints ----

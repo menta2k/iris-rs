@@ -168,7 +168,15 @@ impl Harness {
         let streams = Arc::new(std::sync::Mutex::new(Ok(Vec::new())));
         let domain_health = Arc::new(iris_db::PgDomainHealthRepository::new(pool.clone()));
         let dns = Arc::new(iris_testkit::FakeDns::default());
+        let ip_health = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
         let mut services = Services {
+            warmups: Arc::new(iris_db::PgWarmupRepository::new(pool.clone())),
+            ip_checks: Arc::new(iris_workers::IpHealthJob::new(
+                ip_health.clone(),
+                Arc::new(iris_api::Blocklists::new(vec![], Arc::new(NoDns))),
+                dns.clone(),
+            )),
+            ip_health,
             dkim_rotations: Arc::new(iris_db::PgDkimRotationRepository::new(pool.clone())),
             domain_checker: Arc::new(iris_workers::DomainChecker::new(
                 dkim.clone(),

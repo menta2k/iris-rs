@@ -18,7 +18,7 @@ pub mod egress;
 pub mod entity;
 pub mod error;
 pub mod integration;
-mod ip_health;
+pub mod ip_health;
 pub mod logrecord;
 pub mod message_event;
 pub mod model;
@@ -33,6 +33,7 @@ pub mod retention;
 pub mod snapshot;
 pub mod suppression_import;
 pub mod suppression_list;
+pub mod warmup;
 pub mod worker_status;
 
 pub use alert_repo::{AlertConditions, AlertRepository, AlertSummary, Delivery, IncidentFilter};
@@ -69,7 +70,7 @@ pub use entity::{
     InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
     NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult,
     SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember,
-    WarmupSchedule, WorkerError,
+    WorkerError,
 };
 pub use error::{DomainError, DomainResult, ErrorKind};
 pub use integration::{
@@ -96,10 +97,10 @@ pub use repo::{
     MailRecordRepository, MonitorRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
     NewDkimDomain, NewDsn, NewFeedbackReport, NewInboundRoute, NewInjectionCredential, NewListener,
     NewMailRecord, NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser, NewVmta,
-    NewVmtaGroup, NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, RoleRecord,
-    RoleRepository, RspamdRepository, SuppressionProjection, SuppressionRepository,
-    TlsPolicyRepository, UserCredentials, UserRecord, UserRepository, UserUpdate,
-    WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
+    NewVmtaGroup, NodeRegistryRepository, OutboundRepository, RoleRecord, RoleRepository,
+    RspamdRepository, SuppressionProjection, SuppressionRepository, TlsPolicyRepository,
+    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
+    SUPPRESSION_SOURCE_MANUAL,
 };
 pub use retention::{
     check_retention, RetentionRepository, RetentionResult, RetentionState, MAX_RETENTION_DAYS,
@@ -108,8 +109,10 @@ pub use retention::{
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,
     LogTransport, NodeIdentity, RenderedPolicy, ResolvedGlobalSettings, ScanEnrichment,
-    SecretMaterializer, ShapingSettings, TlsPolicyEntry, VerpSettings, CURRENT_POLICY_FORMAT,
+    SecretMaterializer, ShapingSettings, TlsPolicyEntry, VerpSettings, WarmupSource,
+    CURRENT_POLICY_FORMAT,
 };
 pub use suppression_import::check_address;
 pub use suppression_list::{SuppressionDirectory, SuppressionFilter};
+pub use warmup::{WarmupLimits, WarmupRepository, WarmupSchedule, WarmupStatus};
 pub use worker_status::{WorkerStatus, WorkerStatusRepository, MAX_WORKER_ERROR_CHARS};

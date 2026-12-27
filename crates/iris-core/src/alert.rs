@@ -57,6 +57,7 @@ text_enum!(AlertKind {
     DomainFailing = "domain_failing",
     IpListed = "ip_listed",
     SuppressionsRising = "suppressions_rising",
+    WarmupPaused = "warmup_paused",
 });
 
 text_enum!(Severity {
@@ -203,6 +204,14 @@ impl AlertKind {
                 "Mail results suppressed at least 50 addresses in the last hour, and so many \
                  times the hourly average of the last 7 days.",
                 limit("Times the average", 1.0, 1_000.0, 5.0),
+                false,
+                false,
+            ),
+            Self::WarmupPaused => (
+                "Warm-up paused",
+                "Iris paused the warm-up of a sending IP because of a blocklist, or because \
+                 receivers refuse its mail.",
+                None,
                 false,
                 false,
             ),

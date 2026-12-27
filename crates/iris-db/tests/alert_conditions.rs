@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use iris_core::alert::{AlertKind, Findings, Params, RateBy};
+use iris_core::ip_health::{DnsStatus, ReverseDns};
 use iris_core::{AlertConditions, IpHealthRepository, IpListing};
 use iris_db::{PgAlertConditions, PgIpHealthRepository};
 use iris_testkit::{base_database_url, TestDb};
@@ -9,6 +10,14 @@ use iris_testkit::{base_database_url, TestDb};
 struct Fixture {
     db: TestDb,
     conditions: PgAlertConditions,
+}
+
+fn dns() -> ReverseDns {
+    ReverseDns {
+        status: DnsStatus::Ok,
+        name: None,
+        detail: String::new(),
+    }
 }
 
 impl Fixture {
@@ -334,12 +343,14 @@ async fn blocklists() {
     repo.save(
         "192.0.2.1",
         &[answer("x.test", Some(true)), answer("y.test", None)],
+        &dns(),
     )
     .await
     .unwrap();
     repo.save(
         "192.0.2.2",
         &[answer("x.test", Some(false)), answer("y.test", None)],
+        &dns(),
     )
     .await
     .unwrap();
@@ -361,11 +372,11 @@ async fn blocklists() {
         .fetch_one(f.db.pool())
         .await
         .unwrap();
-    repo.save("192.0.2.1", &[answer("x.test", None)])
+    repo.save("192.0.2.1", &[answer("x.test", None)], &dns())
         .await
         .unwrap();
     assert_eq!(f.bad(kind).await, ["192.0.2.1"]);
-    repo.save("192.0.2.1", &[answer("x.test", Some(true))])
+    repo.save("192.0.2.1", &[answer("x.test", Some(true))], &dns())
         .await
         .unwrap();
     let after: String = sqlx::query_scalar(since)
@@ -373,7 +384,7 @@ async fn blocklists() {
         .await
         .unwrap();
     assert_eq!(before, after);
-    repo.save("192.0.2.1", &[answer("x.test", Some(false))])
+    repo.save("192.0.2.1", &[answer("x.test", Some(false))], &dns())
         .await
         .unwrap();
     assert!(f.bad(kind).await.is_empty());

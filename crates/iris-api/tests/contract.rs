@@ -60,5 +60,7 @@ mod settings;
 mod suppressions;
 #[path = "contract/users.rs"]
 mod users;
+#[path = "contract/warmup.rs"]
+mod warmup;
 #[path = "contract/workers.rs"]
 mod workers;

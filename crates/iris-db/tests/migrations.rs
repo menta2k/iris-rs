@@ -392,3 +392,80 @@ async fn migration_0026_keeps_the_active_configuration() {
         assert_eq!(kept, content);
     }
 }
+
+const BEFORE_0033: &str = "
+    DROP TABLE warmup_events;
+    DROP TABLE warmup_schedules;
+    ALTER TABLE ip_health DROP COLUMN reverse_dns;
+    CREATE TABLE warmup_schedules (
+        id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        vmta_id    uuid REFERENCES vmtas(id) ON DELETE CASCADE,
+        ip         text,
+        curve      jsonb NOT NULL DEFAULT '{}'::jsonb,
+        status     text NOT NULL DEFAULT 'active',
+        stage      integer NOT NULL DEFAULT 0,
+        started_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+    );
+";
+const MIGRATION_0033: &str = include_str!("../migrations/0033_ip_reputation.sql");
+
+/// Spec 016 FR-008: an upgrade does not make old warm-ups limit mail.
+#[tokio::test]
+async fn migration_0033_turns_old_warm_ups_into_drafts() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let pool = db.pool();
+    sqlx::raw_sql(BEFORE_0033).execute(pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO vmtas (name, ip_address, ehlo_domain) VALUES
+             ('a', '192.0.2.1', 'a.example'), ('b', '192.0.2.2', 'b.example'),
+             ('c', '192.0.2.2', 'c.example');
+         INSERT INTO warmup_schedules (ip, status, stage) VALUES
+             ('192.0.2.1', 'active', 3), ('192.0.2.2', 'whatever', 1), ('192.0.2.9', 'completed', 9);
+         INSERT INTO warmup_schedules (vmta_id, status) SELECT id, 'active' FROM vmtas
+             WHERE name = 'a';",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(MIGRATION_0033).execute(pool).await.unwrap();
+
+    let found: Vec<(Option<String>, Option<String>, String, i32)> = sqlx::query_as(
+        "SELECT w.ip, v.name, w.status, w.stage FROM warmup_schedules w
+         LEFT JOIN vmtas v ON v.id = w.vmta_id ORDER BY w.ip",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let row = |ip: Option<&str>, name: Option<&str>, status: &str| {
+        (
+            ip.map(String::from),
+            name.map(String::from),
+            status.to_string(),
+            0,
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            row(Some("192.0.2.1"), Some("a"), "draft"),
+            row(Some("192.0.2.2"), None, "draft"),
+            row(Some("192.0.2.9"), None, "completed"),
+            row(None, Some("a"), "draft"),
+        ]
+    );
+    for bad in [
+        "UPDATE warmup_schedules SET status = 'active'",
+        "UPDATE warmup_schedules SET stage = 1",
+        "UPDATE warmup_schedules SET plan = '{0}'",
+        "UPDATE warmup_schedules SET plan = '{50}', status = 'active' WHERE vmta_id IS NOT NULL",
+        "UPDATE warmup_schedules SET max_bounce_rate = 0",
+    ] {
+        assert!(sqlx::query(bad).execute(pool).await.is_err(), "{bad}");
+    }
+}

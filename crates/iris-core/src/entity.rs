@@ -136,17 +136,6 @@ pub struct RoutingRule {
     pub enabled: bool,
 }
 
-/// An IP warmup schedule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct WarmupSchedule {
-    pub id: Uuid,
-    pub vmta_id: Option<Uuid>,
-    pub ip: Option<String>,
-    pub curve: Value,
-    pub status: String, // "active" | "paused" | "completed"
-    pub stage: i32,
-}
-
 /// A delivery blueprint (seed + status).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeliveryBlueprint {

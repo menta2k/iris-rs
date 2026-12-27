@@ -11,7 +11,7 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 use crate::error::{DomainError, DomainResult, ErrorKind};
 use crate::model::{Page, Pagination};
 use crate::repo::ConfigStateRepository;
-use crate::snapshot::{ConfigSnapshot, InboundRouteEntry, TlsPolicyEntry};
+use crate::snapshot::{ConfigSnapshot, InboundRouteEntry, TlsPolicyEntry, WarmupSource};
 
 /// Versions that are kept, besides the active one.
 pub const KEPT_VERSIONS: i64 = 200;
@@ -58,6 +58,8 @@ pub struct ConfigCatalog {
     pub credentials: Vec<CatalogCredential>,
     pub bounce_domain: String,
     pub record_message_events: bool,
+    /// Of enabled VMTAs.
+    pub warmups: Vec<WarmupSource>,
     /// Registered cluster nodes. Empty without a cluster.
     pub nodes: Vec<String>,
 }

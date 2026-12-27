@@ -25,11 +25,12 @@ pub enum Entity {
     TlsPolicy,
     InboundRoute,
     SmtpAuthUser,
+    Warmup,
     Global,
 }
 
 /// The entity, and where its entries are in a snapshot.
-const LISTS: [(Entity, &str); 8] = [
+const LISTS: [(Entity, &str); 9] = [
     (Entity::Listener, "listeners"),
     (Entity::Vmta, "vmtas"),
     (Entity::VmtaGroup, "vmta_groups"),
@@ -38,6 +39,7 @@ const LISTS: [(Entity, &str); 8] = [
     (Entity::TlsPolicy, "tls_policies"),
     (Entity::InboundRoute, "inbound_routes"),
     (Entity::SmtpAuthUser, "smtp_auth_users"),
+    (Entity::Warmup, "warmups"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -61,7 +63,8 @@ pub struct Difference {
     pub name: String,
     pub change: Change,
     pub fields: Vec<FieldChange>,
-    /// False for what comes from a node's configuration file and for SMTP users.
+    /// False for what comes from a node's configuration file, for SMTP users
+    /// and for warm-up.
     pub restorable: bool,
 }
 
@@ -153,7 +156,7 @@ fn field_changes(old: &Map<String, Value>, new: &Map<String, Value>) -> Vec<Fiel
 
 fn restorable(entity: Entity, change: Change) -> bool {
     match entity {
-        Entity::Global | Entity::SmtpAuthUser => false,
+        Entity::Global | Entity::SmtpAuthUser | Entity::Warmup => false,
         // Another selector is another key, and a restore keeps the current one.
         Entity::Dkim => change != Change::Changed,
         _ => true,

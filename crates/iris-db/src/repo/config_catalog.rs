@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use iris_core::{
     CatalogCredential, CatalogDkim, CatalogInbound, ConfigCatalog, ConfigCatalogRepository,
     DomainError, DomainResult, InboundRouteEntry, RestoreDecision, Revision, TlsPolicyEntry,
-    VersionId, VmtaGroup, VmtaGroupMember,
+    VersionId, VmtaGroup, VmtaGroupMember, WarmupSource,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -98,6 +98,13 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
     )
     .await?;
     let nodes = rows(tx, "SELECT node_id FROM cluster_nodes ORDER BY node_id").await?;
+    let warmups = rows(
+        tx,
+        "SELECT v.id, v.name, v.ip_address, w.plan[1] AS first_day
+         FROM warmup_schedules w JOIN vmtas v ON v.id = w.vmta_id
+         WHERE w.status IN ('active', 'paused') AND v.enabled ORDER BY v.name",
+    )
+    .await?;
     let global = sqlx::query(
         "SELECT bounce_domain, record_message_events FROM global_settings WHERE id = 1",
     )
@@ -136,6 +143,15 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
             .as_ref()
             .map_or_else(String::new, |r| r.get("bounce_domain")),
         record_message_events: global.is_some_and(|r| r.get("record_message_events")),
+        warmups: warmups
+            .iter()
+            .map(|r| WarmupSource {
+                id: r.get("id"),
+                name: r.get("name"),
+                ip: r.get("ip_address"),
+                first_day: r.get("first_day"),
+            })
+            .collect(),
         nodes: nodes.iter().map(|r| r.get("node_id")).collect(),
     })
 }

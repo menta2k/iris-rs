@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased: IP reputation and warm-up (spec 016)
+
+**What changes for existing installations**
+
+- **Warm-up schedules now have an effect.** Until now they were stored but never limited
+  anything. Existing ones become drafts without a plan, so nothing changes until you give them
+  a plan and start them.
+- **Update all nodes before you start a warm-up.** Earlier versions do not know the limit.
+- The API of warm-ups changed: `plan` replaces `curve`, `ip` is that of the VMTA, and `status`
+  is changed with `POST /warmup-schedules/{id}/start`, `/pause` and `/resume`.
+
+**What is new**
+
+- **Sending → IP Warmup** limits a new address to a number of messages per day that grows, and
+  pauses when receivers object. See [kumomta-config.md](./kumomta-config.md#warm-up-of-a-new-address).
+- **Sending → Sending IPs** shows the state of every address with the reasons: rates of the last
+  24 hours, blocklists, reverse DNS and warm-up, and the numbers per mailbox provider.
+- A new alert rule reports a warm-up that Iris paused.
+
 ## Unreleased: alerting and incidents (spec 015)
 
 - **Iris notices problems by itself**: stalled workers, silent nodes, nodes with another

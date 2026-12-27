@@ -12,6 +12,8 @@ use iris_selftest::{DnsProbe, ProbeError, ProbeResult};
 pub struct FakeDns {
     txt: Mutex<HashMap<String, Vec<String>>>,
     mx: Mutex<HashMap<String, Vec<String>>>,
+    ips: Mutex<HashMap<String, Vec<String>>>,
+    names: Mutex<HashMap<String, Vec<String>>>,
     down: Mutex<bool>,
 }
 
@@ -32,6 +34,16 @@ impl FakeDns {
     pub fn set_mx(&self, name: &str, hosts: &[&str]) {
         let hosts = hosts.iter().map(ToString::to_string).collect();
         self.mx.lock().unwrap().insert(name.into(), hosts);
+    }
+
+    /// Gives `ip` the name `name`, which leads to `back`.
+    ///
+    /// # Panics
+    /// As [`Self::set_txt`].
+    pub fn set_reverse(&self, ip: &str, name: &str, back: &str) {
+        let one = |v: &str| vec![v.to_string()];
+        self.names.lock().unwrap().insert(ip.into(), one(name));
+        self.ips.lock().unwrap().insert(name.into(), one(back));
     }
 
     /// Whether it does not answer.
@@ -61,11 +73,12 @@ impl FakeDns {
 
 #[async_trait]
 impl DnsProbe for FakeDns {
-    async fn lookup_ip(&self, _: &str) -> ProbeResult<Vec<IpAddr>> {
-        Ok(vec![])
+    async fn lookup_ip(&self, name: &str) -> ProbeResult<Vec<IpAddr>> {
+        let ips = self.answer(&self.ips, name)?;
+        Ok(ips.iter().filter_map(|ip| ip.parse().ok()).collect())
     }
-    async fn reverse(&self, _: IpAddr) -> ProbeResult<Vec<String>> {
-        Ok(vec![])
+    async fn reverse(&self, ip: IpAddr) -> ProbeResult<Vec<String>> {
+        self.answer(&self.names, &ip.to_string())
     }
     async fn mx(&self, domain: &str) -> ProbeResult<Vec<String>> {
         self.answer(&self.mx, domain)

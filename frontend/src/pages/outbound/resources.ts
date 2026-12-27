@@ -276,41 +276,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     writePermission: 'routing:write',
     editable: true,
   },
-  warmup: {
-    title: 'IP Warmup',
-    description: 'Warm-up schedules that ramp sending volume per IP; pause or resume as needed.',
-    path: '/warmup-schedules',
-    columns: ['ip', 'vmta_id', 'status', 'stage'],
-    fields: [
-      {
-        key: 'vmta_id',
-        label: 'VMTA ID (the source to warm up; set this or an IP)',
-        type: 'text',
-        placeholder: 'UUID of a VMTA',
-      },
-      { key: 'ip', label: 'IP (used when no VMTA is given)', type: 'text' },
-      {
-        key: 'status',
-        label: 'Status',
-        type: 'select',
-        default: 'active',
-        options: [
-          { label: 'Active (ramping)', value: 'active' },
-          { label: 'Paused', value: 'paused' },
-          { label: 'Completed', value: 'completed' },
-        ],
-      },
-      { key: 'stage', label: 'Current stage (day index into the curve)', type: 'number', default: 0 },
-      {
-        key: 'curve',
-        label: 'Ramp curve (JSON: per-stage volume caps)',
-        type: 'json',
-        placeholder: '{\n  "stages": [50, 100, 500, 1000, 5000],\n  "step_hours": 24\n}',
-      },
-    ],
-    writePermission: 'vmta:write',
-    editable: true,
-  },
   blueprints: {
     title: 'Delivery Blueprints',
     description:

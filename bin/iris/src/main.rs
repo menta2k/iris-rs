@@ -273,6 +273,13 @@ async fn main() -> anyhow::Result<()> {
         cfg.integrations.blocklists.clone(),
         Arc::new(iris_api::SystemDns),
     ));
+    let ip_health = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
+    let ip_checks = Arc::new(iris_workers::IpHealthJob::new(
+        ip_health.clone(),
+        blocklists.clone(),
+        Arc::new(iris_selftest::live::LiveDns::from_system()),
+    ));
+    let warmups = Arc::new(iris_db::PgWarmupRepository::new(pool.clone()));
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
     // working for known credentials during a Postgres outage (US1 / research D6).
@@ -365,12 +372,23 @@ async fn main() -> anyhow::Result<()> {
         domain_health.clone(),
         Arc::new(iris_selftest::live::LiveDns::from_system()),
     ));
+    let warmup_job = iris_workers::WarmupJob {
+        schedules: warmups.clone(),
+        analytics: analytics.clone(),
+        health: ip_health.clone(),
+        applied: config_state.clone(),
+        nodes: cfg.cluster.enabled.then(|| node_registry.clone() as _),
+        limits: Arc::new(iris_redis::RedisWarmupLimits::new(redis_handle.clone())),
+    };
     let services = Services {
         dkim_rotations: dkim_rotations.clone(),
         domain_health,
         domain_checker: domain_checker.clone(),
         messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
         analytics: analytics.clone(),
+        warmups: warmups.clone(),
+        ip_health: ip_health.clone(),
+        ip_checks: ip_checks.clone(),
         queues: queues.clone(),
         verp_key: workers::verp_key(&cfg),
         auth,
@@ -407,7 +425,7 @@ async fn main() -> anyhow::Result<()> {
         mta,
         notifier: notifier.clone(),
         submitter,
-        blocklists: blocklists.clone(),
+        blocklists,
         integrations: cfg.integration_settings(),
         certificate_dir: cfg.integrations.certificate_dir.clone(),
         cloudflare_api_url: cfg.integrations.cloudflare_api_url.clone(),
@@ -465,9 +483,7 @@ async fn main() -> anyhow::Result<()> {
         config_state.clone(),
         leadership.clone(),
     );
-    let ips = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
-    let ip_checks = Arc::new(iris_workers::IpHealthJob::new(ips, blocklists));
-    supervisor.spawn(Arc::new(LeaderOnly::new(ip_checks, leadership.clone())));
+    workers::spawn_sending_ips(&supervisor, ip_checks, warmup_job, leadership.clone());
     let conditions = Arc::new(iris_db::PgAlertConditions::new(pool.clone()));
     let checks = Arc::new(iris_workers::AlertsJob::new(alerts.clone(), conditions));
     supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));

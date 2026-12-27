@@ -153,6 +153,39 @@ API: `GET /analytics/providers`, `/analytics/sources` and `/analytics/timeline` 
 `dashboard:read`, `/analytics/reasons` with `mail:read`. Parameters: `period` (`24h`, `7d`,
 `30d`, `90d`), `provider`, `source`.
 
+## Warm-up of a new address
+
+A new address that sends a lot at once is often refused. **Sending → IP Warmup** gives a VMTA
+a number of messages for each day (1 to 90 days, never falling); *Propose* makes such a plan.
+
+- **Start it, then apply the configuration.** The first day begins once it is applied. The
+  following days need no Apply: Iris writes the number of the day to Redis every minute, and
+  KumoMTA reads it within another minute.
+- The VMTA takes no more than this number in 24 hours, over all destinations. Most of it is
+  spread over the day; 1/24 can be sent at once. **The rest goes through the other VMTAs of the
+  group.** If the group has none that is not being warmed up, the rest waits.
+- **Iris pauses** a warm-up and goes back one day if a blocklist has the address, or if in the
+  last 24 hours too much mail bounced (5%), was deferred (20%) or was complained about (0.1%).
+  The limits can be changed. Rates of fewer than 100 messages are not used, and neither is a
+  single complaint. Deferrals are only known with [message details](#message-details).
+- A paused warm-up keeps the number of its day. A person resumes it, or Iris does after 48 good
+  hours if this was chosen. After a person resumed it, earlier problems do not count again.
+- After the last day there is no limit any more. It may stay in the policy until the next Apply.
+- **In a cluster**, every node gets the same part of the number. If one node sends most of the
+  mail of this VMTA, less is sent in total. With `cluster_throttles`, the nodes count together,
+  and each can use the whole number.
+- If the VMTA gets **another address**, the warm-up begins again with day 1 for it.
+- In a group of `throughput.pinned_pools`, mail over the number leaves its pinned VMTA for
+  another one of the group.
+- Statistics belong to the name of a VMTA. After renaming one, its earlier mail does not count.
+- If Redis does not answer, KumoMTA keeps the last number. If it restarts meanwhile, it uses the
+  number of the first day, on every node.
+- **Traffic shaping automation** decides about limits itself, so a warm-up cannot be started
+  while it is on, and has no effect if it is turned on later.
+
+**Sending → Sending IPs** shows for each VMTA how receivers take its mail, the blocklists that
+have it, and whether its reverse DNS leads back to it. Lists and DNS are asked every 4 hours.
+
 ## Allowed From domains (submission guardrail, spec 007)
 
 A submission listener MAY carry an optional `allowed_from_domains` list. When it is

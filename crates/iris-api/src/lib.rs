@@ -79,21 +79,30 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/warmup-schedules",
-            get(handlers::outbound::list_warmup).post(handlers::outbound::create_warmup),
+            get(handlers::warmup::list).post(handlers::warmup::create),
         )
+        .route("/warmup-schedules/plan", post(handlers::warmup::plan))
         .route(
             "/warmup-schedules/:id",
-            patch(handlers::outbound::update_warmup),
+            patch(handlers::warmup::update).delete(handlers::warmup::delete),
         )
-        .route(
-            "/warmup-schedules/:id/pause",
-            post(handlers::outbound::pause_warmup),
-        )
+        .route("/warmup-schedules/:id/start", post(handlers::warmup::start))
+        .route("/warmup-schedules/:id/pause", post(handlers::warmup::pause))
         .route(
             "/warmup-schedules/:id/resume",
-            post(handlers::outbound::resume_warmup),
+            post(handlers::warmup::resume),
         )
-        .route("/warmup/stats", get(handlers::outbound::warmup_stats))
+        .route(
+            "/warmup-schedules/:id/events",
+            get(handlers::warmup::events),
+        )
+        .route("/warmup/stats", get(handlers::warmup::stats))
+        .route("/sending-ips", get(handlers::sending_ips::list))
+        .route("/sending-ips/:vmta_id", get(handlers::sending_ips::get))
+        .route(
+            "/sending-ips/:vmta_id/check",
+            post(handlers::sending_ips::check),
+        )
         .route(
             "/blueprints",
             get(handlers::outbound::list_blueprints).post(handlers::outbound::create_blueprint),

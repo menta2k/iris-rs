@@ -169,6 +169,17 @@ pub fn spawn_domains(
     supervisor.spawn(Arc::new(LeaderOnly::new(files, everywhere)));
 }
 
+/// Check the sending addresses and move their warm-ups on (specs 015 and 016).
+pub fn spawn_sending_ips(
+    supervisor: &Supervisor,
+    checks: Arc<iris_workers::IpHealthJob>,
+    warmup: iris_workers::WarmupJob,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) {
+    supervisor.spawn(Arc::new(LeaderOnly::new(checks, leadership.clone())));
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(warmup), leadership)));
+}
+
 /// Obtain certificates on one node and install them on every node (spec 010 US3).
 pub fn spawn_certificates(
     cfg: &Config,
