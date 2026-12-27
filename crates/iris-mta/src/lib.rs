@@ -14,7 +14,12 @@ use iris_core::{DomainResult, RenderedPolicy};
 mod admin;
 mod live;
 mod metrics;
+mod submit;
 pub use live::{Hook, LiveKumoMta};
+pub use submit::{
+    choose_listener, sender_from_header, Destination, Receipt, Rejection, SmtpSubmitter,
+    StubSubmitter, Submission, Submitter, Target,
+};
 
 /// Result of applying a policy to the MTA.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +49,7 @@ pub enum MtaCommand {
     SuspendQueue(String),
     ResumeQueue(String),
     BounceQueue(String),
+    ReloadService,
     RestartService,
 }
 
@@ -129,6 +135,7 @@ impl MtaAdapter for StubMta {
             MtaCommand::SuspendQueue(q) => format!("stub: suspended queue {q}"),
             MtaCommand::ResumeQueue(q) => format!("stub: resumed queue {q}"),
             MtaCommand::BounceQueue(q) => format!("stub: bounced queue {q}"),
+            MtaCommand::ReloadService => "stub: reloaded service".to_string(),
             MtaCommand::RestartService => "stub: restarted service".to_string(),
         };
         tracing::info!("{summary}");

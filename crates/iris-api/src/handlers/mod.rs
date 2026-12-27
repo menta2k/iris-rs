@@ -2,16 +2,19 @@
 
 pub mod audit;
 pub mod auth;
+pub mod certificates;
 pub mod cluster;
 pub mod deliverability;
 pub mod domain_check;
 pub mod inbound;
 pub mod injection;
+pub mod integrations;
 pub mod kumo_config;
 pub mod monitoring;
 pub mod observe;
 pub mod operations;
 pub mod outbound;
+pub mod rbl;
 pub mod self_test;
 pub mod users;
 pub mod workers;

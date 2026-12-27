@@ -243,7 +243,7 @@ async fn deliverability_then_injection_journey() {
             "POST",
             "/api/v1/inject",
             None,
-            Some(json!({ "username": "sender1", "password": "pw1", "recipients": ["a@x.com"] })),
+            Some(json!({ "username": "sender1", "password": "pw1", "message": "From: a@x.com\r\n\r\nhi", "recipients": ["a@x.com"] })),
         )
         .await;
     assert_eq!(status, 202, "{inj}");
@@ -262,7 +262,7 @@ async fn deliverability_then_injection_journey() {
 
     // Over the recipient cap is rejected.
     let (status, _) = h
-        .request("POST", "/api/v1/inject", None, Some(json!({ "username": "sender1", "password": "pw1", "recipients": ["a@x.com", "b@x.com", "c@x.com"] })))
+        .request("POST", "/api/v1/inject", None, Some(json!({ "username": "sender1", "password": "pw1", "message": "From: a@x.com\r\n\r\nhi", "recipients": ["a@x.com", "b@x.com", "c@x.com"] })))
         .await;
     assert_eq!(status, 400);
 
@@ -281,7 +281,7 @@ async fn deliverability_then_injection_journey() {
             "POST",
             "/api/v1/inject",
             None,
-            Some(json!({ "username": "sender1", "password": "pw1", "recipients": ["a@x.com"] })),
+            Some(json!({ "username": "sender1", "password": "pw1", "message": "From: a@x.com\r\n\r\nhi", "recipients": ["a@x.com"] })),
         )
         .await;
     assert_eq!(status, 401, "disabled credential no longer injects");
@@ -387,7 +387,7 @@ async fn inbound_monitoring_operations_journey() {
         .await;
     assert_eq!(status, 200);
 
-    // US7: ACME issuance (stub mints a self-signed cert).
+    // US7: a certificate request in a simulated setup says that it is simulated.
     let (status, cert) = h
         .request(
             "POST",
@@ -396,7 +396,8 @@ async fn inbound_monitoring_operations_journey() {
             Some(json!({ "domain": "mail.example.com" })),
         )
         .await;
-    assert_eq!(status, 201, "{cert}");
+    assert_eq!(status, 202, "{cert}");
+    assert_eq!(cert["data"]["simulated"], true);
 
     // US7: the dashboard summary aggregates the state we just created.
     let (status, summary) = h

@@ -2,6 +2,8 @@
 import { onMounted, reactive, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
+import BlocklistCheck from '../../components/BlocklistCheck.vue'
+import IntegrationBadge from '../../components/IntegrationBadge.vue'
 import PageHeader from '../../components/PageHeader.vue'
 
 interface GlobalSettings {
@@ -111,7 +113,6 @@ const savedBounceDomain = ref('')
 const monitor = reactive<Monitor>({ enabled: false, notify_email: '' })
 const queueName = ref('default')
 const diagnoseSender = ref('')
-const rblIp = ref('')
 const message = ref('')
 const error = ref('')
 
@@ -198,12 +199,6 @@ function diagnose(): Promise<void> {
     return JSON.stringify(r.data)
   })
 }
-function rblCheck(): Promise<void> {
-  return run(async () => {
-    const r = await apiFetch<{ data: unknown }>('/tools/rbl-check', { method: 'POST', body: { ip: rblIp.value } })
-    return JSON.stringify(r.data)
-  })
-}
 </script>
 
 <template>
@@ -263,6 +258,7 @@ function rblCheck(): Promise<void> {
 
       <fieldset>
         <legend>System Monitor</legend>
+        <IntegrationBadge name="notifications" />
         <label class="check"><input v-model="monitor.enabled" type="checkbox" /> Enabled</label>
         <label>Notify email <input v-model="monitor.notify_email" type="email" /></label>
         <div class="row">
@@ -336,8 +332,7 @@ function rblCheck(): Promise<void> {
         <legend>Tools</legend>
         <label>Diagnose sender <input v-model="diagnoseSender" type="text" /></label>
         <div class="row"><button type="button" @click="diagnose">Diagnose</button></div>
-        <label>RBL check IP <input v-model="rblIp" type="text" /></label>
-        <div class="row"><button type="button" @click="rblCheck">Check</button></div>
+        <BlocklistCheck v-if="auth.can('dashboard:read')" />
       </fieldset>
     </div>
   </section>

@@ -12,13 +12,14 @@ use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
-    PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
+    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
-    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository,
-    PgRetentionRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
-    PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository, PgWorkerStatusRepository,
+    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
+    PgNotificationRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
+    PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
+    PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
@@ -28,6 +29,7 @@ use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, StatusPublis
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
+mod integrations;
 mod redis;
 mod workers;
 
@@ -256,9 +258,9 @@ async fn main() -> anyhow::Result<()> {
     let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
     let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
     let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
-    let acme = Arc::new(PgAcmeRepository::new(pool.clone()));
     let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
-    let cert_manager = Arc::new(iris_acme::StubCertManager::default());
+    let submitter = integrations::submitter(&cfg, outbound.clone());
+    integrations::log_modes(&cfg);
     let notifier = Arc::new(iris_core::StubNotifier::new());
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
@@ -353,11 +355,17 @@ async fn main() -> anyhow::Result<()> {
         event_processors,
         retention,
         monitor,
-        acme,
+        certificates: Arc::new(PgCertificateRepository::new(pool.clone())),
+        notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
         dashboard,
         mta,
-        cert_manager,
         notifier,
+        submitter,
+        blocklists: Arc::new(iris_api::Blocklists::new(
+            cfg.integrations.blocklists.clone(),
+            Arc::new(iris_api::SystemDns),
+        )),
+        integrations: cfg.integration_settings(),
         injection,
         leadership: leadership.clone(),
         config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),

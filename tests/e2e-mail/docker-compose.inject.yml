@@ -1,0 +1,16 @@
+# Injection override for the e2e-mail stack (spec 010, scenario inject-delivers).
+#
+# iris and kumod run in separate containers here, so iris is told where the
+# submission listener is, and that it authenticates there:
+#
+#   docker compose -f docker-compose.mail.yml -f docker-compose.inject.yml \
+#     -p iris-e2e-mail up -d iris-1
+#   E2E_PROVIDER=compose E2E_ATTACH=1 E2E_INJECT=1 E2E_SMTP_AUTH=1 E2E_DKIM=1 \
+#     cargo test -p e2e-behavior --test standalone -- inject-delivers
+services:
+  iris-1:
+    environment:
+      IRIS_INJECTION_SMTP_ADDR: 10.70.0.31:2525
+      IRIS_INJECTION_SMTP_AUTH: "true"
+      # The listener has a throwaway self-signed certificate.
+      IRIS_INJECTION_TLS_INSECURE: "true"

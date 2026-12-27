@@ -3,24 +3,22 @@
 //! growing delay; failures are recorded to a [`WorkerErrorSink`]
 //! (spec FR-045, SC-009). Concrete workers land per user story (US3+).
 
-pub mod acme;
 pub mod config_reconcile;
 pub mod dmarc;
 pub mod dsn;
 pub mod errlog;
 pub mod fbl;
+pub mod leader_only;
 pub mod log_stream;
 pub mod monitoring;
 pub mod periodic;
 pub mod rspamd;
-pub mod service_control;
 pub mod settings;
 pub mod status;
 pub mod stream_loop;
 pub mod supervisor;
 pub mod suppression_sync;
 
-pub use acme::{AcmeRenewer, AcmeRenewerWorker};
 pub use config_reconcile::{
     ConfigReconciler, DkimMaterializer, InjectionCredentialMaterializer, WebhookSecretMaterializer,
 };
@@ -31,11 +29,11 @@ pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};
 pub use errlog::DbErrorSink;
 pub use fbl::{FblIngestor, FblOutcome};
 pub use iris_core::SecretMaterializer;
+pub use leader_only::{Job, LeaderOnly};
 pub use log_stream::{LogIngestor, LogStreamWorker, MailEventSink};
 pub use monitoring::{MonitoringReconciler, MonitoringWorker};
 pub use periodic::{PeriodicWorker, RetentionRunner};
 pub use rspamd::{RspamdIngestor, RspamdWorker};
-pub use service_control::{ServiceControlWorker, ServiceController};
 pub use settings::SettingsProvider;
 pub use status::StatusPublisher;
 pub use stream_loop::StreamSource;

@@ -1,5 +1,7 @@
 // Declarative config for the generic outbound CRUD pages (US2).
 
+import type { IntegrationName } from '../../services/integrations'
+
 export type FieldType =
   | 'text'
   | 'number'
@@ -49,6 +51,8 @@ export interface ResourceSpec {
   columns: string[]
   /** Fields in the create form. */
   fields: FieldSpec[]
+  /** Integration behind this page: shows whether it is live, simulated or off. */
+  integration?: IntegrationName
   /** Permission required to create (hides the form if absent). */
   writePermission: string
   /** Read-only resources render no create form. */
@@ -559,6 +563,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'Inbox Accounts',
     description: 'Seed mailbox accounts (IMAP/POP3) used to measure inbox placement.',
     path: '/monitoring/accounts',
+    integration: 'mailbox',
     columns: ['provider', 'protocol', 'host', 'username', 'enabled'],
     fields: [
       { key: 'provider', label: 'Provider', type: 'text' },
@@ -584,6 +589,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'Inbox Probes',
     description: 'Probe messages sent to seed inboxes, with their inbox-vs-spam placement.',
     path: '/monitoring/probes',
+    integration: 'mailbox',
     columns: ['subject', 'status', 'placement', 'sent_at'],
     fields: [
       { key: 'account_id', label: 'Account ID', type: 'text' },
@@ -607,8 +613,10 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   eventProcessors: {
     title: 'Event Processors',
-    description: 'Outbound event drivers (redis / webhook / greenarrow) and their endpoints.',
+    description:
+      'Outbound event drivers (redis / webhook / greenarrow) and their endpoints. Nothing sends events to them yet.',
     path: '/event-processors',
+    integration: 'event_processors',
     columns: ['name', 'driver', 'endpoint', 'enabled'],
     fields: [
       { key: 'name', label: 'Name', type: 'text', required: true },
@@ -621,6 +629,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'TLS Certificates (ACME)',
     description: "Let's Encrypt certificates — issue, renew and track expiry per domain.",
     path: '/acme/certificates',
+    integration: 'certificates',
     columns: ['domain', 'status', 'expires_at'],
     fields: [{ key: 'domain', label: 'Domain', type: 'text' }],
     writePermission: 'settings:write',

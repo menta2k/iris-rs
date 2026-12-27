@@ -14,30 +14,30 @@ description: "Task list for 010-live-integrations"
 
 ## Phase 1: Setup
 
-- [ ] T001 Create `crates/iris-db/migrations/0024_live_integrations.sql` with all fields, constraints and row conversions from `data-model.md`, and test it on empty and populated databases in `crates/iris-db/tests/migrations.rs`
-- [ ] T002 [P] Add `lettre` to `Cargo.toml` and create `crates/iris-notify`
-- [ ] T003 [P] Add GreenMail, Pebble with `pebble-challtestsrv` and a mock Cloudflare API to `tests/integrations/docker-compose.yml`
+- [X] T001 Create `crates/iris-db/migrations/0024_live_integrations.sql` with all fields, constraints and row conversions from `data-model.md`, and test it on empty and populated databases in `crates/iris-db/tests/migrations.rs`
+- [X] T002 [P] Add `lettre` to `Cargo.toml` and create `crates/iris-notify`
+- [X] T003 [P] Add GreenMail, Pebble with `pebble-challtestsrv` and a mock Cloudflare API to `tests/integrations/docker-compose.yml`
 
 ## Phase 2: Foundational
 
-- [ ] T004 [P] Failing tests for mode resolution (research D4) in `crates/iris-config/tests/integrations.rs`
-- [ ] T005 Add integration modes to `crates/iris-config/src/lib.rs` and wiring in `bin/iris/src/integrations.rs` (FR-005, FR-006)
-- [ ] T006 [P] Failing tests, then `LeaderOnly` in `crates/iris-workers/src/leader_only.rs`: runs only on the leader, stops after losing leadership (FR-016)
-- [ ] T007 Contract test, then `GET /integrations` in `crates/iris-api/src/handlers/integrations.rs`, and `frontend/src/components/IntegrationBadge.vue`
+- [X] T004 [P] Failing tests for mode resolution (research D4) in `crates/iris-config/tests/integrations.rs`
+- [X] T005 Add integration modes to `crates/iris-config/src/lib.rs` and wiring in `bin/iris/src/integrations.rs` (FR-005, FR-006)
+- [X] T006 [P] Failing tests, then `LeaderOnly` in `crates/iris-workers/src/leader_only.rs`: runs only on the leader, stops after losing leadership (FR-016)
+- [X] T007 Contract test, then `GET /integrations` in `crates/iris-api/src/handlers/integrations.rs`, and `frontend/src/components/IntegrationBadge.vue`
 
 ## Phase 3: User Story 1 - No false success (P1) 🎯 MVP
 
 **Goal**: every answer is true. **Independent test**: quickstart steps 1 to 4.
 
-- [ ] T008 [P] [US1] Failing tests in `crates/iris-mta/tests/submit.rs` against a scripted SMTP server: accepted, mixed recipients, permanent, temporary, disconnect before and after DATA, AUTH, pooled reuse
-- [ ] T009 [P] [US1] Failing contract tests for each status of `POST /inject` in `crates/iris-api/tests/contract/injection.rs`
-- [ ] T010 [P] [US1] Failing contract tests for `/service-control` and `/tools/rbl-check`, including hook failure and unknown lists, in `crates/iris-api/tests/contract/operations.rs`
-- [ ] T011 [US1] Implement SMTP submission and listener choice in `crates/iris-mta/src/submit.rs` (research D1)
-- [ ] T012 [US1] Use it in `crates/iris-api/src/handlers/injection.rs`; compare passwords in constant time (FR-001, FR-002)
-- [ ] T013 [US1] Add `ReloadService` to `crates/iris-mta/src/{lib,live}.rs`, call the adapter from `crates/iris-api/src/handlers/kumo_config.rs`, and remove `crates/iris-workers/src/service_control.rs` (FR-003)
-- [ ] T014 [P] [US1] Implement blocklist lookups in `crates/iris-api/src/handlers/rbl.rs` (FR-004)
-- [ ] T015 [US1] Make the event processor test in `crates/iris-api/src/handlers/operations.rs` return 409 "not connected" and label the page in `frontend/src/pages/outbound/resources.ts` (FR-007)
-- [ ] T016 [US1] Show real results and the node name in `frontend/src/pages/operations/{KumoConfig,Operations}.vue`, with tests
+- [X] T008 [P] [US1] Failing tests in `crates/iris-mta/tests/submit.rs` against a scripted SMTP server: accepted, mixed recipients, permanent, temporary, disconnect before and after DATA, AUTH, pooled reuse
+- [X] T009 [P] [US1] Failing contract tests for each status of `POST /inject` in `crates/iris-api/tests/contract/injection.rs`
+- [X] T010 [P] [US1] Failing contract tests for `/service-control` and `/tools/rbl-check`, including hook failure and unknown lists, in `crates/iris-api/tests/contract/operations.rs`
+- [X] T011 [US1] Implement SMTP submission and listener choice in `crates/iris-mta/src/submit.rs` (research D1)
+- [X] T012 [US1] Use it in `crates/iris-api/src/handlers/injection.rs`; compare passwords in constant time (FR-001, FR-002)
+- [X] T013 [US1] Add `ReloadService` to `crates/iris-mta/src/{lib,live}.rs`, call the adapter from `crates/iris-api/src/handlers/kumo_config.rs`, and remove `crates/iris-workers/src/service_control.rs` (FR-003)
+- [X] T014 [P] [US1] Implement blocklist lookups in `crates/iris-api/src/handlers/rbl.rs` (FR-004)
+- [X] T015 [US1] Make the event processor test in `crates/iris-api/src/handlers/operations.rs` return 409 "not connected" and label the page in `frontend/src/pages/outbound/resources.ts` (FR-007)
+- [X] T016 [US1] Show real results and the node name in `frontend/src/pages/operations/{KumoConfig,Operations}.vue`, with tests
 - [ ] T017 [US1] Add scenario `inject-delivers` to `tests/e2e-behavior`: DKIM signed, routed, suppressed recipient rejected, allowed-sender list enforced
 
 **Checkpoint**: MVP. Release on its own; it stops silent mail loss.

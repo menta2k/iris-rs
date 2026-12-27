@@ -217,7 +217,7 @@ async fn preview_apply_status_flow() {
 }
 
 #[tokio::test]
-async fn service_control_accepts_reload() {
+async fn service_control_in_a_simulated_setup() {
     let Some(h) = Harness::setup().await else {
         return;
     };
@@ -230,8 +230,9 @@ async fn service_control_accepts_reload() {
             Some(json!({ "action": "reload" })),
         )
         .await;
-    assert_eq!(status, 202, "{body}");
-    assert_eq!(body["data"]["action"], "reload");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["status"], "done");
+    assert_eq!(body["data"]["simulated"], true);
 
     let (status, _) = h
         .request(

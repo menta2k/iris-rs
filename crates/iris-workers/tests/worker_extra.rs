@@ -1,5 +1,4 @@
-//! Extra worker coverage (T123): periodic worker name + one-tick run, the ACME
-//! issue() path + worker name, and the monitoring reconciler's error branches
+//! Extra worker coverage (T123): periodic worker name + one-tick run, and the monitoring reconciler's error branches
 //! (credentials failure, decrypt failure, fetch failure) — each records an
 //! `error` event and continues without aborting the batch.
 
@@ -8,21 +7,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use iris_acme::StubCertManager;
-use iris_core::entity::{
-    AcmeCertificate, MonitoringAccount, MonitoringProbe, ProbeEvent, RetentionPolicy,
-};
+use iris_core::entity::{MonitoringAccount, MonitoringProbe, ProbeEvent, RetentionPolicy};
 use iris_core::model::{Page, Pagination};
 use iris_core::{
-    AcmeRepository, DomainError, DomainResult, MonitoringRepository, NewMonitoringAccount,
-    RetentionRepository,
+    DomainError, DomainResult, MonitoringRepository, NewMonitoringAccount, RetentionRepository,
 };
 use iris_monitoring::{MailboxCredentials, MailboxFetcher, Placement};
 use iris_secrets::Cipher;
 use iris_workers::Worker;
-use iris_workers::{
-    AcmeRenewer, AcmeRenewerWorker, MonitoringReconciler, PeriodicWorker, RetentionRunner,
-};
+use iris_workers::{MonitoringReconciler, PeriodicWorker, RetentionRunner};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -54,49 +47,6 @@ async fn periodic_worker_names_and_runs_one_tick() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     handle.abort();
     assert!(handle.await.unwrap_err().is_cancelled());
-}
-
-// ---- acme ----
-
-#[derive(Default)]
-struct RecordingAcme {
-    issued: Mutex<Vec<String>>,
-}
-#[async_trait]
-impl AcmeRepository for RecordingAcme {
-    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>> {
-        Ok(vec![])
-    }
-    async fn request(&self, _: &str) -> DomainResult<AcmeCertificate> {
-        Err(DomainError::internal("x"))
-    }
-    async fn delete(&self, _: Uuid) -> DomainResult<()> {
-        Ok(())
-    }
-    async fn record_issued(&self, domain: &str, _: chrono::DateTime<Utc>) -> DomainResult<()> {
-        self.issued.lock().unwrap().push(domain.to_string());
-        Ok(())
-    }
-    async fn expiring_before(
-        &self,
-        _: chrono::DateTime<Utc>,
-    ) -> DomainResult<Vec<AcmeCertificate>> {
-        Ok(vec![])
-    }
-}
-
-#[tokio::test]
-async fn acme_renewer_issue_path_and_worker_name() {
-    let repo = Arc::new(RecordingAcme::default());
-    let renewer = AcmeRenewer::new(repo.clone(), Arc::new(StubCertManager::default()), 30);
-    renewer.issue("new.example.com").await.unwrap();
-    assert_eq!(repo.issued.lock().unwrap().as_slice(), ["new.example.com"]);
-
-    let worker = AcmeRenewerWorker::new(
-        AcmeRenewer::new(repo, Arc::new(StubCertManager::default()), 30),
-        Duration::from_secs(3600),
-    );
-    assert_eq!(worker.name(), "acme-renewer");
 }
 
 // ---- monitoring error branches ----

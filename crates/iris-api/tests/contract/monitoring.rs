@@ -91,7 +91,7 @@ async fn probe_send_and_list() {
         )
         .await;
     assert_eq!(status, 201, "{body}");
-    assert_eq!(body["data"]["status"], "sent");
+    assert_eq!(body["data"]["status"], "queued", "not sent yet");
     let probe_id = body["data"]["id"].as_str().unwrap().to_string();
 
     let (status, body) = h
@@ -100,7 +100,7 @@ async fn probe_send_and_list() {
     assert_eq!(status, 200);
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
 
-    // The "sent" event was recorded.
+    // The "queued" event was recorded.
     let (status, body) = h
         .request(
             "GET",
@@ -114,5 +114,5 @@ async fn probe_send_and_list() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|e| e["event"] == "sent"));
+        .any(|e| e["event"] == "queued"));
 }

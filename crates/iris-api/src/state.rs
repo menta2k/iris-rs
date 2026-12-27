@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use iris_auth::AuthService;
 use iris_core::{
-    AcmeRepository, AuditRepository, BounceRuleRepository, ClassificationRepository,
+    AuditRepository, BounceRuleRepository, CertificateRepository, ClassificationRepository,
     DashboardRepository, DkimRepository, DmarcRepository, DomainError, EventProcessorRepository,
     FeedbackRepository, GlobalSettingsRepository, InboundRepository, IngestRepository,
-    InjectionRepository, MailRecordRepository, MonitorRepository, MonitoringRepository, Notifier,
-    OutboundRepository, RetentionRepository, RoleRepository, RspamdRepository,
-    SuppressionRepository, TlsPolicyRepository, UserRepository, WorkerErrorRepository,
-    WorkerStatusRepository,
+    InjectionRepository, IntegrationSettings, MailRecordRepository, MonitorRepository,
+    MonitoringRepository, NotificationRepository, Notifier, OutboundRepository,
+    RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,
+    TlsPolicyRepository, UserRepository, WorkerErrorRepository, WorkerStatusRepository,
 };
 use iris_policy::PolicyService;
 use tokio::sync::broadcast;
@@ -47,11 +47,15 @@ pub struct Services {
     pub event_processors: Arc<dyn EventProcessorRepository>,
     pub retention: Arc<dyn RetentionRepository>,
     pub monitor: Arc<dyn MonitorRepository>,
-    pub acme: Arc<dyn AcmeRepository>,
+    pub certificates: Arc<dyn CertificateRepository>,
+    pub notifications: Arc<dyn NotificationRepository>,
     pub dashboard: Arc<dyn DashboardRepository>,
     pub mta: Arc<dyn iris_mta::MtaAdapter>,
-    pub cert_manager: Arc<dyn iris_acme::CertificateManager>,
     pub notifier: Arc<dyn Notifier>,
+    /// Hands messages to the mail server (spec 010).
+    pub submitter: Arc<dyn iris_mta::Submitter>,
+    pub blocklists: Arc<crate::Blocklists>,
+    pub integrations: IntegrationSettings,
     // US8 injection
     pub injection: Arc<dyn InjectionRepository>,
     // 002-cluster-ha: leadership view (config-apply gate + cluster health).

@@ -8,6 +8,7 @@ import {
   type ApplyReply,
   type KumoPreview,
   type KumoStatus,
+  type ServiceControlResult,
 } from '../../services/outbound'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
@@ -49,13 +50,19 @@ async function apply(): Promise<void> {
   }
 }
 
+function controlNote(result: ServiceControlResult): string {
+  const what = result.action === 'reload' ? 'Reloaded' : 'Restarted'
+  const how = result.simulated ? `Simulated: nothing was really ${what.toLowerCase()} on` : `${what} on`
+  return `${how} ${result.node_id}. ${result.summary}`
+}
+
 async function controlService(action: 'reload' | 'restart'): Promise<void> {
   error.value = ''
   svcNote.value = ''
   svcBusy.value = action
   try {
     const reply = await serviceControl(action)
-    svcNote.value = `Service ${reply.data.action} ${reply.data.status}.`
+    svcNote.value = controlNote(reply.data)
     await refresh()
   } catch (e: unknown) {
     error.value = messageOf(e)
@@ -97,7 +104,7 @@ onMounted(refresh)
         <button type="button" class="danger" :disabled="svcBusy !== ''" @click="controlService('restart')">
           {{ svcBusy === 'restart' ? 'Restarting…' : 'Restart' }}
         </button>
-        <span v-if="svcNote" class="ok">{{ svcNote }}</span>
+        <span v-if="svcNote" class="ok" role="status">{{ svcNote }}</span>
       </div>
     </div>
 

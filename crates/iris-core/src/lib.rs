@@ -3,13 +3,16 @@
 //! Transport- and storage-agnostic by design (constitution Principle VI).
 
 pub mod bounce_fault;
+pub mod certificate;
 pub mod deliverability;
 mod domain_name;
 pub mod egress;
 pub mod entity;
 pub mod error;
+pub mod integration;
 pub mod logrecord;
 pub mod model;
+pub mod notification;
 pub mod notify;
 pub mod permission;
 pub mod repo;
@@ -17,6 +20,10 @@ pub mod snapshot;
 pub mod worker_status;
 
 pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
+pub use certificate::{
+    AcmeAccount, Certificate, CertificateRepository, ClaimRule, DnsProviderRecord,
+    StoredCertificate, MAX_CERTIFICATE_ERROR_CHARS,
+};
 pub use deliverability::{
     classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,
     parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport,
@@ -25,31 +32,35 @@ pub use deliverability::{
 pub use domain_name::is_valid_domain;
 pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{
-    AcmeCertificate, AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain,
-    DmarcRecord, DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport,
-    GlobalSettings, InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings,
-    MonitoringAccount, MonitoringProbe, NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule,
-    RspamdResult, SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup,
-    VmtaGroupMember, WarmupSchedule, WorkerError,
+    AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain, DmarcRecord,
+    DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings,
+    InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
+    MonitoringProbe, NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult,
+    SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember,
+    WarmupSchedule, WorkerError,
 };
 pub use error::{DomainError, DomainResult, ErrorKind};
+pub use integration::{
+    IntegrationMode, IntegrationSetting, IntegrationSettings, IntegrationStatus,
+};
 pub use logrecord::{is_delivery, is_expiration, is_hard_bounce, parse_record};
 pub use model::{Email, Page, Pagination};
+pub use notification::{NewNotificationChannel, NotificationChannel, NotificationRepository};
 pub use notify::{Notifier, StubNotifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
 pub use repo::{
-    AcmeRepository, AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository,
-    ClassificationRepository, ConfigStateRepository, DashboardRepository, DashboardSummary,
-    DkimRepository, DmarcRepository, EventProcessorRepository, FeedbackRepository,
-    GlobalSettingsRepository, InboundRepository, IngestEffect, IngestOutcome, IngestRepository,
-    InjectionRepository, MailRecordFilter, MailRecordRepository, MonitorRepository,
-    MonitoringRepository, NewAuditEntry, NewAutomationRule, NewBlueprint, NewDkimDomain, NewDsn,
-    NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord, NewMonitoringAccount,
-    NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup, NewWarmupSchedule,
-    NodeRegistryRepository, OutboundRepository, PublishedConfig, RetentionRepository, RoleRecord,
-    RoleRepository, RspamdRepository, SuppressionProjection, SuppressionRepository,
-    TlsPolicyRepository, UserCredentials, UserRecord, UserRepository, UserUpdate,
-    WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
+    AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository, ClassificationRepository,
+    ConfigStateRepository, DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,
+    EventProcessorRepository, FeedbackRepository, GlobalSettingsRepository, InboundRepository,
+    IngestEffect, IngestOutcome, IngestRepository, InjectionRepository, MailRecordFilter,
+    MailRecordRepository, MonitorRepository, MonitoringRepository, NewAuditEntry,
+    NewAutomationRule, NewBlueprint, NewDkimDomain, NewDsn, NewInboundRoute,
+    NewInjectionCredential, NewListener, NewMailRecord, NewMonitoringAccount, NewRoutingRule,
+    NewSuppression, NewUser, NewVmta, NewVmtaGroup, NewWarmupSchedule, NodeRegistryRepository,
+    OutboundRepository, PublishedConfig, RetentionRepository, RoleRecord, RoleRepository,
+    RspamdRepository, SuppressionProjection, SuppressionRepository, TlsPolicyRepository,
+    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
+    SUPPRESSION_SOURCE_MANUAL,
 };
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,

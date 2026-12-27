@@ -24,6 +24,10 @@ pub async fn health() -> &'static str {
     paths(
         health,
         crate::handlers::workers::list,
+        crate::handlers::integrations::list,
+        crate::handlers::injection::inject,
+        crate::handlers::kumo_config::service_control,
+        crate::handlers::rbl::check,
         crate::handlers::operations::get_global_settings,
         crate::handlers::operations::update_global_settings,
     )

@@ -4,14 +4,16 @@
 
 use axum::extract::State;
 use axum::Json;
-use iris_core::repo::NewAuditEntry;
-use iris_core::Permission;
+use iris_core::{DomainError, ErrorKind, Permission};
+use iris_mta::MtaCommand;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::handlers::integrations::mark_simulated;
 use crate::state::AppState;
 
 pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
@@ -158,41 +160,67 @@ pub struct ServiceControlBody {
     pub action: String,
 }
 
+/// Reload or restart KumoMTA on this node, and say what happened.
+#[utoipa::path(post, path = "/api/v1/service-control",
+    request_body(content = Object, description = "`action`: `reload` or `restart`"),
+    responses(
+        (status = 200, description = "Done: `status`, `action`, `node_id` and `summary`"),
+        (status = 400, description = "Unknown action"),
+        (status = 403, description = "`service:control` is missing"),
+        (status = 409, description = "No hook is configured for the action"),
+        (status = 502, description = "The hook failed; the message has its output"),
+    ))]
 pub async fn service_control(
     State(s): State<AppState>,
     u: AuthUser,
     Json(body): Json<ServiceControlBody>,
-) -> Result<(axum::http::StatusCode, Json<Value>), ApiError> {
+) -> Result<Json<Value>, ApiError> {
+    control(&s, &u, &body.action).await
+}
+
+/// The same as `/service-control` with the action `restart`.
+pub async fn restart_service(
+    State(s): State<AppState>,
+    u: AuthUser,
+) -> Result<Json<Value>, ApiError> {
+    control(&s, &u, "restart").await
+}
+
+async fn control(s: &AppState, u: &AuthUser, action: &str) -> Result<Json<Value>, ApiError> {
     u.require(Permission::ServiceControl)?;
-    let svc = s.services()?;
-    let action = match body.action.as_str() {
-        "reload" | "restart" => body.action.clone(),
+    let command = match action {
+        "reload" => MtaCommand::ReloadService,
+        "restart" => MtaCommand::RestartService,
         other => {
-            return Err(iris_core::DomainError::validation(format!(
-                "unknown service-control action: {other}"
-            ))
-            .into())
+            return Err(
+                DomainError::validation(format!("unknown service-control action: {other}")).into(),
+            )
         }
     };
-    // Enqueue intent (the service-control worker performs it in US7); record it.
-    let actor_id = Uuid::parse_str(&u.0.sub).ok();
-    crate::audit::record(
-        svc.audit.as_ref(),
-        NewAuditEntry {
-            actor_user_id: actor_id,
-            actor_email: Some(u.0.email.clone()),
-            action: format!("service.{action}"),
-            target_type: Some("service".into()),
-            target_id: Some("kumod".into()),
-            success: true,
-            detail: json!({ "action": action }),
-            request_id: None,
-        },
+    let svc = s.services()?;
+    let node_id = svc.leadership.state().node_id.as_str().to_string();
+    let result = svc.mta.execute(command).await;
+    let outcome = match &result {
+        Ok(summary) => summary,
+        Err(e) => &e.message,
+    };
+    record_action(
+        svc,
+        u,
+        &format!("service.{action}"),
+        ("service", "kumod".into()),
+        result.is_ok(),
+        json!({ "action": action, "node_id": node_id, "summary": outcome }),
     )
     .await;
+    let summary = result.map_err(|e| match e.kind() {
+        ErrorKind::Dependency => DomainError::upstream(e.message),
+        _ => e,
+    })?;
     s.publish_event(format!("service-control:{action}"));
-    Ok((
-        axum::http::StatusCode::ACCEPTED,
-        Json(json!({ "data": { "status": "accepted", "action": action } })),
-    ))
+    let data = json!({
+        "status": "done", "action": action, "node_id": node_id, "summary": summary,
+    });
+    let simulated = svc.integrations.mail_server_simulated;
+    Ok(Json(json!({ "data": mark_simulated(data, simulated) })))
 }

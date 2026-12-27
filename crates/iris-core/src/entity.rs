@@ -426,15 +426,6 @@ pub struct MonitorSettings {
     pub thresholds: Value,
 }
 
-/// An ACME certificate record (private key never serialized).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AcmeCertificate {
-    pub id: Uuid,
-    pub domain: String,
-    pub status: String,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
 // ---- US8: injection API ----
 
 /// A managed injection credential (password never serialized).

@@ -1,7 +1,6 @@
 //! Operations endpoints (US7): dashboard, queues + service control, global
 //! settings, subject classifications, event processors (+test), retention
-//! (+run), system monitor (+test), ACME certificates, and tools (diagnose,
-//! RBL check).
+//! (+run), system monitor (+test), and the sender diagnosis.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -77,19 +76,6 @@ pub async fn queue_action(
         other => return Err(DomainError::validation(format!("unknown action: {other}")).into()),
     };
     let summary = s.services()?.mta.execute(cmd).await?;
-    Ok(Json(json!({ "data": { "summary": summary } })))
-}
-
-pub async fn restart_service(
-    State(s): State<AppState>,
-    u: AuthUser,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::ServiceControl)?;
-    let summary = s
-        .services()?
-        .mta
-        .execute(MtaCommand::RestartService)
-        .await?;
     Ok(Json(json!({ "data": { "summary": summary } })))
 }
 
@@ -296,7 +282,6 @@ pub async fn test_event_processor(
     Path(pid): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
-    // Verify the processor exists; a live test would emit a probe event to it.
     let exists = s
         .services()?
         .event_processors
@@ -307,9 +292,11 @@ pub async fn test_event_processor(
     if !exists {
         return Err(DomainError::not_found("event processor not found").into());
     }
-    Ok(Json(
-        json!({ "data": { "tested": true, "note": "stub: no live driver dispatch" } }),
+    Err(DomainError::conflict(format!(
+        "event processors are {}, so there is nothing to test",
+        super::integrations::EVENT_PROCESSORS_REASON
     ))
+    .into())
 }
 
 // ---- Retention ----
@@ -407,53 +394,6 @@ pub async fn test_monitor(State(s): State<AppState>, u: AuthUser) -> Result<Json
     Ok(Json(json!({ "data": { "summary": summary } })))
 }
 
-// ---- ACME certificates ----
-
-pub async fn list_certificates(
-    State(s): State<AppState>,
-    u: AuthUser,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SettingsRead)?;
-    let items = s.services()?.acme.list().await?;
-    Ok(Json(json!({ "data": items })))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CertBody {
-    pub domain: String,
-}
-
-pub async fn request_certificate(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<CertBody>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    u.require(Permission::SettingsWrite)?;
-    let svc = s.services()?;
-    let record = svc.acme.request(&b.domain).await?;
-    // Issue immediately (stub manager mints a self-signed cert).
-    let issued = svc.cert_manager.issue(&b.domain).await?;
-    svc.acme
-        .record_issued(&issued.domain, issued.expires_at)
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({
-            "data": { "id": record.id, "domain": record.domain, "status": "active", "expires_at": issued.expires_at.to_rfc3339() }
-        })),
-    ))
-}
-
-pub async fn delete_certificate(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(pid): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    u.require(Permission::SettingsWrite)?;
-    s.services()?.acme.delete(id(&pid)?).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 // ---- Tools ----
 
 #[derive(Debug, Deserialize)]
@@ -476,26 +416,5 @@ pub async fn diagnose(
         "data": { "sender": b.sender, "domain": domain, "checks": {
             "format_valid": !domain.is_empty(),
         } }
-    })))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct RblBody {
-    pub ip: String,
-}
-
-pub async fn rbl_check(
-    State(_s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<RblBody>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::DashboardRead)?;
-    let valid = b.ip.parse::<std::net::IpAddr>().is_ok();
-    if !valid {
-        return Err(DomainError::validation("invalid IP address").into());
-    }
-    // Stub: no live DNSBL lookups; report the IP is not listed.
-    Ok(Json(json!({
-        "data": { "ip": b.ip, "listed": false, "lists": [] }
     })))
 }

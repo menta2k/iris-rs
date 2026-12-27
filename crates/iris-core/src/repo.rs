@@ -760,8 +760,7 @@ pub trait MonitoringRepository: Send + Sync {
 // ---- US7: operations repositories ----
 
 use crate::entity::{
-    AcmeCertificate, EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy,
-    SubjectClassification,
+    EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy, SubjectClassification,
 };
 
 /// Global-settings read/write (singleton).
@@ -815,25 +814,6 @@ pub trait RetentionRepository: Send + Sync {
 pub trait MonitorRepository: Send + Sync {
     async fn get(&self) -> DomainResult<MonitorSettings>;
     async fn update(&self, settings: MonitorSettings) -> DomainResult<MonitorSettings>;
-}
-
-/// ACME certificate records.
-#[async_trait]
-pub trait AcmeRepository: Send + Sync {
-    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>>;
-    async fn request(&self, domain: &str) -> DomainResult<AcmeCertificate>;
-    async fn delete(&self, id: Uuid) -> DomainResult<()>;
-    /// Record an issued/renewed certificate (status active + expiry).
-    async fn record_issued(
-        &self,
-        domain: &str,
-        expires_at: chrono::DateTime<chrono::Utc>,
-    ) -> DomainResult<()>;
-    /// Domains whose active cert expires before `before` (renewal candidates).
-    async fn expiring_before(
-        &self,
-        before: chrono::DateTime<chrono::Utc>,
-    ) -> DomainResult<Vec<AcmeCertificate>>;
 }
 
 /// Dashboard summary read model (counts over persisted logs).

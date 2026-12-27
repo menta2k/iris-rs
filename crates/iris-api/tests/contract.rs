@@ -14,6 +14,8 @@ mod deliverability;
 mod inbound;
 #[path = "contract/injection.rs"]
 mod injection;
+#[path = "contract/integrations.rs"]
+mod integrations;
 #[path = "contract/monitoring.rs"]
 mod monitoring;
 #[path = "contract/negative.rs"]

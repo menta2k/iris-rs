@@ -12,7 +12,9 @@ import {
 import { RESOURCES, type FieldSpec, type ResourceSpec, type SelectOption } from './resources'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError, apiFetch } from '../../services/http'
+import IntegrationBadge from '../../components/IntegrationBadge.vue'
 import PageHeader from '../../components/PageHeader.vue'
+import ConditionsEditor, { type Condition } from './ConditionsEditor.vue'
 
 type Row = Record<string, unknown>
 
@@ -215,11 +217,6 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : 'Unexpected error'
 }
 
-interface Condition {
-  header: string
-  value: string
-}
-
 /** Read an existing rule's match conditions into editable rows. Falls back to a
  * single row synthesized from a legacy `match_header` + `{equals}` shape. */
 function readConditions(row: Row, key: string): Condition[] {
@@ -243,14 +240,6 @@ function readConditions(row: Row, key: string): Condition[] {
 function conditionsOf(key: string): Condition[] {
   const v = form[key]
   return Array.isArray(v) ? (v as Condition[]) : []
-}
-
-function addCondition(key: string): void {
-  form[key] = [...conditionsOf(key), { header: 'X-Mail-Class', value: '' }]
-}
-
-function removeCondition(key: string, i: number): void {
-  form[key] = conditionsOf(key).filter((_, idx) => idx !== i)
 }
 
 function resetForm(): void {
@@ -408,6 +397,7 @@ watch(
   <section>
     <PageHeader :title="spec.title" :description="spec.description">
       <template #actions>
+        <IntegrationBadge v-if="spec.integration" :name="spec.integration" />
         <button
           v-if="canRunAction"
           type="button"
@@ -501,23 +491,13 @@ watch(
                 @input="form[f.key] = ($event.target as HTMLTextAreaElement).value"
                 @blur="onBlurField(f)"
               ></textarea>
-              <div v-else-if="f.type === 'conditions'" :id="`field-${f.key}`" tabindex="-1" class="conditions">
-                <div v-for="(c, i) in conditionsOf(f.key)" :key="i" class="condition-row">
-                  <input v-model="c.header" type="text" placeholder="Header (X-Mail-Class)" @blur="onBlurField(f)" />
-                  <input v-model="c.value" type="text" placeholder="Value (bulk)" @blur="onBlurField(f)" />
-                  <button
-                    type="button"
-                    class="btn-ghost small remove"
-                    aria-label="Remove condition"
-                    @click="removeCondition(f.key, i)"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <button type="button" class="btn-ghost small add-cond" @click="addCondition(f.key)">
-                  + condition
-                </button>
-              </div>
+              <ConditionsEditor
+                v-else-if="f.type === 'conditions'"
+                :id="`field-${f.key}`"
+                :model-value="conditionsOf(f.key)"
+                @update:model-value="form[f.key] = $event"
+                @blur="onBlurField(f)"
+              />
               <input
                 v-else-if="f.type !== 'checkbox'"
                 :id="`field-${f.key}`"
@@ -766,26 +746,6 @@ watch(
 }
 .fields label.inline span {
   order: 2;
-}
-.conditions {
-  display: grid;
-  gap: 0.5rem;
-}
-.condition-row {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-}
-.condition-row input {
-  flex: 1;
-  min-width: 0;
-}
-.conditions .add-cond {
-  justify-self: start;
-}
-.conditions .small {
-  padding: 0.3rem 0.7rem !important;
-  font-size: 0.75rem !important;
 }
 .drawer-foot {
   position: sticky;

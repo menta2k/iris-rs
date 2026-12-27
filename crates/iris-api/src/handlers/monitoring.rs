@@ -166,7 +166,7 @@ pub async fn send_probe(
         .create_probe(id(&b.account_id)?, &subject, &token)
         .await?;
     svc.monitoring
-        .record_event(probe.id, "sent", json!({ "token": token }))
+        .record_event(probe.id, "queued", json!({ "token": token }))
         .await?;
     Ok((
         StatusCode::CREATED,

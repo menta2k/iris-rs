@@ -1,15 +1,14 @@
 //! Operations persistence (US7): global settings, classifications, event
-//! processors, retention, system monitor, ACME, and dashboard aggregates.
+//! processors, retention, system monitor and dashboard aggregates.
 
 use async_trait::async_trait;
 use iris_core::entity::{
-    AcmeCertificate, EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy,
-    SubjectClassification,
+    EventProcessor, GlobalSettings, MonitorSettings, RetentionPolicy, SubjectClassification,
 };
 use iris_core::repo::{
-    AcmeRepository, ClassificationRepository, DashboardRepository, DashboardStats,
-    DashboardSummary, EventProcessorRepository, GlobalSettingsRepository, LabeledCount,
-    MonitorRepository, OutcomeBreakdown, RetentionRepository, SizeBin, VolumeBucket,
+    ClassificationRepository, DashboardRepository, DashboardStats, DashboardSummary,
+    EventProcessorRepository, GlobalSettingsRepository, LabeledCount, MonitorRepository,
+    OutcomeBreakdown, RetentionRepository, SizeBin, VolumeBucket,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -37,7 +36,6 @@ pg_repo!(PgClassificationRepository);
 pg_repo!(PgEventProcessorRepository);
 pg_repo!(PgRetentionRepository);
 pg_repo!(PgMonitorRepository);
-pg_repo!(PgAcmeRepository);
 pg_repo!(PgDashboardRepository);
 
 fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
@@ -262,66 +260,6 @@ impl MonitorRepository for PgMonitorRepository {
             notify_email: r.get("notify_email"),
             thresholds: r.get("thresholds"),
         })
-    }
-}
-
-fn row_to_cert(r: &sqlx::postgres::PgRow) -> AcmeCertificate {
-    AcmeCertificate {
-        id: r.get("id"),
-        domain: r.get("domain"),
-        status: r.get("status"),
-        expires_at: r.get("expires_at"),
-    }
-}
-
-#[async_trait]
-impl AcmeRepository for PgAcmeRepository {
-    async fn list(&self) -> DomainResult<Vec<AcmeCertificate>> {
-        let rows = sqlx::query("SELECT * FROM acme_certificates ORDER BY domain")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_cert).collect())
-    }
-    async fn request(&self, domain: &str) -> DomainResult<AcmeCertificate> {
-        let r = sqlx::query(
-            "INSERT INTO acme_certificates (domain, status) VALUES ($1,'pending')
-             ON CONFLICT (domain) DO UPDATE SET status='pending', updated_at=now() RETURNING *",
-        )
-        .bind(domain)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(row_to_cert(&r))
-    }
-    async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        sqlx::query("DELETE FROM acme_certificates WHERE id=$1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(())
-    }
-    async fn record_issued(
-        &self,
-        domain: &str,
-        expires_at: chrono::DateTime<chrono::Utc>,
-    ) -> DomainResult<()> {
-        sqlx::query(
-            "UPDATE acme_certificates SET status='active', expires_at=$2, updated_at=now() WHERE domain=$1",
-        )
-        .bind(domain).bind(expires_at).execute(&self.pool).await.map_err(map_sqlx)?;
-        Ok(())
-    }
-    async fn expiring_before(
-        &self,
-        before: chrono::DateTime<chrono::Utc>,
-    ) -> DomainResult<Vec<AcmeCertificate>> {
-        let rows = sqlx::query(
-            "SELECT * FROM acme_certificates WHERE status='active' AND expires_at IS NOT NULL AND expires_at < $1 ORDER BY expires_at",
-        )
-        .bind(before).fetch_all(&self.pool).await.map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_cert).collect())
     }
 }
 
