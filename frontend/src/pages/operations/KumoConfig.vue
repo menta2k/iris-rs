@@ -192,8 +192,13 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+section > .banner,
+section > .card {
+  margin-bottom: 1.25rem;
+}
 .preview {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 .meta {

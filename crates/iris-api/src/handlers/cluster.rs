@@ -179,7 +179,7 @@ pub(super) fn require_leader(svc: &crate::state::Services) -> Result<(), ApiErro
             .map(|n| format!(" (current leader: {})", n.as_str()))
             .unwrap_or_default();
         return Err(iris_core::DomainError::conflict(format!(
-            "this node is not the cluster leader; make cluster-identity changes on the leader node{hint}"
+            "this node is not the cluster leader; make this change on the leader node{hint}"
         ))
         .into());
     }

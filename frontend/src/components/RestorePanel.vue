@@ -67,6 +67,7 @@ const nothing = computed(
 <style scoped>
 .restore {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
   font-size: 0.875rem;
 }

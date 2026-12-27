@@ -145,7 +145,7 @@ watch([page, pageSize], () => attempt(load))
       </section>
       <RestorePanel v-if="plan" :plan="plan" :busy="busy" @restore="restore" @cancel="plan = null" />
 
-      <div class="card table">
+      <div class="card versions">
         <table>
           <thead>
             <tr>
@@ -233,16 +233,21 @@ section > .banner {
   min-width: 11rem;
   font-size: 0.875rem;
 }
-.table {
+.versions {
+  position: relative;
   overflow-x: auto;
+}
+.versions button {
+  white-space: nowrap;
 }
 .soft {
   color: var(--color-ink-soft);
   font-size: 0.8125rem;
 }
 .note {
+  min-width: 8rem;
   max-width: 20rem;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   white-space: normal;
 }
 .actions {

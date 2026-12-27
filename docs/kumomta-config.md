@@ -19,11 +19,52 @@ deterministically (constitution Principle V).
 ## Preview / apply
 
 - `GET /api/v1/kumo-config/preview` → `content`, `checksum`, `init_checksum`,
-  `lint_issues`, `valid`.
+  `lint_issues`, `valid`, `revision`, the `changes` since the active version and, in a
+  cluster, which `nodes` change and which need a restart.
 - `POST /api/v1/kumo-config/apply` → writes via the `MtaAdapter` and reloads or
   restarts: a changed **init-block** checksum requires a restart; any other
   change is a reload. The apply is audited.
 - `GET /api/v1/kumo-config/status` reports drift + whether a restart is pending.
+
+**Apply only what you reviewed.** `revision` identifies everything that Apply would
+install. Send it back as `expected_revision`, optionally with a `note`:
+
+```json
+{ "expected_revision": "786ec4ec…", "note": "more relays for the shop" }
+```
+
+If anything changed in between, the answer is `409 REVISION_CHANGED` and nothing is
+applied. The web interface always does this. Without a body Apply works as before and
+the audit entry says that no revision was given.
+
+## History, comparison and restore
+
+Every Apply that changes something is saved as a version, together with who applied it
+and the note. The latest 200 and the active one are kept. See **Sending → Config
+History**, or the API under `/api/v1/kumo-config`:
+
+| Request | Result |
+|---|---|
+| `GET versions`, `GET versions/{n}` | the list; one version with its policy |
+| `GET diff?from=3&to=pending` | changed fields and policy text; each side is a version or `pending` |
+| `GET versions/{n}/restore-plan` | what a restore would do; changes nothing |
+| `POST versions/{n}/restore` | does it, if `base_revision` is still that of the plan |
+
+A restore changes the *saved* configuration, all or nothing. Mail is not affected
+until you review and apply it.
+
+- Listeners, VMTAs, groups, routing rules, DKIM domains and inbound routes that were
+  added since are **disabled**, not deleted. TLS policies cannot be disabled, so they
+  are **deleted**.
+- A restore is refused if something it needs no longer exists: a DKIM key, a node, a
+  webhook secret, an SMTP user, or the password in a webhook address.
+- **Not restored:** SMTP users, so that a login you switched off stays off, and
+  everything from the configuration file. The plan lists what differs.
+- It needs `vmta:write`, plus `routing:write`, `dkim:write` or `webhook:write` if it
+  changes such entries. In a cluster only the leader restores.
+
+Versions contain no keys and no passwords. Passwords in addresses (Redis, webhooks) are
+replaced by `***` before a version is saved.
 
 ## Reload vs restart
 

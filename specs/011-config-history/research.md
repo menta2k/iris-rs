@@ -61,3 +61,12 @@ Findings are from the code at `38ba633`.
 ## D7. Secrets
 
 `ConfigSnapshot` already excludes keys, passwords and webhook secrets. An inbound webhook URL can contain credentials, so URL user info is masked in comparisons. A test seeds known secrets and searches stored versions.
+
+## Changed during implementation
+
+- The migration is `0026`; spec 010 used `0025`. The types are in `crates/iris-core/src/config_history.rs`.
+- **Restore compares a checksum of the whole catalog**, not the revision of D1. Disabled entries do not change the revision, but a restore writes to them.
+- **SMTP users are not restored.** A restore must not switch a revoked login back on. A user that a version needs and that no longer exists is an obstacle.
+- **Standalone installations get no first version at the upgrade.** They never stored a snapshot, so there is nothing to make one from.
+- **Webhook addresses are masked when a version is saved**, not only in comparisons (D7), because they can contain passwords. A restore keeps the current address if only the masked part can differ. Otherwise it is refused with `WEBHOOK_ADDRESS_INCOMPLETE`.
+- **Restore also locks the catalog tables** against other edits, for at most 10 seconds.

@@ -79,9 +79,9 @@ const lines = computed(() =>
 <style scoped>
 .config-diff {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
   font-size: 0.875rem;
-  min-width: 0;
 }
 .config-diff p {
   margin: 0;

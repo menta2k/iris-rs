@@ -1,6 +1,6 @@
 # Data Model: Configuration history
 
-Migration `0025_config_history.sql`. Additive.
+Migration `0026_config_history.sql`. Additive.
 
 ## ConfigVersion (`config_versions`, new)
 

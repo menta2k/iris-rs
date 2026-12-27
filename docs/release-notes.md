@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased: configuration history (spec 011)
+
+- **Apply refuses what you have not seen.** If the configuration changed since you
+  opened the page, nothing is applied and the page shows the new changes. Scripts that
+  call `POST /kumo-config/apply` without a body work as before; send
+  `expected_revision` to get the same protection.
+- **KumoMTA Config shows what changes** since the active version and, in a cluster,
+  which nodes change and which need a restart.
+- **Sending → Config History** lists applied versions, compares any two and restores an
+  older one. See [kumomta-config.md](./kumomta-config.md#history-comparison-and-restore).
+- History starts with the first version that is applied after the upgrade. A cluster
+  also gets its active configuration as the first version.
+- Passwords in the addresses of Redis and webhooks are masked in saved versions.
+
 ## Unreleased: live integrations (spec 010)
 
 Read this before upgrading: several functions reported success without doing
