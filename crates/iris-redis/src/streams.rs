@@ -5,7 +5,10 @@
 use std::collections::HashMap;
 
 use iris_core::DomainError;
-use redis::streams::{StreamAutoClaimReply, StreamReadOptions, StreamReadReply};
+use redis::streams::{
+    StreamAutoClaimReply, StreamInfoGroupsReply, StreamMaxlen, StreamRangeReply, StreamReadOptions,
+    StreamReadReply,
+};
 use redis::AsyncCommands;
 
 use crate::conn::IrisConn;
@@ -74,6 +77,68 @@ pub async fn backlog(conn: &IrisConn, stream: &str, group: &str) -> Result<Backl
         Err(e) if e.code() == Some("NOGROUP") => Ok(Backlog::default()),
         Err(e) => Err(map_err(e)),
     }
+}
+
+/// How much work a stream holds for a consumer group (spec 009 FR-015).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StreamStats {
+    /// Entries nobody has read yet; `None` if the server cannot tell.
+    pub waiting: Option<u64>,
+    /// Entries read but not acknowledged.
+    pub unacknowledged: u64,
+    /// Age of the oldest entry of either kind.
+    pub oldest_age_secs: Option<u64>,
+    /// Entries set aside because they can never be processed.
+    pub dead_lettered: u64,
+}
+
+/// The [`StreamStats`] of `stream`. A stream or group that does not exist yet is
+/// not an error.
+///
+/// # Errors
+/// Dependency error if Redis fails.
+pub async fn stats(conn: &IrisConn, stream: &str, group: &str) -> Result<StreamStats, DomainError> {
+    let mut c = conn.clone();
+    let dead_lettered = c.xlen(dead_letter_key(stream)).await.map_err(map_err)?;
+    // XINFO fails for a stream that does not exist.
+    if !c.exists::<_, bool>(stream).await.map_err(map_err)? {
+        return Ok(StreamStats {
+            waiting: Some(0),
+            dead_lettered,
+            ..StreamStats::default()
+        });
+    }
+    let groups: StreamInfoGroupsReply = c.xinfo_groups(stream).await.map_err(map_err)?;
+    let found = groups.groups.into_iter().find(|g| g.name == group);
+    let (waiting, read_up_to) = match found {
+        Some(g) => (g.lag.map(|n| n as u64), g.last_delivered_id),
+        None => (Some(c.xlen(stream).await.map_err(map_err)?), "0-0".into()),
+    };
+    let unread = backlog(conn, stream, group).await?;
+    let oldest_age_secs = if unread.pending > 0 {
+        // Read before anything that is still waiting, so older.
+        unread.oldest_age_secs
+    } else {
+        let next: StreamRangeReply = c
+            .xrange_count(stream, format!("({read_up_to}"), "+", 1)
+            .await
+            .map_err(map_err)?;
+        next.ids.first().and_then(|entry| entry_age_secs(&entry.id))
+    };
+    Ok(StreamStats {
+        waiting,
+        unacknowledged: unread.pending,
+        oldest_age_secs,
+        dead_lettered,
+    })
+}
+
+/// About how many set-aside entries are kept, oldest dropped first. They share
+/// the memory of the live streams.
+const MAX_DEAD_LETTERS: usize = 10_000;
+
+fn dead_letter_key(stream: &str) -> String {
+    format!("{stream}.deadletter")
 }
 
 /// Count of unacked entries for a consumer group (convenience over [`backlog`]).
@@ -153,7 +218,9 @@ impl std::fmt::Debug for Consumer {
 
 impl Consumer {
     /// Ensure the consumer group exists (creating the stream if needed), then
-    /// return a reader. Reading starts from new entries (`$`) for this group.
+    /// return a reader. A new group starts at the beginning of the stream, so
+    /// entries written before Iris first connected are processed (spec 009
+    /// FR-009); an existing group continues where it was.
     ///
     /// # Errors
     /// Dependency error if group creation fails for a reason other than
@@ -171,7 +238,7 @@ impl Consumer {
             .arg("CREATE")
             .arg(&key)
             .arg(&group)
-            .arg("$")
+            .arg("0")
             .arg("MKSTREAM")
             .query_async(&mut c)
             .await;
@@ -228,9 +295,8 @@ impl Consumer {
 
     /// Preserve a poison (permanently-unprocessable) entry on the dead-letter
     /// stream `<stream>.deadletter`, carrying its original fields plus the
-    /// failure reason and source id (spec 002-cluster-ha T028, FR-007). The
-    /// caller still acks the original: dead-lettering is best-effort, so a DLQ
-    /// write failure can never wedge the live stream. The DLQ lives in the same
+    /// failure reason and source id (spec 002-cluster-ha T028, FR-007). If this
+    /// fails the caller must not ack the original, or it is lost. The DLQ lives in the same
     /// Valkey, so it survives a Postgres outage like the buffer itself.
     ///
     /// # Errors
@@ -241,7 +307,7 @@ impl Consumer {
         reason: &str,
     ) -> Result<String, DomainError> {
         let mut conn = self.conn.clone();
-        let dlq = format!("{}.deadletter", self.key);
+        let dlq = dead_letter_key(&self.key);
         let mut fields: Vec<(&str, &str)> = msg
             .fields
             .iter()
@@ -249,7 +315,9 @@ impl Consumer {
             .collect();
         fields.push(("_dead_reason", reason));
         fields.push(("_orig_id", msg.id.as_str()));
-        conn.xadd(&dlq, "*", &fields).await.map_err(map_err)
+        conn.xadd_maxlen(&dlq, StreamMaxlen::Approx(MAX_DEAD_LETTERS), "*", &fields)
+            .await
+            .map_err(map_err)
     }
 
     /// Reclaim entries pending (unacked) longer than `min_idle_ms` from any

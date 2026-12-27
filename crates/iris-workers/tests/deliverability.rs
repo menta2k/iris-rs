@@ -1,5 +1,4 @@
-//! T072 — DSN (VERP decode + classify + auto-suppress), DMARC (gzip parse),
-//! and FBL provenance-gated suppression, all against in-memory fakes.
+//! T072 — DMARC (gzip parse) and FBL provenance-gated suppression, all against in-memory fakes.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -7,62 +6,16 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
-use iris_core::entity::{
-    BounceRule, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, SuppressionEntry,
-};
+use iris_core::entity::{DmarcReport, FeedbackLoop, FeedbackReport, SuppressionEntry};
 use iris_core::model::{Page, Pagination};
 use iris_core::{
-    BounceRuleRepository, DmarcRepository, DomainError, DomainResult, FeedbackRepository,
-    NewSuppression, SuppressionRepository,
+    DmarcRepository, DomainError, DomainResult, FeedbackRepository, NewSuppression,
+    SuppressionRepository,
 };
-use iris_workers::{DmarcIngestor, DsnIngestor, FblIngestor};
+use iris_workers::{DmarcIngestor, FblIngestor, SettingsProvider};
 use uuid::Uuid;
 
 // ---- fakes ----
-#[derive(Default)]
-struct FakeBounces {
-    dsns: Mutex<Vec<(Option<String>, Option<String>)>>, // (recipient, classification)
-}
-#[async_trait]
-impl BounceRuleRepository for FakeBounces {
-    async fn list(&self) -> DomainResult<Vec<BounceRule>> {
-        Ok(vec![])
-    }
-    async fn create(
-        &self,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: i32,
-        _: Option<i32>,
-    ) -> DomainResult<BounceRule> {
-        Err(DomainError::internal("x"))
-    }
-    async fn set_enabled(&self, _: Uuid, _: bool) -> DomainResult<BounceRule> {
-        Err(DomainError::internal("x"))
-    }
-    async fn reset_defaults(&self) -> DomainResult<usize> {
-        Ok(0)
-    }
-    async fn list_dsn(&self, _: Pagination) -> DomainResult<Page<DsnMessage>> {
-        Err(DomainError::internal("x"))
-    }
-    async fn record_dsn(
-        &self,
-        _verp: Option<&str>,
-        recipient: Option<&str>,
-        classification: Option<&str>,
-        _diag: Option<&str>,
-        _raw: &str,
-    ) -> DomainResult<()> {
-        self.dsns.lock().unwrap().push((
-            recipient.map(str::to_string),
-            classification.map(str::to_string),
-        ));
-        Ok(())
-    }
-}
-
 #[derive(Default)]
 struct FakeSuppressions {
     entries: Mutex<Vec<String>>,
@@ -146,44 +99,6 @@ impl DmarcRepository for FakeDmarc {
 
 // ---- tests ----
 #[tokio::test]
-async fn dsn_decodes_verp_classifies_and_suppresses() {
-    let bounces = Arc::new(FakeBounces::default());
-    let sup = Arc::new(FakeSuppressions::default());
-    let ing = DsnIngestor::new(bounces.clone(), sup.clone(), true);
-
-    let out = ing
-        .ingest(
-            Some("bounce+joe=example.com@mail.sender.com"),
-            "550 5.1.1 user unknown",
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(out.recipient.as_deref(), Some("joe@example.com"));
-    assert_eq!(out.classification, "BadMailbox");
-    assert!(out.suppressed);
-    assert_eq!(
-        sup.entries.lock().unwrap().as_slice(),
-        &["joe@example.com".to_string()]
-    );
-    assert_eq!(bounces.dsns.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn dsn_transient_is_not_suppressed() {
-    let bounces = Arc::new(FakeBounces::default());
-    let sup = Arc::new(FakeSuppressions::default());
-    let ing = DsnIngestor::new(bounces, sup.clone(), true);
-    let out = ing
-        .ingest(Some("b+a=x.com@s.com"), "451 4.7.1 greylisted")
-        .await
-        .unwrap();
-    assert_eq!(out.classification, "Transient");
-    assert!(!out.suppressed);
-    assert!(sup.entries.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn dmarc_worker_parses_gzip_aggregate() {
     let repo = Arc::new(FakeDmarc::default());
     let ing = DmarcIngestor::new(repo.clone());
@@ -201,6 +116,34 @@ async fn dmarc_worker_parses_gzip_aggregate() {
     assert_eq!(stored[0].records[0].count, 3);
 }
 
+fn settings(fbl_require_verification: bool) -> Arc<SettingsProvider> {
+    let current = iris_core::entity::GlobalSettings {
+        fbl_require_verification,
+        ..Default::default()
+    };
+    let store = iris_testkit::FakeSettings::new(current);
+    Arc::new(SettingsProvider::new(Arc::new(store)))
+}
+
+/// A complaint whose domain has no feedback loop comes from nobody we know.
+#[tokio::test]
+async fn unknown_complaint_sources_follow_the_global_setting() {
+    for (required, suppressed) in [(true, false), (false, true)] {
+        let fb = Arc::new(FakeFeedback {
+            loops: vec![],
+            reports: Mutex::new(vec![]),
+        });
+        let sup = Arc::new(FakeSuppressions::default());
+        let out = FblIngestor::new(fb.clone(), sup, settings(required))
+            .ingest("Feedback-Type: abuse\nOriginal-Rcpt-To: a@example.com\n")
+            .await
+            .unwrap();
+        assert_eq!(out.suppressed, suppressed, "required: {required}");
+        assert_eq!(out.withheld_unverified, !suppressed);
+        assert_eq!(fb.reports.lock().unwrap().len(), 1, "always recorded");
+    }
+}
+
 #[tokio::test]
 async fn fbl_suppresses_only_when_verified() {
     // Gated-and-verified loop → suppress.
@@ -215,7 +158,7 @@ async fn fbl_suppresses_only_when_verified() {
         reports: Mutex::new(vec![]),
     });
     let sup = Arc::new(FakeSuppressions::default());
-    let ing = FblIngestor::new(fb.clone(), sup.clone());
+    let ing = FblIngestor::new(fb.clone(), sup.clone(), settings(true));
     let out = ing
         .ingest("Feedback-Type: abuse\nOriginal-Rcpt-To: a@example.com\n")
         .await
@@ -235,7 +178,7 @@ async fn fbl_suppresses_only_when_verified() {
         reports: Mutex::new(vec![]),
     });
     let sup2 = Arc::new(FakeSuppressions::default());
-    let ing2 = FblIngestor::new(fb2.clone(), sup2.clone());
+    let ing2 = FblIngestor::new(fb2.clone(), sup2.clone(), settings(true));
     let out2 = ing2
         .ingest("Feedback-Type: abuse\nOriginal-Rcpt-To: b@example.com\n")
         .await

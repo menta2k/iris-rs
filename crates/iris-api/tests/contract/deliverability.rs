@@ -226,3 +226,27 @@ async fn dmarc_reports_and_bounces_views() {
     assert_eq!(status, 200);
     assert_eq!(body["data"].as_array().unwrap().len(), 1);
 }
+
+/// Its callers may suppress addresses anyway, so they are trusted; bounces from
+/// the network are not.
+#[tokio::test]
+async fn an_authorised_caller_can_hand_over_a_bounce() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let uri = "/api/v1/dsn-messages/ingest";
+    let body = json!({
+        "verp": "bounce+bob=sink.test@bounce.test",
+        "raw": "Action: failed\nStatus: 5.1.1\nDiagnostic-Code: smtp; 550 5.1.1 user unknown\n",
+    });
+    let t = h.owner_token().await;
+    let viewer = h.token_for_role("viewer").await;
+    let (status, _) = h
+        .request("POST", uri, Some(&viewer), Some(body.clone()))
+        .await;
+    assert_eq!(status, 403);
+    let (status, reply) = h.request("POST", uri, Some(&t), Some(body)).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["recipient"], "bob@sink.test");
+    assert_eq!(reply["suppressed"], true);
+}

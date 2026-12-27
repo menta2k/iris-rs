@@ -94,6 +94,27 @@ epoch/policy format, each node's adopted epoch + checksum and derived config sta
 reports the event-sync backlog. The **Cluster Health** page in the UI (Operations)
 surfaces these.
 
+`GET /api/v1/workers` (permission `worker-logs:read`) and the **Workers** page show
+the background workers of every node and what is waiting on the event streams:
+
+- `running`: fine. `waiting`: it failed and will retry within 30 seconds; the last
+  error says why. `stalled`: no sign of life for a minute, so it hangs or its node
+  died. `stopped`: its node was shut down on purpose.
+- *Waiting* events were not read yet, *unacknowledged* ones were read but not stored
+  yet, and those *set aside* can never be stored; they are kept in
+  `<stream>.deadletter`, about 10,000 at most.
+- A node that has been silent for a week is no longer listed.
+
+`GET /api/v1/metrics` (permission `cluster:read`) has the same for monitoring:
+
+| Metric | Suggested alert |
+|--------|-----------------|
+| `iris_worker_up{node,worker}` | 0 for 2 minutes |
+| `iris_worker_restarts_total{node,worker}` | increases steadily |
+| `iris_stream_waiting{stream}`, `iris_stream_unacknowledged{stream}` | keeps growing |
+| `iris_stream_oldest_age_seconds{stream}` | above 600 (a bounce may wait 5 minutes for the record of its message) |
+| `iris_suppression_sync_pending` | above 0 for 5 minutes |
+
 ## Validating locally
 
 A Docker harness brings up the full topology (3 iris + 6-node Valkey cluster +
@@ -106,6 +127,7 @@ bash tests/e2e-cluster/smoke.sh v1         # kill the Postgres node, injection k
 bash tests/e2e-cluster/v2_buffer_sync.sh   # buffer-and-sync, exactly once
 bash tests/e2e-cluster/v3_leader_failover.sh
 bash tests/e2e-cluster/v4_valkey_failover.sh
+bash tests/e2e-cluster/v6_suppression_import.sh  # spec 009: imports from every primary (own containers)
 bash tests/e2e-cluster/v5_config_propagation.sh  # spec 003: propagation, egress, DKIM, rolling restart, PG-outage refusal
 ```
 

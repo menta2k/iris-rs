@@ -23,7 +23,7 @@ use axum::Router;
 use tower_http::trace::TraceLayer;
 
 pub use auth::AuthUser;
-pub use buffer::{BufferProbe, BufferStatus, ConfigKicker};
+pub use buffer::{BufferProbe, BufferStatus, ConfigKicker, StreamStatus};
 pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
@@ -128,6 +128,7 @@ pub fn build_router(state: AppState) -> Router {
             "/mail-records/:id/next-attempt",
             get(handlers::observe::next_attempt),
         )
+        .route("/workers", get(handlers::workers::list))
         .route("/worker-errors", get(handlers::observe::list_worker_errors))
         // ---- Deliverability (US4) ----
         .route(

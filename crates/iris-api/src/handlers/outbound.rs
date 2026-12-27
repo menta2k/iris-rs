@@ -156,7 +156,7 @@ impl ListenerBody {
             ));
         }
         for d in &self.allowed_from_domains {
-            if !is_valid_domain(d) {
+            if !iris_core::is_valid_domain(d) {
                 return Err(DomainError::validation(
                     "each allowed_from_domains entry must be a valid domain (no spaces, no '@', 1-253 chars)",
                 ));
@@ -193,27 +193,6 @@ impl ListenerBody {
             enabled: self.enabled,
         }
     }
-}
-
-/// A syntactically valid DNS domain for an allowed-From entry: 1–253 chars, no
-/// whitespace, no `@`, at least one dot-separated label, each label 1–63 chars of
-/// `[A-Za-z0-9-]` not starting or ending with `-`. Comparison is case-insensitive.
-pub(crate) fn is_valid_domain(d: &str) -> bool {
-    let d = d.trim();
-    if d.is_empty() || d.len() > 253 || d.contains('@') || d.contains(char::is_whitespace) {
-        return false;
-    }
-    let labels: Vec<&str> = d.trim_end_matches('.').split('.').collect();
-    if labels.len() < 2 {
-        return false;
-    }
-    labels.iter().all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-    })
 }
 
 fn listener_json(l: &Listener) -> Value {
@@ -888,7 +867,7 @@ async fn audit(svc: &crate::state::Services, actor: &AuthUser, action: &str, tar
 
 #[cfg(test)]
 mod allowed_from_tests {
-    use super::is_valid_domain;
+    use iris_core::is_valid_domain;
 
     #[test]
     fn accepts_valid_domains() {

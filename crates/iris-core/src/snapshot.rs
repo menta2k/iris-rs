@@ -151,6 +151,10 @@ pub struct VerpSettings {
     /// Per-from-domain → bounce-domain overrides, sorted by `from_domain`.
     #[serde(default)]
     pub domain_map: Vec<BounceDomainMapping>,
+    /// Further domains to accept bounces for: return addresses in mail sent
+    /// before the default changed still name the earlier one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted_domains: Vec<String>,
     /// Hex-char length of the return-path authenticator (clamped 8..=64 at use).
     #[serde(default)]
     pub hmac_len: u8,

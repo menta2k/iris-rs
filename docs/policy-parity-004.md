@@ -36,11 +36,15 @@ verp:
 
 - The HMAC key is **not** config — it is one server-wide value the operator sets as
   the `IRIS_VERP_SECRET` environment variable, read by kumod to mint return-paths.
-  Set the **same value** in the iris `dsn` worker's environment: it verifies the
-  authenticator before suppressing, so a forged return-path never correlates
-  (SC-002). If VERP is enabled but `IRIS_VERP_SECRET` is unset in the dsn worker's
-  env, bounces are still processed but the forgery check is off (logged at startup).
-  The key is anti-forgery, not confidential: to rotate it, set a new value in both
+  Set the **same value** in the iris `dsn` worker's environment: only a bounce to a
+  return-path signed with it can suppress anyone (SC-002). If it is unset there,
+  bounces are recorded but suppress nobody (an error is logged at startup).
+- The signature proves which message bounced, not for whom, and everyone who
+  received a mail knows one. So the address that gets suppressed is the recipient of
+  that message in Mail Logs; the one named in the bounce is not trusted. A bounce
+  whose message is not in Mail Logs waits up to 5 minutes for it (both may be
+  catching up after an outage) and is then recorded without effect.
+- The key is anti-forgery, not confidential: to rotate it, set a new value in both
   environments and restart; previously-minted in-flight return-paths stop verifying.
 - The policy accepts inbound mail addressed to any configured bounce domain
   (`relay_to`) and routes it to the `iris_dsn_catcher` queue.

@@ -13,7 +13,7 @@ use iris_monitoring::{MailboxCredentials, MailboxFetcher};
 use iris_secrets::Cipher;
 use serde_json::json;
 
-use crate::Worker;
+use crate::{Worker, WorkerContext};
 
 /// Decrypts credentials + resolves placement for pending probes.
 pub struct MonitoringReconciler {
@@ -140,8 +140,9 @@ impl Worker for MonitoringWorker {
     fn name(&self) -> String {
         "monitoring".to_string()
     }
-    async fn run(&self) -> DomainResult<()> {
+    async fn run(&self, ctx: &WorkerContext) -> DomainResult<()> {
         loop {
+            ctx.beat();
             if let Err(e) = self.reconciler.reconcile_once().await {
                 tracing::warn!("monitoring reconcile failed: {e}");
             }

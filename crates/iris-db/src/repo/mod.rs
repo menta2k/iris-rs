@@ -4,22 +4,27 @@ mod audit;
 mod cluster;
 mod deliverability;
 mod inbound;
+mod ingest;
 mod injection;
 mod mail;
 mod monitoring;
 mod operations;
 mod outbound;
 mod role;
+mod suppression;
+mod suppression_sync;
 mod user;
 mod worker_error;
+mod worker_status;
 
 pub use audit::PgAuditRepository;
 pub use cluster::PgNodeRegistryRepository;
 pub use deliverability::{
     PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
-    PgSuppressionRepository, PgTlsPolicyRepository,
+    PgTlsPolicyRepository,
 };
 pub use inbound::{PgInboundRepository, PgRspamdRepository};
+pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;
 pub use mail::PgMailRepository;
 pub use monitoring::PgMonitoringRepository;
@@ -30,17 +35,31 @@ pub use operations::{
 };
 pub use outbound::{PgConfigStateRepository, PgOutboundRepository};
 pub use role::PgRoleRepository;
+pub use suppression::PgSuppressionRepository;
+pub use suppression_sync::PgSuppressionSync;
 pub use user::PgUserRepository;
 pub use worker_error::PgWorkerErrorRepository;
+pub use worker_status::PgWorkerStatusRepository;
 
 use iris_core::DomainError;
 
+/// SQLSTATEs (or classes) of a value that can never be stored, so retrying is
+/// useless: data exception, limit exceeded, NOT NULL and CHECK violation.
+const UNSTORABLE: [&str; 4] = ["22", "54", "23502", "23514"];
+
 /// Map a sqlx error to a domain error, surfacing unique-constraint violations
-/// as `Conflict` and missing rows handled by callers.
+/// as `Conflict`, unstorable values as `Validation`, and missing rows handled
+/// by callers.
 pub(crate) fn map_sqlx(e: sqlx::Error) -> DomainError {
     if let sqlx::Error::Database(db) = &e {
         if db.is_unique_violation() {
             return DomainError::conflict(db.message().to_string());
+        }
+        if db
+            .code()
+            .is_some_and(|code| UNSTORABLE.iter().any(|c| code.starts_with(c)))
+        {
+            return DomainError::validation(format!("database: {}", db.message()));
         }
     }
     DomainError::dependency(format!("database: {e}"))

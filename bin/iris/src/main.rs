@@ -15,22 +15,21 @@ use iris_db::{
     PgAcmeRepository, PgAuditRepository, PgBounceRepository, PgClassificationRepository,
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
     PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
-    PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
-    PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository, PgRetentionRepository,
-    PgRoleRepository, PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository,
-    PgUserRepository, PgWorkerErrorRepository,
+    PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
+    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository, PgOutboundRepository,
+    PgRetentionRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
+    PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
 use iris_mta::StubMta;
 use iris_policy::PolicyService;
-use iris_redis::{Consumer, SuppressionCache};
+use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
-use iris_workers::{
-    ConfigReconciler, DbErrorSink, DsnIngestor, DsnWorker, IngestSettings, LogIngestor,
-    LogStreamWorker, MailEventSink, Supervisor,
-};
+use iris_workers::{ConfigReconciler, DbErrorSink, SettingsProvider, StatusPublisher, Supervisor};
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
+mod redis;
+mod workers;
 
 /// A fixed, well-known AES key used ONLY when `auth.dev_bypass` is set and no
 /// real key is configured — never in production (config validation requires a
@@ -103,23 +102,22 @@ async fn main() -> anyhow::Result<()> {
     let config_state = Arc::new(PgConfigStateRepository::new(pool.clone()));
     let mail = Arc::new(PgMailRepository::new(pool.clone()));
     let worker_errors = Arc::new(PgWorkerErrorRepository::new(pool.clone()));
-    // Deliverability repositories. The suppression cache is best-effort: without
-    // Redis the DB mirror is authoritative.
-    let supp_cache = match redis_connect(&cfg).await {
-        Ok(conn) => Some(SuppressionCache::new(conn)),
-        Err(e) => {
-            tracing::warn!("suppression cache disabled: redis unavailable ({e})");
-            None
-        }
-    };
+    // Shared by everything that sends ordinary commands. It connects on first
+    // use, so the start order of Iris and Redis does not matter (spec 009 D4).
+    let redis_handle = redis::handle(&cfg);
+    // The SMTP-time suppression lookup; the durable list is in the database.
+    let suppression_cache = SuppressionCache::new(redis_handle.clone());
     let dkim = Arc::new(PgDkimRepository::new(pool.clone()));
-    let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), supp_cache));
+    let suppressions = Arc::new(PgSuppressionRepository::new(
+        pool.clone(),
+        Some(suppression_cache.clone()),
+    ));
+    let ingest: Arc<dyn iris_core::IngestRepository> = Arc::new(PgIngestRepository::new(
+        pool.clone(),
+        Some(suppression_cache.clone()),
+    ));
     let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
     let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
-    // Clones for the DSN stream worker (spec 004 US1); the originals move into
-    // the service registry below.
-    let dsn_bounces = bounces.clone();
-    let dsn_suppressions = suppressions.clone();
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -171,6 +169,7 @@ async fn main() -> anyhow::Result<()> {
             .with_admin_url(cfg.kumomta.base_url.clone()),
         )
     };
+    let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let mut policy_service = PolicyService::new(
         outbound.clone(),
         config_state.clone(),
@@ -190,18 +189,19 @@ async fn main() -> anyhow::Result<()> {
     // SuppressionCache writes to (a cluster bootstraps from one seed node).
     .with_suppression_redis(
         if cfg.data.redis.cluster {
-            redis_cluster_nodes(&cfg)
+            redis::cluster_nodes(&cfg)
                 .into_iter()
                 .next()
                 .unwrap_or_default()
         } else {
-            redis_url(&cfg)
+            redis::url(&cfg)
         },
         cfg.data.redis.cluster,
     )
     // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
     // config renders no VERP policy.
     .with_verp(cfg.verp.to_resolved())
+    .with_global_settings(global_settings.clone())
     // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
     .with_egress_tuning(
         cfg.throughput.cluster_throttles && cfg.cluster.enabled,
@@ -252,7 +252,6 @@ async fn main() -> anyhow::Result<()> {
         tracing::warn!(policy_path = %cfg.kumomta.config_path, "kumod applied-policy not found — apply config to generate it");
     }
 
-    let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));
     let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
     let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
@@ -264,20 +263,13 @@ async fn main() -> anyhow::Result<()> {
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
     // hot path authenticates without a synchronous Postgres read — injection keeps
     // working for known credentials during a Postgres outage (US1 / research D6).
-    // If Redis is unavailable we fall back to the bare Postgres repo (unchanged).
-    let injection: Arc<dyn iris_core::repo::InjectionRepository> = {
-        let pg = Arc::new(PgInjectionRepository::new(pool.clone()));
-        match redis_connect(&cfg).await {
-            Ok(conn) => Arc::new(iris_api::CachingInjectionRepository::new(
-                pg,
-                Arc::new(iris_redis::RedisInjectionAuthCache::new(conn)),
+    let injection: Arc<dyn iris_core::repo::InjectionRepository> =
+        Arc::new(iris_api::CachingInjectionRepository::new(
+            Arc::new(PgInjectionRepository::new(pool.clone())),
+            Arc::new(iris_redis::RedisInjectionAuthCache::new(
+                redis_handle.clone(),
             )),
-            Err(e) => {
-                tracing::warn!("injection auth cache disabled: redis unavailable ({e})");
-                pg
-            }
-        }
-    };
+        ));
 
     // Bootstrap the first owner from env on an empty DB (spec FR-009).
     if let (Ok(email), Ok(password)) = (
@@ -314,19 +306,11 @@ async fn main() -> anyhow::Result<()> {
     // Config-kick publisher (003 US1): announces a new published epoch so peers
     // reconcile promptly. Cluster-only and best-effort — absent/failed, nodes
     // still converge on the periodic reconcile tick.
-    let config_kick: Option<Arc<dyn iris_api::ConfigKicker>> = if cfg.cluster.enabled {
-        match redis_connect(&cfg).await {
-            Ok(conn) => {
-                Some(Arc::new(RedisConfigKicker { conn }) as Arc<dyn iris_api::ConfigKicker>)
-            }
-            Err(e) => {
-                tracing::warn!("config kick disabled: redis unavailable ({e})");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let config_kick = cfg.cluster.enabled.then(|| {
+        Arc::new(redis::RedisConfigKicker {
+            redis: redis_handle.clone(),
+        }) as Arc<dyn iris_api::ConfigKicker>
+    });
 
     // Worker supervisor: failures persist to the worker_error_logs hypertable.
     let supervisor = Supervisor::new(
@@ -334,7 +318,15 @@ async fn main() -> anyhow::Result<()> {
         Duration::from_secs(1),
     );
 
+    let worker_status = Arc::new(PgWorkerStatusRepository::new(pool.clone()));
+    let status_publisher = StatusPublisher::new(
+        worker_status.clone(),
+        supervisor.registry(),
+        workers::status_node_id(&cfg),
+    );
+
     // API.
+    let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
     let services = Services {
         auth,
         users,
@@ -342,8 +334,10 @@ async fn main() -> anyhow::Result<()> {
         audit,
         outbound,
         policy,
-        mail: mail.clone(),
+        mail,
+        ingest: ingest.clone(),
         worker_errors,
+        worker_status,
         dkim,
         suppressions,
         tls,
@@ -367,8 +361,8 @@ async fn main() -> anyhow::Result<()> {
         injection,
         leadership: leadership.clone(),
         config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
-        buffer_probe: Arc::new(ClusterBufferProbe {
-            conn: redis_connect(&cfg).await.ok(),
+        buffer_probe: Arc::new(redis::ClusterBufferProbe {
+            redis: redis_handle,
             pool: pool.clone(),
         }),
         cluster_enabled: cfg.cluster.enabled,
@@ -385,14 +379,18 @@ async fn main() -> anyhow::Result<()> {
         services,
     );
 
-    // Log-stream worker: ingest KumoMTA logs from Redis → mail_records + live SSE.
-    // Best-effort: if Redis is unavailable the control plane still serves.
-    spawn_log_stream(&cfg, &supervisor, mail, state.events.clone()).await;
-
-    // DSN stream worker (spec 004 US1): drain `iris.dsn.events` (the stream the
-    // generated VERP policy XADDs async bounces to), verify each VERP return-path,
-    // and auto-suppress verified hard bounces. Best-effort like log-stream.
-    spawn_dsn(&cfg, &supervisor, dsn_bounces, dsn_suppressions).await;
+    // They connect when they run and keep retrying, so they are always started.
+    workers::spawn_log_stream(
+        &cfg,
+        &supervisor,
+        ingest.clone(),
+        worker_settings.clone(),
+        state.events.clone(),
+    );
+    workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
+    workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
+    let publisher = status_publisher.clone();
+    let publishing = tokio::spawn(async move { publisher.run().await });
 
     // Config-propagation reconcile worker (spec 003 US1). Cluster-only: with
     // clustering disabled the leader applies inline and there is nothing to
@@ -472,7 +470,7 @@ async fn main() -> anyhow::Result<()> {
         // connection drops.
         let wake = Arc::new(tokio::sync::Notify::new());
         if !cfg.data.redis.cluster {
-            let url = redis_url(&cfg);
+            let url = redis::url(&cfg);
             let wake_sub = wake.clone();
             tokio::spawn(async move {
                 loop {
@@ -497,23 +495,47 @@ async fn main() -> anyhow::Result<()> {
     let addr = normalize_addr(&cfg.server.http.addr);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("HTTP listening on {addr}");
-    axum_serve(listener, app).await?;
+    tokio::select! {
+        served = axum_serve(listener, app) => served?,
+        () = shutdown_signal() => {
+            tracing::info!("shutting down");
+            // It must not overwrite the final state.
+            publishing.abort();
+            let _ = publishing.await;
+            // Otherwise the other nodes report these workers as stalled.
+            if let Err(e) = status_publisher.publish_stopped().await {
+                tracing::warn!("could not record the shutdown: {e}");
+            }
+        }
+    }
     Ok(())
+}
+
+/// Resolves when the process is asked to stop (Ctrl-C or SIGTERM).
+async fn shutdown_signal() {
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut s) => drop(s.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }
 
 async fn axum_serve(listener: tokio::net::TcpListener, app: axum::Router) -> std::io::Result<()> {
     axum::serve(listener, app).await
-}
-
-/// Bridges ingested mail-record events to the SSE broadcast topic.
-struct SseMailSink {
-    events: tokio::sync::broadcast::Sender<String>,
-}
-
-impl MailEventSink for SseMailSink {
-    fn publish(&self, json: String) {
-        let _ = self.events.send(json);
-    }
 }
 
 /// Select the cluster coordination layer by `cluster.enabled` (spec T016).
@@ -551,32 +573,6 @@ async fn build_leadership(cfg: &Config) -> anyhow::Result<(Arc<dyn Leadership>, 
 
     let leadership = node.leadership();
     Ok((leadership, Some(node)))
-}
-
-/// Build a Redis connection URL from the configured address/password/db.
-/// Event-buffer probe (T028): Postgres liveness + the primary ingest stream's
-/// pending (unacked) depth. Best-effort — any failure reads as unreachable/zero.
-struct ClusterBufferProbe {
-    conn: Option<iris_redis::IrisConn>,
-    pool: sqlx::PgPool,
-}
-
-#[async_trait::async_trait]
-impl iris_api::BufferProbe for ClusterBufferProbe {
-    async fn status(&self) -> iris_api::BufferStatus {
-        let postgres_reachable = sqlx::query("SELECT 1").execute(&self.pool).await.is_ok();
-        let backlog = match &self.conn {
-            Some(c) => iris_redis::streams::backlog(c, "iris.mail.events", "iris")
-                .await
-                .unwrap_or_default(),
-            None => iris_redis::streams::Backlog::default(),
-        };
-        iris_api::BufferStatus {
-            pending_count: backlog.pending,
-            oldest_pending_age_seconds: backlog.oldest_age_secs,
-            postgres_reachable,
-        }
-    }
 }
 
 /// Build this node's registration from local config (003 US2, T024, FR-011).
@@ -627,153 +623,6 @@ fn build_node_registration(cfg: &Config, node_id: &str) -> iris_core::NodeRegist
         policy_format_supported: i32::try_from(iris_core::CURRENT_POLICY_FORMAT)
             .unwrap_or(i32::MAX),
     }
-}
-
-/// Valkey-backed config-kick publisher (003 US1). Best-effort: a publish failure
-/// is logged and swallowed, since the periodic reconcile is the backstop.
-#[derive(Debug)]
-struct RedisConfigKicker {
-    conn: iris_redis::IrisConn,
-}
-
-#[async_trait::async_trait]
-impl iris_api::ConfigKicker for RedisConfigKicker {
-    async fn kick(&self, epoch: i64) {
-        let mut conn = self.conn.clone();
-        if let Err(e) = iris_redis::publish_config_kick(&mut conn, epoch).await {
-            tracing::warn!(epoch, error = %e, "config kick publish failed; peers will reconcile on the next tick");
-        }
-    }
-}
-
-fn redis_url(cfg: &Config) -> String {
-    let r = &cfg.data.redis;
-    if !cfg.kumomta.log_stream_redis_url.is_empty() {
-        return cfg.kumomta.log_stream_redis_url.clone();
-    }
-    if r.password.is_empty() {
-        format!("redis://{}/{}", r.addr, r.db)
-    } else {
-        format!("redis://:{}@{}/{}", r.password, r.addr, r.db)
-    }
-}
-
-/// Build the seed node URLs for cluster mode: `addr` is a comma-separated list
-/// of `host:port` entries. Cluster uses a single keyspace (db 0), so no db
-/// suffix is appended.
-fn redis_cluster_nodes(cfg: &Config) -> Vec<String> {
-    let r = &cfg.data.redis;
-    r.addr
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|host| {
-            if r.password.is_empty() {
-                format!("redis://{host}")
-            } else {
-                format!("redis://:{}@{host}", r.password)
-            }
-        })
-        .collect()
-}
-
-/// Connect to Redis honouring the configured mode: single-node (default) or
-/// Redis/Valkey Cluster when `data.redis.cluster` is set.
-async fn redis_connect(cfg: &Config) -> Result<iris_redis::IrisConn, iris_core::DomainError> {
-    if cfg.data.redis.cluster {
-        iris_redis::connect_cluster(redis_cluster_nodes(cfg)).await
-    } else {
-        iris_redis::connect(&redis_url(cfg)).await
-    }
-}
-
-/// Spawn the supervised log-stream worker. Best-effort: logs and returns if
-/// Redis cannot be reached, so a stub deployment still serves the API.
-async fn spawn_log_stream(
-    cfg: &Config,
-    supervisor: &Supervisor,
-    mail: Arc<PgMailRepository>,
-    events: tokio::sync::broadcast::Sender<String>,
-) {
-    let conn = match redis_connect(cfg).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("log-stream worker disabled: redis unavailable ({e})");
-            return;
-        }
-    };
-    let consumer_name = if cfg.data.redis.consumer_name.is_empty() {
-        "iris-1".to_string()
-    } else {
-        cfg.data.redis.consumer_name.clone()
-    };
-    let consumer =
-        match Consumer::connect(conn.clone(), "iris.mail.events", "iris", consumer_name).await {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!("log-stream worker disabled: consumer group error ({e})");
-                return;
-            }
-        };
-    let suppressor = Arc::new(SuppressionCache::new(conn));
-    let sink: Arc<dyn MailEventSink> = Arc::new(SseMailSink { events });
-    let ingestor = LogIngestor::new(mail, suppressor, IngestSettings::default()).with_events(sink);
-    supervisor.spawn(Arc::new(LogStreamWorker::new(consumer, ingestor)));
-    tracing::info!("log-stream worker started");
-}
-
-/// DSN stream worker (spec 004 US1): consume `iris.dsn.events`, verify each VERP
-/// return-path, and auto-suppress verified hard bounces. Best-effort: if Redis is
-/// unavailable the control plane still serves. With VERP enabled, a bounce whose
-/// return-path does not verify against the secret is recorded but never suppresses
-/// (SC-002); with VERP disabled, the legacy recipient-embedded decode is used.
-async fn spawn_dsn(
-    cfg: &Config,
-    supervisor: &Supervisor,
-    bounces: Arc<PgBounceRepository>,
-    suppressions: Arc<PgSuppressionRepository>,
-) {
-    let conn = match redis_connect(cfg).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("dsn worker disabled: redis unavailable ({e})");
-            return;
-        }
-    };
-    let consumer_name = if cfg.data.redis.consumer_name.is_empty() {
-        "iris-1".to_string()
-    } else {
-        cfg.data.redis.consumer_name.clone()
-    };
-    let consumer = match Consumer::connect(conn, "iris.dsn.events", "iris", consumer_name).await {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!("dsn worker disabled: consumer group error ({e})");
-            return;
-        }
-    };
-    let mut ingestor = DsnIngestor::new(bounces, suppressions, true);
-    // The VERP authenticator key is operator-set (FR-008): iris reads it from its
-    // own environment to VERIFY incoming bounce return-paths — the same key kumod
-    // reads from `IRIS_VERP_SECRET` to GENERATE them. It is never stored in config
-    // nor rendered into the policy. Absent key with VERP enabled => bounces are
-    // still processed, but the forged-bounce check is off (logged).
-    let verp_secret = std::env::var("IRIS_VERP_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty());
-    if cfg.verp.enabled {
-        match verp_secret {
-            Some(secret) => {
-                ingestor = ingestor.with_verp_secret(secret, usize::from(cfg.verp.hmac_len));
-            }
-            None => tracing::warn!(
-                "verp enabled but IRIS_VERP_SECRET is unset; bounce-authenticator \
-                 verification is disabled (forged bounces will not be rejected)"
-            ),
-        }
-    }
-    supervisor.spawn(Arc::new(DsnWorker::new(consumer, ingestor)));
-    tracing::info!(verp = cfg.verp.enabled, "dsn worker started");
 }
 
 /// Build the secret cipher from the configured hex key, falling back to a fixed

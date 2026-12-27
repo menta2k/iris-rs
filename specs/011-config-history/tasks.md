@@ -1,0 +1,86 @@
+---
+description: "Task list for 011-config-history"
+---
+
+# Tasks: Configuration history, comparison and restore
+
+**Input**: Design documents from `/specs/011-config-history/`
+
+**Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/config-history.md. Independent of specs 009 and 010 except for the migration number.
+
+**Tests**: Required by constitution Principle III. Write them first and see them fail.
+
+**Format**: `[ID] [P?] [Story] Description`. [P] = different files, no unfinished dependency.
+
+## Phase 1: Setup
+
+- [ ] T001 Create `crates/iris-db/migrations/0025_config_history.sql` with the tables, constraints and first version from `data-model.md`, and test it in `crates/iris-db/tests/migrations.rs`
+- [ ] T002 [P] Add `similar` to `Cargo.toml`; add `Revision` and `VersionId` to `crates/iris-core/src/model.rs`
+
+## Phase 2: Foundational
+
+- [ ] T003 [P] Failing test in `crates/iris-db/tests/config_versions.rs`: a snapshot assembled during a concurrent edit is entirely old or entirely new
+- [ ] T004 Assemble in one `REPEATABLE READ` transaction in `crates/iris-policy/src/snapshot.rs` and `crates/iris-db/src/repo/`
+- [ ] T005 Confirm the golden and determinism tests in `crates/iris-policy/tests/` pass unchanged (FR-015)
+
+## Phase 3: User Story 1 - Apply what was reviewed (P1) 🎯 MVP
+
+**Goal**: no unseen change is applied. **Independent test**: quickstart step 1.
+
+- [ ] T006 [P] [US1] Failing tests in `crates/iris-policy/tests/revision.rs`: match applies; mismatch touches neither the MTA nor state; scope-only and owner-only changes are detected; absent revision works as before
+- [ ] T007 [P] [US1] Failing contract tests in `crates/iris-api/tests/contract/config_versions.rs`: 409 `REVISION_CHANGED`, two simultaneous applies, refusal audited
+- [ ] T008 [US1] Compare and use one snapshot, under an advisory lock, in `crates/iris-policy/src/apply.rs` (FR-001, FR-002)
+- [ ] T009 [US1] Return `revision` from preview and accept the body in `crates/iris-api/src/handlers/kumo_config.rs` (FR-013)
+- [ ] T010 [US1] Send the revision and handle the refusal in `frontend/src/pages/operations/KumoConfig.vue`, with tests (FR-003)
+
+**Checkpoint**: MVP, releasable alone. It does not need T001.
+
+## Phase 4: User Story 2 - History and comparison (P1)
+
+**Goal**: answer "what changed?". **Independent test**: quickstart steps 2 and 3.
+
+- [ ] T011 [P] [US2] Failing tests in `crates/iris-db/tests/config_versions.rs`: version saved with state or not at all; no version for an identical revision; pruning keeps the active one; rows cannot be updated
+- [ ] T012 [P] [US2] Failing tests in `crates/iris-policy/tests/diff.rs`: added, removed and changed for every entity; rename; stable order; masked URL credentials; pre-0.4 snapshot; property test that `diff(a, a)` is empty
+- [ ] T013 [US2] Implement `crates/iris-db/src/repo/config_versions.rs` with data-model.md `ConfigVersion.author`, `ConfigVersion.note`, `ConfigVersion.revision`, `ConfigVersion.init_checksum`, `ConfigVersion.snapshot`, `ConfigVersion.content`, `ConfigVersion.policy_format`, `ConfigVersion.epoch`, `ConfigVersion.summary` and `ConfigState.version`, for cluster and standalone (FR-004, FR-005, FR-014)
+- [ ] T014 [US2] Implement `crates/iris-policy/src/diff.rs` (FR-006, FR-010, FR-011)
+- [ ] T015 [US2] Contract tests, then versions, details and diff endpoints in `crates/iris-api/src/handlers/config_versions.rs`; add `changes` to preview (FR-007, FR-012)
+- [ ] T016 [US2] Add `frontend/src/components/ConfigDiff.vue`, `frontend/src/pages/operations/ConfigHistory.vue`, a note field on Apply and changes in the preview, with tests
+
+## Phase 5: User Story 3 - Restore (P2)
+
+**Goal**: safe way back. **Independent test**: quickstart steps 4 to 6.
+
+- [ ] T017 [P] [US3] Failing tests in `crates/iris-policy/tests/restore_plan.rs`: each obstacle in research D5, disabled and removed entries, file-based settings listed as not restorable
+- [ ] T018 [P] [US3] Failing tests in `crates/iris-db/tests/config_restore.rs`: all or nothing; changed revision refused; round trip gives an identical policy for generated configurations (SC-004)
+- [ ] T019 [US3] Implement the plan in `crates/iris-policy/src/restore_plan.rs` (FR-008)
+- [ ] T020 [US3] Implement the restore transaction in `crates/iris-db/src/repo/config_restore.rs`, recording data-model.md `ConfigRestorePending.from_version`, `ConfigRestorePending.revision` and `ConfigRestorePending.restored_by` (FR-009)
+- [ ] T021 [US3] Set data-model.md `ConfigVersion.restored_from` on the next matching apply in `crates/iris-policy/src/apply.rs`
+- [ ] T022 [US3] Contract tests, including missing permissions and not leader, then plan and restore endpoints with audit in `crates/iris-api/src/handlers/config_versions.rs` (FR-012, FR-013)
+- [ ] T023 [US3] Restore dialog with changes, disabled, removed and obstacles in `frontend/src/pages/operations/ConfigHistory.vue`, with tests
+
+## Phase 6: User Story 4 - Effect per node (P3)
+
+**Goal**: know which nodes change. **Independent test**: quickstart step 7.
+
+- [ ] T024 [P] [US4] Failing tests in `crates/iris-policy/tests/node_effect.rs`: one node's listener affects only that node with restart; owner change affects owner and peers
+- [ ] T025 [US4] Move identity building from `crates/iris-workers/src/config_reconcile.rs` to `crates/iris-policy/src/node_identity.rs`; existing reconcile tests pass unchanged
+- [ ] T026 [US4] Add `nodes` to preview and version details, and show them in the frontend
+
+## Phase 7: Polish
+
+- [ ] T027 [P] Secret scan test over stored versions and diffs in `crates/iris-api/tests/contract/config_versions.rs` (SC-005)
+- [ ] T028 [P] Update OpenAPI and `docs/kumomta-config.md`; add the history page to navigation and `frontend/tests/nav.spec.ts`
+- [ ] T029 Check preview time with 500 entries and 10 nodes in an ignored test in `crates/iris-policy/tests/node_effect.rs`
+- [ ] T030 Security review of restore, then run quickstart.md in full and record the results here
+
+## Dependencies
+
+- US1 needs Phase 2. US2 needs US1 and T001. US3 needs US2. US4 needs only US1.
+
+## Parallel examples
+
+- T006 with T007; T011 with T012; T017 with T018. US4 alongside US2.
+
+## Implementation strategy
+
+US1 is small and removes a real risk, so it can ship early. Then US2, US3 and US4.

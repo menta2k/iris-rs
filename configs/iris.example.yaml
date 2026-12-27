@@ -15,7 +15,8 @@ data:
     addr: "localhost:6379"
     password: ""
     db: 0
-    consumer_name: "iris-1"
+    # Must differ between nodes. Default: the node id in cluster mode.
+    # consumer_name: "iris-1"
 
 auth:
   session_ttl: 12h

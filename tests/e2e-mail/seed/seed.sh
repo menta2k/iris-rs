@@ -18,8 +18,8 @@ done
 
 # --- submission listener (so kumod accepts the injector on :2525) ---
 post listeners '{
-  "name":"submission","kind":"smtp","bind":"0.0.0.0","port":2525,
-  "relay_allowlist":["0.0.0.0/0"],"role":"submission","tls_mode":"disabled","enabled":true
+  "name":"submission","kind":"submission","bind":"0.0.0.0","port":2525,
+  "hostname":"localhost","relay_allowlist":["0.0.0.0/0"],"enabled":true
 }' >/dev/null
 echo "listener: submission :2525"
 

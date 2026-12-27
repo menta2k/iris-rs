@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use iris_core::repo::NewAuditEntry;
 use iris_core::{
-    AuditRepository, ConfigStateRepository, DkimRepository, DomainError, DomainResult,
-    InboundRepository, InjectionRepository, OutboundRepository, RenderedPolicy,
-    ResolvedGlobalSettings, TlsPolicyRepository, VerpSettings,
+    is_valid_domain, AuditRepository, ConfigStateRepository, DkimRepository, DomainError,
+    DomainResult, GlobalSettingsRepository, InboundRepository, InjectionRepository,
+    OutboundRepository, RenderedPolicy, ResolvedGlobalSettings, TlsPolicyRepository, VerpSettings,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
@@ -46,6 +46,7 @@ pub struct PolicyService {
     tls: Option<Arc<dyn TlsPolicyRepository>>,
     inbound: Option<Arc<dyn InboundRepository>>,
     injection: Option<Arc<dyn InjectionRepository>>,
+    settings: Option<Arc<dyn GlobalSettingsRepository>>,
     log_hook_url: String,
     rspamd_url: String,
     suppression_redis_url: String,
@@ -86,6 +87,7 @@ impl PolicyService {
             tls: None,
             inbound: None,
             injection: None,
+            settings: None,
             log_hook_url: String::new(),
             rspamd_url: String::new(),
             suppression_redis_url: String::new(),
@@ -216,15 +218,40 @@ impl PolicyService {
         self
     }
 
-    fn global(&self) -> ResolvedGlobalSettings {
-        // US7 resolves bounce_domain from the DB; defaults for now. The log-hook
-        // URL is injected from runtime config at construction.
-        ResolvedGlobalSettings {
+    /// Provide the saved global settings, whose bounce domain replaces the
+    /// configured default one (spec 009 FR-011).
+    #[must_use]
+    pub fn with_global_settings(mut self, settings: Arc<dyn GlobalSettingsRepository>) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// The VERP settings with the saved bounce domain. An empty one keeps the
+    /// configured value, and without VERP nothing is rendered either way.
+    async fn verp(&self) -> DomainResult<VerpSettings> {
+        let mut verp = self.verp.clone();
+        if let (true, Some(settings)) = (verp.enabled, &self.settings) {
+            let saved = settings.get().await?.bounce_domain.trim().to_lowercase();
+            // Earlier versions stored this setting unchecked, and never used it.
+            if is_valid_domain(&saved) {
+                let configured = std::mem::replace(&mut verp.default_bounce_domain, saved);
+                if !configured.is_empty() && configured != verp.default_bounce_domain {
+                    verp.accepted_domains.push(configured);
+                }
+            } else if !saved.is_empty() {
+                tracing::warn!("the saved bounce domain is not a domain name and is ignored");
+            }
+        }
+        Ok(verp)
+    }
+
+    async fn global(&self) -> DomainResult<ResolvedGlobalSettings> {
+        Ok(ResolvedGlobalSettings {
             log_hook_url: self.log_hook_url.clone(),
             rspamd_url: self.rspamd_url.clone(),
             suppression_redis_url: self.suppression_redis_url.clone(),
             suppression_redis_cluster: self.suppression_redis_cluster,
-            verp: self.verp.clone(),
+            verp: self.verp().await?,
             cluster_throttles: self.cluster_throttles,
             pinned_pools: self.pinned_pools.clone(),
             path_tuning: self.path_tuning.clone(),
@@ -232,7 +259,7 @@ impl PolicyService {
             scan_enrichment: self.scan_enrichment.clone(),
             log_transport: self.log_transport.clone(),
             ..ResolvedGlobalSettings::default()
-        }
+        })
     }
 
     /// Assemble the current cluster-shared desired-state snapshot (no node
@@ -245,7 +272,7 @@ impl PolicyService {
             self.tls.as_deref(),
             self.inbound.as_deref(),
             self.injection.as_deref(),
-            self.global(),
+            self.global().await?,
         )
         .await
     }

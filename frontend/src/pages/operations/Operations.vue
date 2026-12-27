@@ -11,6 +11,12 @@ interface GlobalSettings {
   soft_bounce_threshold: number
   fbl_require_verification: boolean
 }
+/** When a saved setting is followed: by itself, or only after Apply config. */
+type Applies = 'live' | 'apply'
+interface SettingsReply {
+  data: GlobalSettings
+  applies: Record<keyof GlobalSettings, Applies>
+}
 interface Monitor {
   enabled: boolean
   notify_email: string
@@ -99,6 +105,9 @@ const settings = reactive<GlobalSettings>({
   soft_bounce_threshold: 5,
   fbl_require_verification: true,
 })
+const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
+/** The bounce domain as stored, to tell whether saving changed it. */
+const savedBounceDomain = ref('')
 const monitor = reactive<Monitor>({ enabled: false, notify_email: '' })
 const queueName = ref('default')
 const diagnoseSender = ref('')
@@ -121,7 +130,7 @@ async function run(fn: () => Promise<string>): Promise<void> {
 
 onMounted(async () => {
   try {
-    settings_assign((await apiFetch<{ data: GlobalSettings }>('/global-settings')).data)
+    assignSettings(await apiFetch<SettingsReply>('/global-settings'))
     const m = (await apiFetch<{ data: Monitor }>('/system-monitor')).data
     monitor.enabled = m.enabled
     monitor.notify_email = m.notify_email
@@ -130,14 +139,26 @@ onMounted(async () => {
   }
   await loadQueues()
 })
-function settings_assign(g: GlobalSettings): void {
-  Object.assign(settings, g)
+function assignSettings(reply: SettingsReply): void {
+  Object.assign(settings, reply.data)
+  applies.value = reply.applies
+  savedBounceDomain.value = reply.data.bounce_domain
+}
+function appliesText(name: keyof GlobalSettings): string {
+  const when = applies.value[name]
+  if (!when) return ''
+  return when === 'apply' ? 'Takes effect after Apply config.' : 'Takes effect within 10 seconds.'
 }
 
 function saveSettings(): Promise<void> {
   return run(async () => {
-    await apiFetch('/global-settings', { method: 'PUT', body: { ...settings } })
-    return 'Global settings saved'
+    const before = savedBounceDomain.value
+    assignSettings(
+      await apiFetch<SettingsReply>('/global-settings', { method: 'PUT', body: { ...settings } }),
+    )
+    return savedBounceDomain.value === before
+      ? 'Global settings saved'
+      : 'Global settings saved. Use Apply config to start using the new bounce domain. Later bounces to the previous one are then refused, unless the configuration file names it.'
   })
 }
 function saveMonitor(): Promise<void> {
@@ -198,11 +219,45 @@ function rblCheck(): Promise<void> {
     <div class="ops">
       <fieldset>
         <legend>Global Settings</legend>
-        <label>Bounce domain <input v-model="settings.bounce_domain" type="text" /></label>
-        <label>Suppression TTL (s) <input v-model.number="settings.suppression_ttl_secs" type="number" /></label>
-        <label>Soft-bounce threshold <input v-model.number="settings.soft_bounce_threshold" type="number" /></label>
-        <label class="check"><input v-model="settings.auto_suppress_hard_bounces" type="checkbox" /> Auto-suppress hard bounces</label>
-        <label class="check"><input v-model="settings.fbl_require_verification" type="checkbox" /> FBL requires verification</label>
+        <div data-setting="bounce_domain">
+          <label>Bounce domain <input v-model="settings.bounce_domain" type="text" /></label>
+          <p class="hint">
+            Used in signed return addresses (VERP), if those are enabled. All mail to this domain is treated as bounces, so use one for nothing else. Empty keeps the domain from
+            the configuration file. {{ appliesText('bounce_domain') }}
+          </p>
+        </div>
+        <div data-setting="suppression_ttl_secs">
+          <label>
+            Suppression duration (seconds)
+            <input v-model.number="settings.suppression_ttl_secs" type="number" min="0" max="315360000" />
+          </label>
+          <p class="hint">
+            For new automatic suppressions; 0 never expires. {{ appliesText('suppression_ttl_secs') }}
+          </p>
+        </div>
+        <div data-setting="soft_bounce_threshold">
+          <label>
+            Soft-bounce threshold
+            <input v-model.number="settings.soft_bounce_threshold" type="number" min="0" max="1000" />
+          </label>
+          <p class="hint">
+            Suppress after this many messages failed for an unclear reason, such as a full mailbox,
+            with no delivery in between; 0 turns this off. {{ appliesText('soft_bounce_threshold') }}
+          </p>
+        </div>
+        <div data-setting="auto_suppress_hard_bounces">
+          <label class="check"><input v-model="settings.auto_suppress_hard_bounces" type="checkbox" /> Auto-suppress hard bounces</label>
+          <p class="hint">
+            When the recipient does not exist or is disabled. {{ appliesText('auto_suppress_hard_bounces') }}
+          </p>
+        </div>
+        <div data-setting="fbl_require_verification">
+          <label class="check"><input v-model="settings.fbl_require_verification" type="checkbox" /> FBL requires verification</label>
+          <p class="hint">
+            Complaints suppress only if they come from a verified feedback loop.
+            {{ appliesText('fbl_require_verification') }}
+          </p>
+        </div>
         <div class="row"><button type="button" @click="saveSettings">Save settings</button></div>
       </fieldset>
 
@@ -299,6 +354,11 @@ function rblCheck(): Promise<void> {
   display: flex !important;
   align-items: center;
   gap: 0.5rem;
+}
+.hint {
+  margin: 0.2rem 0 0.75rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted, #64748b);
 }
 .row {
   display: flex;

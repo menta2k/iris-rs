@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use iris_core::entity::{GlobalSettings, MonitorSettings};
-use iris_core::{DomainError, Permission};
+use iris_core::{is_valid_domain, DomainError, Permission};
 use iris_mta::MtaCommand;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -28,8 +28,15 @@ pub async fn dashboard_summary(
     u: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::DashboardRead)?;
-    let summary = s.services()?.dashboard.summary().await?;
-    Ok(Json(json!({ "data": summary })))
+    let svc = s.services()?;
+    let summary = svc.dashboard.summary().await?;
+    Ok(Json(json!({ "data": {
+        "total_messages": summary.total_messages,
+        "bounces": summary.bounces,
+        "suppressions": summary.suppressions,
+        "probes": summary.probes,
+        "workers_healthy": super::workers::healthy(svc).await?,
+    } })))
 }
 
 /// Rich aggregate statistics for the dashboard charts (delivery rates, per-VMTA
@@ -88,14 +95,38 @@ pub async fn restart_service(
 
 // ---- Global settings ----
 
+#[utoipa::path(get, path = "/api/v1/global-settings", responses(
+    (status = 200, description = "The settings, and in `applies` whether a change is `live` \
+        (within 10 seconds) or needs Apply config (`apply`)"),
+    (status = 403, description = "`settings:read` is missing"),
+))]
 pub async fn get_global_settings(
     State(s): State<AppState>,
     u: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsRead)?;
     let g = s.services()?.global_settings.get().await?;
-    Ok(Json(json!({ "data": g })))
+    Ok(Json(settings_json(&g)))
 }
+
+/// The settings, and for each whether a change is `live` (followed by every node
+/// within 10 seconds) or needs Apply config.
+fn settings_json(g: &GlobalSettings) -> Value {
+    json!({
+        "data": g,
+        "applies": {
+            "bounce_domain": "apply",
+            "suppression_ttl_secs": "live",
+            "auto_suppress_hard_bounces": "live",
+            "soft_bounce_threshold": "live",
+            "fbl_require_verification": "live",
+        },
+    })
+}
+
+/// Ten years. Longer than that is meant to be 0, which never expires.
+const MAX_SUPPRESSION_TTL_SECS: i64 = 315_360_000;
+const MAX_SOFT_BOUNCE_THRESHOLD: i32 = 1_000;
 
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
@@ -106,24 +137,66 @@ pub struct SettingsBody {
     pub fbl_require_verification: bool,
 }
 
+impl SettingsBody {
+    fn validated(self) -> Result<GlobalSettings, DomainError> {
+        let bounce_domain = self.bounce_domain.trim().trim_end_matches('.');
+        if !bounce_domain.is_empty() && !is_valid_domain(bounce_domain) {
+            return Err(DomainError::validation(
+                "bounce_domain must be empty or a valid domain",
+            ));
+        }
+        if !(0..=MAX_SUPPRESSION_TTL_SECS).contains(&self.suppression_ttl_secs) {
+            return Err(DomainError::validation(format!(
+                "suppression_ttl_secs must be 0 (never expires) to {MAX_SUPPRESSION_TTL_SECS}"
+            )));
+        }
+        if !(0..=MAX_SOFT_BOUNCE_THRESHOLD).contains(&self.soft_bounce_threshold) {
+            return Err(DomainError::validation(format!(
+                "soft_bounce_threshold must be 0 (off) to {MAX_SOFT_BOUNCE_THRESHOLD}"
+            )));
+        }
+        Ok(GlobalSettings {
+            bounce_domain: bounce_domain.to_lowercase(),
+            suppression_ttl_secs: self.suppression_ttl_secs,
+            auto_suppress_hard_bounces: self.auto_suppress_hard_bounces,
+            soft_bounce_threshold: self.soft_bounce_threshold,
+            fbl_require_verification: self.fbl_require_verification,
+        })
+    }
+}
+
+#[utoipa::path(put, path = "/api/v1/global-settings", request_body(
+    content = Object, content_type = "application/json", description = "All settings, as in `data` of GET",
+), responses(
+    (status = 200, description = "The stored settings, as for GET"),
+    (status = 400, description = "A value is outside its limits"),
+    (status = 403, description = "`settings:write` is missing"),
+))]
 pub async fn update_global_settings(
     State(s): State<AppState>,
     u: AuthUser,
     Json(b): Json<SettingsBody>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
-    let g = s
-        .services()?
-        .global_settings
-        .update(GlobalSettings {
-            bounce_domain: b.bounce_domain,
-            suppression_ttl_secs: b.suppression_ttl_secs,
-            auto_suppress_hard_bounces: b.auto_suppress_hard_bounces,
-            soft_bounce_threshold: b.soft_bounce_threshold,
-            fbl_require_verification: b.fbl_require_verification,
-        })
-        .await?;
-    Ok(Json(json!({ "data": g })))
+    let svc = s.services()?;
+    let wanted = b.validated()?;
+    let old = svc.global_settings.get().await?;
+    let new = svc.global_settings.update(wanted).await?;
+    crate::audit::record(
+        svc.audit.as_ref(),
+        iris_core::repo::NewAuditEntry {
+            actor_user_id: Uuid::parse_str(&u.0.sub).ok(),
+            actor_email: Some(u.0.email.clone()),
+            action: "global_settings.update".into(),
+            target_type: Some("global_settings".into()),
+            target_id: None,
+            success: true,
+            detail: json!({ "old": old, "new": new }),
+            request_id: None,
+        },
+    )
+    .await;
+    Ok(Json(settings_json(&new)))
 }
 
 // ---- Subject classifications ----

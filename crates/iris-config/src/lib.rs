@@ -170,6 +170,7 @@ impl VerpConfig {
                     bounce_domain: m.bounce_domain.to_lowercase(),
                 })
                 .collect(),
+            accepted_domains: Vec::new(),
             hmac_len: self.hmac_len,
         }
     }
@@ -213,6 +214,8 @@ pub struct RedisConfig {
     pub addr: String,
     pub password: String,
     pub db: i64,
+    /// This node's name in the stream consumer group. Empty: the node id in
+    /// cluster mode, else `iris-1`.
     pub consumer_name: String,
     /// When true, treat `addr` as a comma-separated list of seed `host:port`
     /// nodes and connect in Redis/Valkey Cluster mode. Defaults to false
@@ -491,7 +494,7 @@ impl Default for RedisConfig {
             addr: "localhost:6379".into(),
             password: String::new(),
             db: 0,
-            consumer_name: "iris-1".into(),
+            consumer_name: String::new(),
             cluster: false,
         }
     }

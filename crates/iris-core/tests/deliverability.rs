@@ -2,8 +2,8 @@
 //! 004 US1 unit tests: VERP return-path HMAC authenticator (encode/verify).
 
 use iris_core::{
-    classification_suppresses, classify_bounce, decode_verp, encode_verp_return_path, parse_arf,
-    parse_dmarc_xml, verify_verp_return_path, VERP_DEFAULT_HMAC_LEN,
+    bounce_fault, classify_bounce, decode_verp, dsn_failure_text, encode_verp_return_path,
+    parse_arf, parse_dmarc_xml, verify_verp_return_path, BounceFault, VERP_DEFAULT_HMAC_LEN,
 };
 
 const SECRET: &[u8] = b"test-verp-secret-value";
@@ -106,8 +106,71 @@ fn classifies_common_bounces() {
         classify_bounce("451 4.7.1 greylisted, try again"),
         "Transient"
     );
-    assert!(classification_suppresses("BadMailbox"));
-    assert!(!classification_suppresses("Transient"));
+}
+
+/// Spec 009 FR-018: only the recipient's own fault suppresses at once.
+#[test]
+fn bounce_fault_is_decided_by_real_provider_responses() {
+    use BounceFault::{Recipient, Sender, Unclear};
+    let cases = [
+        // Gmail
+        ("550 5.1.1 The email account that you tried to reach does not exist. Please try double-checking the recipient's email address for typos or unnecessary spaces. For more information, go to https://support.google.com/mail/?p=NoSuchUser", Recipient),
+        ("550 5.2.1 The email account that you tried to reach is disabled. https://support.google.com/mail/?p=DisabledUser", Recipient),
+        ("552 5.2.2 The email account that you tried to reach is over quota and inactive.", Unclear),
+        ("550 5.7.1 [192.0.2.1] Our system has detected that this message is likely unsolicited mail.", Sender),
+        ("550 5.7.26 This mail has been blocked because the sender is unauthenticated.", Sender),
+        // Microsoft
+        ("550 5.5.0 Requested action not taken: mailbox unavailable (S2017062302).", Recipient),
+        ("550 5.1.10 RESOLVER.ADR.RecipientNotFound; Recipient x@contoso.com not found by SMTP address lookup", Recipient),
+        ("550 5.7.1 Unfortunately, messages from [192.0.2.1] weren't sent. Please contact your Internet service provider since part of their network is on our block list (S3140).", Sender),
+        ("550 5.7.606 Access denied, banned sending IP [192.0.2.1]", Sender),
+        ("550 5.4.1 Recipient address rejected: Access denied. AS(201806281)", Unclear),
+        // Yahoo
+        ("554 delivery error: dd This user doesn't have a yahoo.com account (nobody@yahoo.com) [0]", Recipient),
+        ("553 5.7.1 [BL21] Connections will not be accepted from 192.0.2.1, because the ip is in Spamhaus's list", Sender),
+        // Postfix and Exim
+        ("550 5.1.1 <nobody@example.com>: Recipient address rejected: User unknown in local recipient table", Recipient),
+        ("550 5.1.2 Bad destination system address", Recipient),
+        ("550 5.4.4 Host or domain name not found. Name service error for name=nope.example type=MX: Host not found", Recipient),
+        ("554 5.7.1 Service unavailable; Client host [192.0.2.1] blocked using zen.spamhaus.org", Sender),
+        ("550 No such user here", Recipient),
+        ("550 5.1.8 <me@mine.example>: Sender address rejected: Domain not found", Sender),
+        ("554 5.6.0 Message contains invalid header", Unclear),
+        ("550 administrative prohibition", Unclear),
+        ("", Unclear),
+        // About our sending host or domain, although the words look familiar.
+        (
+            "550 Reverse DNS for 203.0.113.5 does not exist",
+            Unclear,
+        ),
+        ("553 sender domain does not exist", Unclear),
+        ("550 Sender address rejected: Domain not found", Unclear),
+        // A blocklist phrase wins over a recipient code.
+        ("550 5.1.1 rejected, listed on a blocklist", Sender),
+        // No code, and the phrases disagree.
+        ("550 no such user, or your message was blocked as spam", Unclear),
+        // Addresses must not be read as reasons, nor IPs as status codes.
+        ("550 5.1.1 <spam@blocked.example>: user unknown", Recipient),
+        ("550 5.1.1.7 refused", Unclear),
+        // Codes glued to the reply code, and temporary codes that became final.
+        ("550-5.1.1 The account does not exist", Recipient),
+        ("451 4.7.1 greylisted, try again", Sender),
+        ("451 4.1.1 mailbox temporarily unavailable", Unclear),
+    ];
+    for (text, want) in cases {
+        assert_eq!(bounce_fault(text), want, "{text}");
+    }
+}
+
+#[test]
+fn dsn_failure_text_reads_only_the_status_fields() {
+    let raw = "Subject: Undeliverable\r\n\r\nYour message with version 5.1.1 of the user unknown report was spam.\r\n\r\n\
+               Final-Recipient: rfc822; full@example.com\r\nStatus: 5.2.2\r\n\
+               Diagnostic-Code: smtp; 552 5.2.2 The mailbox\r\n is over quota\r\nLast-Attempt-Date: today\r\n";
+    let text = dsn_failure_text(raw);
+    assert_eq!(text, "5.2.2 smtp; 552 5.2.2 The mailbox is over quota");
+    assert_eq!(bounce_fault(&text), BounceFault::Unclear);
+    assert_eq!(dsn_failure_text("no status here, 5.1.1 user unknown"), "");
 }
 
 #[test]
@@ -153,4 +216,12 @@ fn parses_dmarc_aggregate_report() {
     assert_eq!(rec.count, 7);
     assert_eq!(rec.dkim_result.as_deref(), Some("pass"));
     assert_eq!(rec.spf_result.as_deref(), Some("fail"));
+}
+
+/// Anyone can send to the bounce domain, with any address.
+#[test]
+fn a_return_path_with_multibyte_characters_is_refused() {
+    let path = format!("b+{}é.x@bounce.example.com", "a".repeat(15));
+    let refused = iris_core::verify_verp_return_path(&path, b"secret", 16);
+    assert_eq!(refused, None);
 }

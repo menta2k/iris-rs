@@ -22,13 +22,35 @@ fn response_text(v: &Value) -> Option<String> {
             let r = &v["response"];
             let code = r.get("code").and_then(Value::as_i64);
             let content = r.get("content").and_then(Value::as_str).unwrap_or("");
-            Some(match code {
-                Some(c) => format!("{c} {content}").trim().to_string(),
-                None => content.to_string(),
-            })
+            // KumoMTA moves the enhanced code out of `content` into its own field.
+            let enhanced = enhanced_code(&r["enhanced_code"]).filter(|e| !content.starts_with(e));
+            let parts = [
+                code.map(|c| c.to_string()),
+                enhanced,
+                Some(content.to_string()),
+            ];
+            Some(
+                parts
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| !p.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
         }
         _ => None,
     }
+}
+
+/// `{ class, subject, detail }` as `5.1.1`.
+fn enhanced_code(v: &Value) -> Option<String> {
+    let part = |key: &str| v.get(key).and_then(Value::as_u64);
+    Some(format!(
+        "{}.{}.{}",
+        part("class")?,
+        part("subject")?,
+        part("detail")?
+    ))
 }
 
 /// Parse a timestamp given as RFC3339 string or a unix-seconds number.
@@ -103,8 +125,20 @@ fn parse_at(v: &Value, key: &str) -> Option<DateTime<Utc>> {
     }
 }
 
-/// Whether a record is a permanent (hard) bounce that should trigger
-/// auto-suppression. KumoMTA uses `Bounce` for permanent and `TransientFailure`
+/// Whether a message was given up after its time in the queue ran out.
+#[must_use]
+pub fn is_expiration(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("expiration")
+}
+
+/// Whether a record is a successful delivery.
+#[must_use]
+pub fn is_delivery(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("delivery")
+}
+
+/// Whether a record is a permanent failure. Whether it also suppresses depends
+/// on its cause, see [`crate::bounce_fault()`]. KumoMTA uses `Bounce` for permanent and `TransientFailure`
 /// for temporary failures.
 #[must_use]
 pub fn is_hard_bounce(kind: &str) -> bool {

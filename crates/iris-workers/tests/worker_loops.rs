@@ -22,7 +22,7 @@ use iris_redis::{connect, Consumer, StreamProducer};
 use iris_testkit::{test_redis_url, unique};
 use iris_workers::{
     DmarcIngestor, DmarcWorker, RspamdIngestor, RspamdWorker, ServiceControlWorker,
-    ServiceController, Worker,
+    ServiceController, Worker, WorkerContext,
 };
 use serde_json::{json, Value};
 
@@ -36,7 +36,7 @@ where
     W: Worker + Send + 'static,
     F: Fn() -> bool,
 {
-    let handle = tokio::spawn(async move { worker.run().await });
+    let handle = tokio::spawn(async move { worker.run(&WorkerContext::detached()).await });
     for _ in 0..60 {
         if ready() {
             break;

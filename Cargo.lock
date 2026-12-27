@@ -1826,6 +1826,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "futures",
  "iris-auth",
  "iris-cluster",
  "iris-core",
@@ -1905,6 +1906,7 @@ name = "iris-redis"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "futures",
  "iris-core",
  "iris-testkit",
@@ -1957,6 +1959,7 @@ dependencies = [
 name = "iris-testkit"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "iris-core",
  "iris-db",
  "sqlx",
@@ -1976,14 +1979,17 @@ dependencies = [
  "iris-acme",
  "iris-cluster",
  "iris-core",
+ "iris-db",
  "iris-monitoring",
  "iris-mta",
  "iris-policy",
  "iris-redis",
  "iris-secrets",
  "iris-testkit",
+ "rand 0.8.8",
  "redis",
  "serde_json",
+ "sqlx",
  "tokio",
  "tracing",
  "uuid",

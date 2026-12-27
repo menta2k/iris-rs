@@ -19,7 +19,15 @@ pub async fn health() -> &'static str {
 
 /// The generated OpenAPI document.
 #[derive(Debug, OpenApi)]
-#[openapi(info(title = "iris-rs Admin API", version = "0.1.0"), paths(health))]
+#[openapi(
+    info(title = "iris-rs Admin API", version = "0.1.0"),
+    paths(
+        health,
+        crate::handlers::workers::list,
+        crate::handlers::operations::get_global_settings,
+        crate::handlers::operations::update_global_settings,
+    )
+)]
 pub struct ApiDoc;
 
 /// Serve the OpenAPI document as JSON.

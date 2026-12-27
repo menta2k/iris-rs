@@ -88,6 +88,16 @@ export interface ResourceSpec {
     path: string
     permission: string
   }
+  /** Optional button on each row: POST to `<path>/<id>/<suffix>`. */
+  rowAction?: {
+    label: string
+    suffix: string
+    permission: string
+    /** Boolean column that says the action is already done. */
+    doneKey: string
+    /** Question to confirm first. */
+    confirm: string
+  }
 }
 
 export const RESOURCES: Record<string, ResourceSpec> = {
@@ -393,7 +403,8 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   },
   feedbackLoops: {
     title: 'Feedback Loops',
-    description: 'FBL endpoints and domains, with verification status.',
+    description:
+      'FBL endpoints and domains, with verification status. While Global settings require verification, only complaints from verified loops suppress an address.',
     path: '/feedback-loops',
     columns: ['domain', 'endpoint', 'require_verification', 'verified'],
     fields: [
@@ -402,6 +413,13 @@ export const RESOURCES: Record<string, ResourceSpec> = {
       { key: 'require_verification', label: 'Require verification', type: 'checkbox' },
     ],
     writePermission: 'suppression:write',
+    rowAction: {
+      label: 'Verify',
+      suffix: 'verify',
+      permission: 'suppression:write',
+      doneKey: 'verified',
+      confirm: 'Mark this loop as verified? Its complaints will then suppress addresses.',
+    },
   },
   bounceRules: {
     title: 'Bounce Rules',
