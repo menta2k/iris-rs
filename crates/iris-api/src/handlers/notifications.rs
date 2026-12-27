@@ -52,6 +52,15 @@ pub struct ChannelBody {
     pub secret: Option<String>,
 }
 
+impl std::fmt::Debug for ChannelBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelBody")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
+}
+
 async fn secret(svc: &Services, id: Uuid) -> DomainResult<Option<String>> {
     let encrypted = svc.notifications.secret_enc(id).await?;
     encrypted
@@ -66,6 +75,18 @@ fn redirects_password(old: &NotificationChannel, new: &NewNotificationChannel) -
             && SERVER_SETTINGS
                 .iter()
                 .any(|s| old.config.get(s) != new.config.get(s)))
+}
+
+/// Where a channel sends to, without what could be secret.
+fn server(c: &NotificationChannel) -> String {
+    if c.kind == "email" {
+        let host = c.config["smtp_host"].as_str().unwrap_or_default();
+        return format!("{} through {host}", c.target);
+    }
+    reqwest::Url::parse(&c.target).map_or_else(
+        |_| "webhook".into(),
+        |url| url.origin().ascii_serialization(),
+    )
 }
 
 /// Validate what was sent, with the stored secret of `current` if there is no new one.
@@ -118,7 +139,13 @@ async fn channel(
 ))]
 pub async fn list(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsRead)?;
-    let items = s.services()?.notifications.list().await?;
+    let mut items = s.services()?.notifications.list().await?;
+    // The path of a webhook is often all that is needed to post there.
+    if u.require(Permission::SettingsWrite).is_err() {
+        for c in items.iter_mut().filter(|c| c.kind == "webhook") {
+            c.target = format!("{}/…", server(c));
+        }
+    }
     Ok(Json(json!({ "data": items })))
 }
 
@@ -137,7 +164,7 @@ pub async fn create(
     let svc = s.services()?;
     let new = channel(svc, b, None).await?;
     let created = svc.notifications.create(&new).await?;
-    let detail = json!({ "name": created.name, "kind": created.kind });
+    let detail = json!({ "name": created.name, "kind": created.kind, "to": server(&created) });
     let target = (TARGET, created.id.to_string());
     record_action(svc, &u, "notification_channel.create", target, true, detail).await;
     Ok((StatusCode::CREATED, Json(json!({ "data": created }))))
@@ -162,6 +189,7 @@ pub async fn update(
     let saved = svc.notifications.update(current.id, &change).await?;
     let detail = json!({
         "name": saved.name, "kind": saved.kind, "enabled": saved.enabled,
+        "to": server(&saved),
         "secret_changed": change.secret_enc.is_some(),
     });
     record_action(

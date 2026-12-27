@@ -37,6 +37,12 @@ pub struct ProbeServices {
     pub simulated: bool,
 }
 
+impl std::fmt::Debug for ProbeServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProbeServices").finish_non_exhaustive()
+    }
+}
+
 /// Moves probes along, once a minute.
 pub struct ProbeJob {
     services: ProbeServices,

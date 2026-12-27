@@ -98,6 +98,32 @@ rspamd:
   add_headers: false         # stamp X-Spam-Score / X-Rspamd-Action / X-Spam* headers
   result_stream: ""          # Redis stream for per-scan result rows, e.g. "iris.rspamd.results"
 
+# How POST /inject hands messages to KumoMTA (spec 010). Empty: over SMTP to the
+# first enabled submission listener of this node, on 127.0.0.1.
+injection:
+  smtp_addr: ""              # "kumod:587" if KumoMTA runs in another container;
+                             # IRIS_INJECTION_SMTP_ADDR
+  smtp_auth: false           # sign in there with the injection credential
+  tls_insecure: false        # accept any certificate there (trusted network only)
+
+# See docs/configuration.md. "auto" works if what is needed is set up, "disabled"
+# turns it off, "simulated" only pretends and says so. With kumomta.stub everything
+# that is "auto" is simulated.
+integrations:
+  mailbox: auto              # inbox accounts and probes
+  certificates: auto         # Let's Encrypt or another ACME authority
+  notifications: auto        # email and webhooks
+  ca_file: ""                # PEM with authorities to trust as well
+  probe_sender: ""           # empty = probe@ the first DKIM domain
+  certificate_dir: "/opt/kumomta/etc/tls"   # must exist for both Iris and KumoMTA
+  acme_dns_servers: []       # empty = ask the authoritative servers of the domain
+  blocklists:
+    - "zen.spamhaus.org"
+    - "bl.spamcop.net"
+    - "b.barracudacentral.org"
+  webhook_allow_http: false
+  webhook_allow_private: false   # allow webhooks into private networks
+
 log:
   level: "info"
 

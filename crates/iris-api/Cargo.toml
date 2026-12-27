@@ -41,6 +41,7 @@ uuid = { workspace = true }
 rust-embed = { workspace = true, optional = true }
 
 [dev-dependencies]
+tracing-subscriber = { workspace = true }
 iris-notify = { workspace = true }
 tokio = { workspace = true }
 chrono = { workspace = true }

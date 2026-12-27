@@ -298,6 +298,14 @@ fn the_listener_of_this_node_is_chosen() {
     assert_eq!(port(&all, Some("n1")), Some(3), "its own first");
     assert_eq!(port(&all, Some("n3")), Some(1), "then by name");
     assert_eq!(port(&all, None), Some(1), "single node");
+    all[0].require_auth = true;
+    assert_eq!(port(&all, Some("n1")), Some(2), "one with a password first");
+    all[2].port = 2;
+    let target = choose_listener(&all, Some("n1")).unwrap();
+    assert!(
+        !target.authenticate,
+        "its own replaces the one on the same port"
+    );
     all.retain(|l| l.name == "a");
     all[0].require_auth = true;
     let target = choose_listener(&all, None).unwrap();

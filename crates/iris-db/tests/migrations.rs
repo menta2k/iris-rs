@@ -275,3 +275,33 @@ async fn migration_0024_on_a_populated_database() {
             .unwrap();
     assert!(!confirmed, "existing data is not deleted unasked");
 }
+
+/// Spec 010 (0025): any old data that a policy could delete needs a confirmation.
+#[tokio::test]
+async fn migration_0025_asks_again_if_there_is_other_data() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let db = TestDb::new().await;
+    let again = format!(
+        "DROP FUNCTION mail_record_is_new(text, timestamptz); {}",
+        include_str!("../migrations/0025_retention.sql")
+    );
+    for (sql, expected) in [
+        ("SELECT 1", true),
+        (
+            "INSERT INTO audit_entries (action, success) VALUES ('x', true)",
+            false,
+        ),
+    ] {
+        sqlx::raw_sql(sql).execute(db.pool()).await.unwrap();
+        sqlx::raw_sql(&again).execute(db.pool()).await.unwrap();
+        let confirmed: bool =
+            sqlx::query_scalar("SELECT confirmed_at IS NOT NULL FROM retention_state")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(confirmed, expected);
+    }
+}

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use iris_core::repo::{DkimRepository, NewDkimDomain, NewMonitoringAccount};
+use iris_core::repo::{NewDkimDomain, NewMonitoringAccount};
 use iris_core::{DomainError, DomainResult, MonitoringProbe, MonitoringRepository};
 use iris_db::{PgDkimRepository, PgMonitoringRepository};
 use iris_monitoring::{Arrival, MailboxCredentials, MailboxFetcher, StubFetcher};

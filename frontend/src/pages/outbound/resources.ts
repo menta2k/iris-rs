@@ -679,7 +679,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         required: true,
         options: [
           { label: 'mail_records — delivery log', value: 'mail_records' },
-          { label: 'audit_entries — audit log', value: 'audit_entries' },
+          { label: 'audit_entries — audit log (at least 90 days)', value: 'audit_entries' },
           { label: 'worker_error_logs — worker errors', value: 'worker_error_logs' },
           { label: 'rspamd_filter_results — rspamd scores', value: 'rspamd_filter_results' },
         ],

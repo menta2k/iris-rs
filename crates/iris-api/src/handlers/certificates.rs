@@ -214,6 +214,15 @@ pub struct DnsProviderBody {
     pub api_token: String,
 }
 
+impl std::fmt::Debug for DnsProviderBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DnsProviderBody")
+            .field("name", &self.name)
+            .field("driver", &self.driver)
+            .finish_non_exhaustive()
+    }
+}
+
 #[utoipa::path(post, path = "/api/v1/dns-providers", request_body = DnsProviderBody, responses(
     (status = 201, description = "Created"),
     (status = 400, description = "Invalid name, driver or token"),

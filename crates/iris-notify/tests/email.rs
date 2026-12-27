@@ -92,6 +92,14 @@ async fn returns_what_the_server_says() {
 }
 
 #[tokio::test]
+async fn link_local_addresses_are_refused() {
+    let mut config = plain(25);
+    config["smtp_host"] = json!("169.254.169.254");
+    let e = quick().send(&to(config), &test()).await.unwrap_err();
+    assert!(e.message.contains("link-local"), "{e}");
+}
+
+#[tokio::test]
 async fn does_not_wait_for_ever() {
     let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = silent.local_addr().unwrap().port();

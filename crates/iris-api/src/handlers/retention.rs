@@ -88,12 +88,14 @@ pub async fn run(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, 
     // A first run can take long. It goes on if the client does not wait for it.
     let task = tokio::spawn(async move {
         let svc = s.services()?;
-        let results = svc.retention.run().await?;
-        let success = results.iter().all(|r| r.error.is_none());
-        let detail = json!({ "tables": results });
+        let outcome = svc.retention.run().await;
+        let (success, detail) = match &outcome {
+            Ok(r) => (r.iter().all(|r| r.error.is_none()), json!({ "tables": r })),
+            Err(e) => (false, json!({ "error": e.message })),
+        };
         let target = (TARGET, "all".to_string());
         record_action(svc, &u, "retention.run", target, success, detail).await;
-        Ok::<_, ApiError>(results)
+        Ok::<_, ApiError>(outcome?)
     });
     let results = task
         .await

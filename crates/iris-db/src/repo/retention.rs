@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use iris_core::entity::RetentionPolicy;
 use iris_core::{
     check_retention, DomainError, DomainResult, RetentionRepository, RetentionResult,
-    RetentionState, RETENTION_TABLES,
+    RetentionState, MIN_AUDIT_DAYS, RETENTION_TABLES,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
@@ -103,7 +103,13 @@ async fn apply(
 ) -> sqlx::Result<()> {
     let before = size(conn, table).await?;
     if p.drop_after_days > 0 {
-        result.dropped = drop_old(conn, table, p.drop_after_days).await?;
+        // Old versions accepted less.
+        let least = if table == "audit_entries" {
+            MIN_AUDIT_DAYS
+        } else {
+            1
+        };
+        result.dropped = drop_old(conn, table, p.drop_after_days.max(least)).await?;
     }
     if p.compress_after_days > 0 {
         compress_old(conn, table, p.compress_after_days, &mut result.compressed).await?;

@@ -75,6 +75,9 @@ impl AcmeClient {
         let failed = |e| DomainError::validation(format!("extra authorities: {e}"));
         let mut builder = reqwest::Client::builder()
             .user_agent("iris")
+            // The authority's answers name further URLs.
+            .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT);
         if let Some(pem) = extra_ca {
             for ca in reqwest::Certificate::from_pem_bundle(pem).map_err(failed)? {
@@ -94,6 +97,7 @@ impl AcmeClient {
     async fn validate(
         &self,
         order: &mut Order,
+        domain: &str,
         dns: &dyn DnsProvider,
         created: &mut Vec<TxtRecord>,
     ) -> DomainResult<()> {
@@ -103,7 +107,17 @@ impl AcmeClient {
             if authorization.status == AuthorizationStatus::Valid {
                 continue;
             }
-            let name = format!("_acme-challenge.{}", authorization.identifier());
+            // Otherwise it could have records created in other zones.
+            if !authorization
+                .identifier()
+                .to_string()
+                .eq_ignore_ascii_case(domain)
+            {
+                return Err(DomainError::upstream(
+                    "the authority asked to validate another domain",
+                ));
+            }
+            let name = format!("_acme-challenge.{domain}");
             let mut challenge = authorization
                 .challenge(ChallengeType::Dns01)
                 .ok_or_else(|| DomainError::upstream("the authority offers no DNS validation"))?;
@@ -180,7 +194,7 @@ impl CertificateAuthority for AcmeClient {
             .map_err(refused)?;
 
         let mut created = Vec::new();
-        let validated = self.validate(&mut order, dns, &mut created).await;
+        let validated = self.validate(&mut order, domain, dns, &mut created).await;
         for record in created {
             if let Err(e) = dns.remove_txt(&record).await {
                 tracing::warn!(domain, "cannot remove a validation record: {}", e.message);

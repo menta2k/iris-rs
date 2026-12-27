@@ -85,9 +85,9 @@ description: "Task list for 010-live-integrations"
 
 ## Phase 8: Polish
 
-- [ ] T039 [P] Audit entries for every new action, with a test in `crates/iris-api/tests/contract/integrations.rs` that no secret appears in audit, logs or responses (FR-017, SC-005); confirm the golden tests in `crates/iris-policy/tests/` are unchanged (FR-018)
-- [ ] T040 [P] Update OpenAPI, `docs/configuration.md` and add `docs/certificates.md`; release note for `/inject` and `/service-control`
-- [ ] T041 Security review of injection, webhooks, key handling and retention SQL
+- [X] T039 [P] Audit entries for every new action, with a test in `crates/iris-api/tests/contract/integrations.rs` that no secret appears in audit, logs or responses (FR-017, SC-005); confirm the golden tests in `crates/iris-policy/tests/` are unchanged (FR-018)
+- [X] T040 [P] Update OpenAPI, `docs/configuration.md` and add `docs/certificates.md`; release note for `/inject` and `/service-control`
+- [X] T041 Security review of injection, webhooks, key handling and retention SQL
 - [ ] T042 Run quickstart.md in full, including Let's Encrypt staging, and record the results here
 
 ## Dependencies

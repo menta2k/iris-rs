@@ -66,7 +66,7 @@ pub use repo::{
 };
 pub use retention::{
     check_retention, RetentionRepository, RetentionResult, RetentionState, MAX_RETENTION_DAYS,
-    RETENTION_TABLES,
+    MIN_AUDIT_DAYS, RETENTION_TABLES,
 };
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,

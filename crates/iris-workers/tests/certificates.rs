@@ -218,10 +218,10 @@ async fn every_node_gets_the_files() {
     s.sql("UPDATE acme_certificates SET next_attempt_at = now()")
         .await;
     s.job(false).tick().await.unwrap();
-    for i in 0..2 {
+    for (i, dir) in dirs.iter().enumerate() {
         assert_eq!(node(i).sync().await.unwrap(), 1);
         assert_eq!(read(i), ("CERT 1\n".into(), "KEY 1\n".into()));
-        let files = std::fs::read_dir(dirs[i].path().join(DOMAIN)).unwrap();
+        let files = std::fs::read_dir(dir.path().join(DOMAIN)).unwrap();
         assert_eq!(files.count(), 2, "no temporary files");
     }
 

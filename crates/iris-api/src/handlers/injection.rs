@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::handlers::integrations::mark_simulated;
@@ -43,6 +44,8 @@ pub async fn list_credentials(
     ))
 }
 
+const TARGET: &str = "injection_credential";
+
 #[derive(Debug, Deserialize)]
 pub struct CredentialBody {
     pub name: String,
@@ -72,6 +75,9 @@ pub async fn create_credential(
             max_recipients: b.max_recipients,
         })
         .await?;
+    let detail = json!({ "username": c.username, "max_recipients": c.max_recipients });
+    let target = (TARGET, c.id.to_string());
+    record_action(svc, &u, "injection_credential.create", target, true, detail).await;
     Ok((StatusCode::CREATED, Json(json!({ "data": cred_json(&c) }))))
 }
 
@@ -90,6 +96,8 @@ pub async fn set_password(
     let svc = s.services()?;
     let enc = svc.auth.cipher().encrypt_str(&b.password)?;
     svc.injection.set_password(id(&pid)?, &enc).await?;
+    let action = "injection_credential.set_password";
+    record_action(svc, &u, action, (TARGET, pid), true, json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -105,11 +113,11 @@ pub async fn set_enabled(
     Json(b): Json<EnabledBody>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::InjectionWrite)?;
-    let c = s
-        .services()?
-        .injection
-        .set_enabled(id(&pid)?, b.enabled)
-        .await?;
+    let svc = s.services()?;
+    let c = svc.injection.set_enabled(id(&pid)?, b.enabled).await?;
+    let detail = json!({ "enabled": b.enabled });
+    let action = "injection_credential.set_enabled";
+    record_action(svc, &u, action, (TARGET, pid), true, detail).await;
     Ok(Json(json!({ "data": cred_json(&c) })))
 }
 
@@ -119,7 +127,10 @@ pub async fn delete_credential(
     Path(pid): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::InjectionWrite)?;
-    s.services()?.injection.delete(id(&pid)?).await?;
+    let svc = s.services()?;
+    svc.injection.delete(id(&pid)?).await?;
+    let action = "injection_credential.delete";
+    record_action(svc, &u, action, (TARGET, pid), true, json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -222,7 +233,9 @@ pub async fn inject(
     Json(b): Json<InjectBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let svc = s.services()?;
-    let credential = authenticate(svc, &b).await?;
+    let credential = authenticate(svc, &b).await.inspect_err(|e| {
+        tracing::warn!(username = ?b.username, "injection refused: {}", e.message);
+    })?;
     let submission = submission(b, &credential)?;
     let receipt = svc.submitter.submit(&submission).await?;
     tracing::info!(

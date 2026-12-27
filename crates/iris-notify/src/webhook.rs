@@ -29,7 +29,7 @@ pub(crate) fn check(notifier: &LiveNotifier, to: &Destination) -> DomainResult<(
         return Err(invalid("target must not contain a user name or password"));
     }
     if let Some(ip) = literal(&url) {
-        permitted(notifier, ip)?;
+        address::permitted(ip, notifier.allow_private)?;
     }
     let secret = to.secret.clone().unwrap_or_default();
     if secret.chars().count() < MIN_SECRET_CHARS {
@@ -43,38 +43,6 @@ pub(crate) fn check(notifier: &LiveNotifier, to: &Destination) -> DomainResult<(
 /// The address, if the URL has one instead of a name.
 fn literal(url: &Url) -> Option<IpAddr> {
     url.host_str()?.trim_matches(['[', ']']).parse().ok()
-}
-
-fn permitted(notifier: &LiveNotifier, ip: IpAddr) -> DomainResult<()> {
-    match address::refusal(ip, notifier.allow_private) {
-        None => Ok(()),
-        Some(reason) => Err(DomainError::validation(format!(
-            "webhooks to {ip} are refused, because it {reason}"
-        ))),
-    }
-}
-
-/// The addresses of the host, all of which have to be permitted.
-async fn resolve(notifier: &LiveNotifier, url: &Url) -> DomainResult<Vec<SocketAddr>> {
-    let port = url.port_or_known_default().unwrap_or(443);
-    if let Some(ip) = literal(url) {
-        permitted(notifier, ip)?;
-        return Ok(vec![SocketAddr::new(ip, port)]);
-    }
-    let host = url.host_str().unwrap_or_default();
-    let unknown = |e: String| DomainError::upstream(format!("cannot resolve {host}: {e}"));
-    let found = tokio::time::timeout(notifier.timeout, tokio::net::lookup_host((host, port)))
-        .await
-        .map_err(|_| unknown("no answer in time".into()))?
-        .map_err(|e| unknown(e.to_string()))?;
-    let addresses: Vec<_> = found.collect();
-    for a in &addresses {
-        permitted(notifier, a.ip())?;
-    }
-    if addresses.is_empty() {
-        return Err(unknown("it has no address".into()));
-    }
-    Ok(addresses)
 }
 
 fn client(notifier: &LiveNotifier, url: &Url, addresses: &[SocketAddr]) -> DomainResult<Client> {
@@ -128,7 +96,9 @@ pub(crate) async fn send(
     notification: &Notification,
 ) -> DomainResult<String> {
     let (url, secret) = check(notifier, to)?;
-    let addresses = resolve(notifier, &url).await?;
+    let host = url.host_str().unwrap_or_default();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let addresses = address::resolve(host, port, notifier.allow_private, notifier.timeout).await?;
     let now = chrono::Utc::now();
     let body = json!({
         "id": uuid::Uuid::new_v4(), "event": notification.event,

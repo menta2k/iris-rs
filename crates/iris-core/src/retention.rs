@@ -19,6 +19,9 @@ pub const RETENTION_TABLES: [&str; 4] = [
 /// About 100 years.
 pub const MAX_RETENTION_DAYS: i32 = 36_500;
 
+/// The audit log is kept at least this long, so that nobody can remove their traces.
+pub const MIN_AUDIT_DAYS: i32 = 90;
+
 /// Refuse a policy that cannot be carried out.
 ///
 /// # Errors
@@ -33,6 +36,11 @@ pub fn check_retention(table: &str, compress_days: i32, drop_days: i32) -> Domai
     if !(1..=MAX_RETENTION_DAYS).contains(&drop_days) {
         return Err(DomainError::validation(format!(
             "drop_after_days must be 1 to {MAX_RETENTION_DAYS}"
+        )));
+    }
+    if table == "audit_entries" && drop_days < MIN_AUDIT_DAYS {
+        return Err(DomainError::validation(format!(
+            "the audit log must be kept for at least {MIN_AUDIT_DAYS} days"
         )));
     }
     if compress_days < 1 || compress_days >= drop_days {
@@ -96,6 +104,7 @@ mod tests {
             ("mail_records", 7, 0),
             ("mail_records", -2, -1),
             ("mail_records", 7, 36_501),
+            ("audit_entries", 7, 89),
         ] {
             assert!(
                 check_retention(table, compress, drop).is_err(),

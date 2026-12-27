@@ -137,6 +137,12 @@ async fn unusable_channels_are_refused() {
     let viewer = h.token_for_role("viewer").await;
     let (status, _) = h.request("POST", CHANNELS, Some(&viewer), Some(good)).await;
     assert_eq!(status, 403);
+    h.exec("UPDATE notification_channels SET target = 'https://a.example/T0/token'")
+        .await;
+    let (_, body) = h.request("GET", CHANNELS, Some(&viewer), None).await;
+    assert_eq!(body["data"][0]["target"], "https://a.example/…");
+    let (_, body) = h.request("GET", CHANNELS, Some(&t), None).await;
+    assert_eq!(body["data"][0]["target"], "https://a.example/T0/token");
 }
 
 #[tokio::test]

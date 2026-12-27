@@ -122,14 +122,24 @@ impl std::fmt::Debug for Destination {
 }
 
 /// The submission listener to use on `node_id`: its own before one for all nodes,
-/// because it wins if both use the same port; then the first by name.
+/// which it replaces if both use the same port. One that asks for a password comes
+/// first, because allowed From domains only apply there; then the first by name.
 #[must_use]
 pub fn choose_listener(listeners: &[Listener], node_id: Option<&str>) -> Option<Target> {
+    let own_ports: Vec<_> = listeners
+        .iter()
+        .filter(|l| l.enabled && node_id.is_some() && l.node_id.as_deref() == node_id)
+        .map(|l| l.port)
+        .collect();
     let chosen = listeners
         .iter()
         .filter(|l| l.enabled && l.kind == "submission")
         .filter(|l| node_id.is_none() || l.node_id.is_none() || l.node_id.as_deref() == node_id)
-        .min_by_key(|l| (node_id.is_some() && l.node_id.is_none(), l.name.as_str()))?;
+        .filter(|l| l.node_id.is_some() || !own_ports.contains(&l.port))
+        .min_by_key(|l| {
+            let shared = node_id.is_some() && l.node_id.is_none();
+            (!l.require_auth, shared, l.name.as_str())
+        })?;
     let host = match chosen.bind.trim_matches(['[', ']']) {
         "" | "0.0.0.0" => "127.0.0.1",
         "::" => "::1",

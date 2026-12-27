@@ -1,7 +1,42 @@
-//! Which addresses a webhook may reach. Without this, whoever may configure a
-//! webhook could make Iris talk to services that only Iris can reach.
+//! Which addresses a notification may reach. Without this, whoever may configure
+//! one could make Iris talk to services that only Iris can reach.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
+
+use iris_core::{DomainError, DomainResult};
+
+pub(crate) fn permitted(ip: IpAddr, allow_private: bool) -> DomainResult<()> {
+    match refusal(ip, allow_private) {
+        None => Ok(()),
+        Some(reason) => Err(DomainError::validation(format!(
+            "sending to {ip} is refused, because it {reason}"
+        ))),
+    }
+}
+
+/// The addresses of `host`, a name or an address, all of which have to be permitted.
+pub(crate) async fn resolve(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+    timeout: Duration,
+) -> DomainResult<Vec<SocketAddr>> {
+    let host = host.trim_matches(['[', ']']);
+    let unknown = |e: String| DomainError::upstream(format!("cannot resolve {host}: {e}"));
+    let found = tokio::time::timeout(timeout, tokio::net::lookup_host((host, port)))
+        .await
+        .map_err(|_| unknown("no answer in time".into()))?
+        .map_err(|e| unknown(e.to_string()))?;
+    let addresses: Vec<_> = found.collect();
+    for a in &addresses {
+        permitted(a.ip(), allow_private)?;
+    }
+    if addresses.is_empty() {
+        return Err(unknown("it has no address".into()));
+    }
+    Ok(addresses)
+}
 
 /// Why webhooks to `ip` are refused, if they are.
 pub(crate) fn refusal(ip: IpAddr, allow_private: bool) -> Option<&'static str> {
@@ -24,8 +59,8 @@ fn plain(ip: IpAddr) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(a, b, c, d))
     };
     match s {
-        // NAT64 and 6to4.
-        [0x64, 0xff9b, 0, 0, 0, 0, high, low] => embedded(high, low),
+        // NAT64, also with a local prefix, and 6to4.
+        [0x64, 0xff9b, 0 | 1, _, _, _, high, low] => embedded(high, low),
         [0x2002, high, low, ..] => embedded(high, low),
         _ => ip,
     }
@@ -52,7 +87,7 @@ fn v6_refusal(ip: Ipv6Addr, allow_private: bool) -> Option<&'static str> {
     if ip.is_unspecified() || ip.is_multicast() {
         return Some("is not a host");
     }
-    let internal = ip.is_loopback() || first & 0xfe00 == 0xfc00;
+    let internal = ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfec0;
     (internal && !allow_private).then_some("is private")
 }
 
@@ -77,6 +112,8 @@ mod tests {
             "::ffff:127.0.0.1",
             "64:ff9b::a00:1",
             "2002:7f00:1::",
+            "fec0::1",
+            "64:ff9b:1::a00:1",
         ];
         for ip in internal {
             assert!(refused(ip, false), "{ip}");

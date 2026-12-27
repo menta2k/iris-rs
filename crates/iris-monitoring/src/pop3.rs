@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iris_core::{DomainError, DomainResult};
 use rustls::ClientConfig;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
@@ -12,6 +12,10 @@ use crate::{tls, Arrival, MailboxCredentials, Placement};
 
 /// How many of the newest messages are looked at.
 const NEWEST: u32 = 200;
+
+/// Limits what a faulty server can make Iris keep in memory.
+const MAX_LINE_BYTES: u64 = 1 << 20;
+const MAX_TEXT_BYTES: usize = 10 << 20;
 
 fn failed(e: impl std::fmt::Display) -> DomainError {
     DomainError::upstream(format!("POP3: {e}"))
@@ -54,9 +58,13 @@ impl Connection {
     async fn line(&mut self) -> DomainResult<String> {
         // Servers send any character set.
         let mut line = Vec::new();
-        let read = self.stream.read_until(b'\n', &mut line).await;
+        let mut limited = (&mut self.stream).take(MAX_LINE_BYTES);
+        let read = limited.read_until(b'\n', &mut line).await;
         if read.map_err(failed)? == 0 {
             return Err(failed("the server closed the connection"));
+        }
+        if !line.ends_with(b"\n") {
+            return Err(failed("incomplete or too long line"));
         }
         let text = String::from_utf8_lossy(&line);
         Ok(text.trim_end_matches(['\r', '\n']).to_string())
@@ -92,6 +100,9 @@ impl Connection {
             // The server doubles a leading dot.
             text.push_str(line.strip_prefix('.').unwrap_or(&line));
             text.push('\n');
+            if text.len() > MAX_TEXT_BYTES {
+                return Err(failed("the message is too large"));
+            }
         }
     }
 

@@ -8,7 +8,7 @@ use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
 use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::Deserialize;
 
-use crate::LiveNotifier;
+use crate::{address as network, LiveNotifier};
 
 /// How the connection to the mail server is protected.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -97,8 +97,17 @@ pub(crate) async fn send(
         .body(notification.text.clone())
         .map_err(|e| DomainError::internal(format!("message: {e}")))?;
 
+    // Relays in private networks are usual. Connect to the address that was checked.
+    let host = config.smtp_host.trim();
+    let addresses = network::resolve(host, config.smtp_port, true, notifier.timeout).await?;
+    // IPv4 first: it is the one that works nearly everywhere.
+    let server = addresses
+        .iter()
+        .find(|a| a.is_ipv4())
+        .unwrap_or(&addresses[0]);
+
     let mut transport =
-        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(config.smtp_host.trim())
+        AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(server.ip().to_string())
             .port(config.smtp_port)
             .tls(tls(notifier, &config)?)
             .timeout(Some(notifier.timeout));

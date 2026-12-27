@@ -10,3 +10,10 @@ BEGIN
         WHERE kumo_id = event_id
           AND occurred_at BETWEEN at - interval '1 day' AND at + interval '1 day');
 END $$;
+
+-- 0024 looked at mail records only. Other old data needs the confirmation too.
+UPDATE retention_state SET confirmed_at = NULL
+WHERE last_run_at IS NULL AND (
+    EXISTS (SELECT 1 FROM audit_entries)
+    OR EXISTS (SELECT 1 FROM worker_error_logs)
+    OR EXISTS (SELECT 1 FROM rspamd_filter_results));
