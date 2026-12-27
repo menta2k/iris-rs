@@ -11,6 +11,7 @@ iris-core = { workspace = true }
 iris-redis = { workspace = true }
 iris-secrets = { workspace = true }
 iris-monitoring = { workspace = true }
+iris-acme = { workspace = true }
 iris-mta = { workspace = true }
 iris-cluster = { workspace = true }
 iris-policy = { workspace = true }
@@ -32,4 +33,5 @@ tokio = { workspace = true, features = ["test-util"] }
 serde_json = { workspace = true }
 base64 = "0.22"
 iris-testkit = { workspace = true }
+tempfile = "3"
 redis = { workspace = true }

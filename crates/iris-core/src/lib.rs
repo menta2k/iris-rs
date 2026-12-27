@@ -22,8 +22,8 @@ pub mod worker_status;
 
 pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
 pub use certificate::{
-    AcmeAccount, Certificate, CertificateRepository, ClaimRule, DnsProviderRecord,
-    StoredCertificate, MAX_CERTIFICATE_ERROR_CHARS,
+    certificate_paths, AcmeAccount, Certificate, CertificateRepository, ClaimRule,
+    DnsProviderRecord, StoredCertificate, MAX_CERTIFICATE_ERROR_CHARS,
 };
 pub use deliverability::{
     classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,

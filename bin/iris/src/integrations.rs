@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use anyhow::Context;
+use iris_acme::{AcmeClient, Cloudflare, Propagation};
 use iris_config::Config;
 use iris_core::repo::OutboundRepository;
 use iris_core::{IntegrationMode, IntegrationStatus};
 use iris_monitoring::{MailboxFetcher, ProtocolFetcher, StubFetcher};
 use iris_mta::{Destination, SmtpSubmitter, StubSubmitter, Submitter, Target};
+use iris_workers::DnsProviders;
 
 /// How injected messages and probes reach the mail server.
 pub fn submitter(cfg: &Config, listeners: Arc<dyn OutboundRepository>) -> Arc<dyn Submitter> {
@@ -65,6 +67,22 @@ pub fn mailboxes(cfg: &Config) -> anyhow::Result<Arc<dyn MailboxFetcher>> {
     } else {
         Ok(Arc::new(StubFetcher::new()))
     }
+}
+
+/// The client for the certificate authority.
+pub fn authority(cfg: &Config) -> anyhow::Result<AcmeClient> {
+    let propagation = Propagation {
+        servers: cfg.integrations.dns_servers().map_err(anyhow::Error::msg)?,
+        ..Propagation::default()
+    };
+    Ok(AcmeClient::new(extra_ca(cfg)?.as_deref(), propagation)?)
+}
+
+/// Connects to the DNS provider that validates a certificate. Cloudflare is the
+/// only driver.
+pub fn dns_providers(cfg: &Config) -> DnsProviders {
+    let url = cfg.integrations.cloudflare_api_url.clone();
+    Arc::new(move |token| Ok(Box::new(Cloudflare::new(&url, token)?)))
 }
 
 /// Say at startup what is real, so that a simulation is never a surprise.

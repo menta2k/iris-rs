@@ -56,6 +56,9 @@ pub struct Services {
     pub submitter: Arc<dyn iris_mta::Submitter>,
     pub blocklists: Arc<crate::Blocklists>,
     pub integrations: IntegrationSettings,
+    /// Where the nodes keep certificates.
+    pub certificate_dir: std::path::PathBuf,
+    pub cloudflare_api_url: String,
     // US8 injection
     pub injection: Arc<dyn InjectionRepository>,
     // 002-cluster-ha: leadership view (config-apply gate + cluster health).

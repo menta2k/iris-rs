@@ -1,5 +1,6 @@
 //! Certificates, the ACME account and DNS providers (spec 010 D6).
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -11,6 +12,13 @@ use crate::DomainResult;
 
 /// Longest stored error text.
 pub const MAX_CERTIFICATE_ERROR_CHARS: usize = 500;
+
+/// Where the chain and the key of a domain are on every node.
+#[must_use]
+pub fn certificate_paths(dir: &Path, domain: &str) -> (PathBuf, PathBuf) {
+    let dir = dir.join(domain);
+    (dir.join("fullchain.pem"), dir.join("key.pem"))
+}
 
 /// A certificate without its secret parts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

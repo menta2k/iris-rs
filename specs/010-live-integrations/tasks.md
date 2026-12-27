@@ -56,15 +56,15 @@ description: "Task list for 010-live-integrations"
 
 **Goal**: issued, installed, renewed. **Independent test**: quickstart steps 6 and 7.
 
-- [ ] T023 [P] [US3] Failing tests in `crates/iris-acme/tests/pebble.rs`: issue, renew, DNS timeout, authority error, resume after restart
-- [ ] T024 [P] [US3] Failing tests in `crates/iris-workers/tests/acme.rs`: retry times, old certificate kept on failure, one node only
-- [ ] T025 [US3] Verify with a real kumod that a reload serves a replaced certificate file; record the result in `research.md` D6 before T029
-- [ ] T026 [US3] Failing tests in `crates/iris-acme/tests/cloudflare.rs` (zone choice, refused token, rate limit, record removed after failure, token never in errors), then `DnsProvider` and the Cloudflare driver in `crates/iris-acme/src/{dns,cloudflare}.rs`
-- [ ] T027 [US3] Implement the ACME manager in `crates/iris-acme/src/live.rs` with data-model.md `AcmeAccount.directory_url` and `AcmeAccount.credentials_enc` (FR-010)
-- [ ] T028 [US3] Store data-model.md `AcmeCertificate.status`, `AcmeCertificate.cert_pem`, `AcmeCertificate.key_pem`, `AcmeCertificate.last_error`, `AcmeCertificate.attempts`, `AcmeCertificate.next_attempt_at`, `AcmeCertificate.fingerprint` and `AcmeCertificate.dns_provider_id` in `crates/iris-db/src/repo/acme.rs`; process pending and due rows in `crates/iris-workers/src/acme.rs` (FR-012, FR-013)
-- [ ] T029 [US3] Install files per node and reload in `crates/iris-workers/src/cert_files.rs`, with tests for permissions, atomic replace and a node that was offline (FR-011, FR-012)
-- [ ] T030 [US3] Contract tests, then certificate, account and DNS provider endpoints in `crates/iris-api/src/handlers/certificates.rs`, validating data-model.md `DnsProvider.name` and `DnsProvider.driver` and encrypting `DnsProvider.config_enc`
-- [ ] T031 [US3] Certificates page `frontend/src/pages/operations/Certificates.vue`: account, Cloudflare token with a test button, status, error, file paths to copy into a listener; with tests
+- [X] T023 [P] [US3] Failing tests in `crates/iris-acme/tests/pebble.rs`: issue, renew, DNS timeout, authority error, resume after restart
+- [X] T024 [P] [US3] Failing tests in `crates/iris-workers/tests/acme.rs`: retry times, old certificate kept on failure, one node only
+- [X] T025 [US3] Verify with a real kumod that a reload serves a replaced certificate file; record the result in `research.md` D6 before T029
+- [X] T026 [US3] Failing tests in `crates/iris-acme/tests/cloudflare.rs` (zone choice, refused token, rate limit, record removed after failure, token never in errors), then `DnsProvider` and the Cloudflare driver in `crates/iris-acme/src/{dns,cloudflare}.rs`
+- [X] T027 [US3] Implement the ACME manager in `crates/iris-acme/src/live.rs` with data-model.md `AcmeAccount.directory_url` and `AcmeAccount.credentials_enc` (FR-010)
+- [X] T028 [US3] Store data-model.md `AcmeCertificate.status`, `AcmeCertificate.cert_pem`, `AcmeCertificate.key_pem`, `AcmeCertificate.last_error`, `AcmeCertificate.attempts`, `AcmeCertificate.next_attempt_at`, `AcmeCertificate.fingerprint` and `AcmeCertificate.dns_provider_id` in `crates/iris-db/src/repo/acme.rs`; process pending and due rows in `crates/iris-workers/src/acme.rs` (FR-012, FR-013)
+- [X] T029 [US3] Install files per node and reload in `crates/iris-workers/src/cert_files.rs`, with tests for permissions, atomic replace and a node that was offline (FR-011, FR-012)
+- [X] T030 [US3] Contract tests, then certificate, account and DNS provider endpoints in `crates/iris-api/src/handlers/certificates.rs`, validating data-model.md `DnsProvider.name` and `DnsProvider.driver` and encrypting `DnsProvider.config_enc`
+- [X] T031 [US3] Certificates page `frontend/src/pages/operations/Certificates.vue`: account, Cloudflare token with a test button, status, error, file paths to copy into a listener; with tests
 
 ## Phase 6: User Story 4 - Notifications (P3)
 

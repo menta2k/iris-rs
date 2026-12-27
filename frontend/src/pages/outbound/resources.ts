@@ -666,15 +666,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     ],
     writePermission: 'settings:write',
   },
-  certificates: {
-    title: 'TLS Certificates (ACME)',
-    description: "Let's Encrypt certificates — issue, renew and track expiry per domain.",
-    path: '/acme/certificates',
-    integration: 'certificates',
-    columns: ['domain', 'status', 'expires_at'],
-    fields: [{ key: 'domain', label: 'Domain', type: 'text' }],
-    writePermission: 'settings:write',
-  },
   retention: {
     title: 'Retention Policies',
     description: 'Per-table TimescaleDB compression and drop policies for observability data.',

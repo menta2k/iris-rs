@@ -332,6 +332,7 @@ async fn main() -> anyhow::Result<()> {
 
     // API.
     let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
+    let certificates = Arc::new(PgCertificateRepository::new(pool.clone()));
     let probe_services = iris_workers::ProbeServices {
         repo: monitoring.clone(),
         fetcher: mailbox_fetcher.clone(),
@@ -368,7 +369,7 @@ async fn main() -> anyhow::Result<()> {
         event_processors,
         retention,
         monitor,
-        certificates: Arc::new(PgCertificateRepository::new(pool.clone())),
+        certificates: certificates.clone(),
         notifications: Arc::new(PgNotificationRepository::new(pool.clone())),
         dashboard,
         mta,
@@ -379,6 +380,8 @@ async fn main() -> anyhow::Result<()> {
             Arc::new(iris_api::SystemDns),
         )),
         integrations: cfg.integration_settings(),
+        certificate_dir: cfg.integrations.certificate_dir.clone(),
+        cloudflare_api_url: cfg.integrations.cloudflare_api_url.clone(),
         injection,
         leadership: leadership.clone(),
         config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
@@ -413,6 +416,13 @@ async fn main() -> anyhow::Result<()> {
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
     }
+    workers::spawn_certificates(
+        &cfg,
+        &supervisor,
+        certificates,
+        || build_cipher(&cfg),
+        leadership.clone(),
+    )?;
     let publisher = status_publisher.clone();
     let publishing = tokio::spawn(async move { publisher.run().await });
 

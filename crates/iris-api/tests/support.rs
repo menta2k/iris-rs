@@ -192,6 +192,8 @@ impl Harness {
                 mail_server_simulated: true,
                 ..Default::default()
             },
+            certificate_dir: "/tls".into(),
+            cloudflare_api_url: "http://127.0.0.1:1".into(),
             injection,
             leadership,
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),

@@ -6,6 +6,8 @@ mod support;
 
 #[path = "contract/auth.rs"]
 mod auth;
+#[path = "contract/certificates.rs"]
+mod certificates;
 #[path = "contract/cluster.rs"]
 mod cluster;
 #[path = "contract/deliverability.rs"]

@@ -3,6 +3,8 @@
 //! growing delay; failures are recorded to a [`WorkerErrorSink`]
 //! (spec FR-045, SC-009). Concrete workers land per user story (US3+).
 
+pub mod cert_files;
+pub mod certificates;
 pub mod config_reconcile;
 pub mod dmarc;
 pub mod dsn;
@@ -19,6 +21,8 @@ pub mod stream_loop;
 pub mod supervisor;
 pub mod suppression_sync;
 
+pub use cert_files::CertificateFiles;
+pub use certificates::{CertificateJob, DnsProviders};
 pub use config_reconcile::{
     ConfigReconciler, DkimMaterializer, InjectionCredentialMaterializer, WebhookSecretMaterializer,
 };

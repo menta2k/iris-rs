@@ -297,6 +297,27 @@ pub fn build_router(state: AppState) -> Router {
             "/acme/certificates/:id",
             axum::routing::delete(handlers::certificates::delete),
         )
+        .route(
+            "/acme/certificates/:id/renew",
+            post(handlers::certificates::renew),
+        )
+        .route(
+            "/acme/account",
+            get(handlers::certificates::account).put(handlers::certificates::save_account),
+        )
+        .route(
+            "/dns-providers",
+            get(handlers::certificates::dns_providers)
+                .post(handlers::certificates::create_dns_provider),
+        )
+        .route(
+            "/dns-providers/:id",
+            axum::routing::delete(handlers::certificates::delete_dns_provider),
+        )
+        .route(
+            "/dns-providers/:id/test",
+            post(handlers::certificates::test_dns_provider),
+        )
         .route("/tools/diagnose", post(handlers::operations::diagnose))
         .route("/tools/rbl-check", post(handlers::rbl::check))
         .route("/integrations", get(handlers::integrations::list))

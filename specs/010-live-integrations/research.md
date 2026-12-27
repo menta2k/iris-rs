@@ -48,9 +48,9 @@ Findings are from the code at `38ba633`.
 
 **Rate limits**: retry after 1h, 6h, then every 24h. The test directory is the default until the operator switches.
 
-**Distribution**: a per-node `cert-files` worker compares fingerprints every 60s, writes changed files with an atomic rename (key 0600, owned like DKIM keys), then reloads KumoMTA. Paths are `/opt/kumomta/etc/tls/<domain>/{fullchain,key}.pem`, which operators enter in the listener. The policy itself does not change.
+**Distribution**: a per-node `cert-files` worker compares fingerprints every 60s, writes changed files with an atomic rename (key 0600, owned like DKIM keys), and leaves the rest to KumoMTA (see below). Paths are `/opt/kumomta/etc/tls/<domain>/{fullchain,key}.pem`, which operators enter in the listener. The policy itself does not change.
 
-**To verify in T025**: that a KumoMTA reload picks up changed certificate files at unchanged paths. If not, the worker needs a restart outside busy hours, which would change this design.
+**Verified in T025** (kumod 2026.12, STARTTLS listener, files replaced by rename): KumoMTA loads a certificate on the first connection and keeps it for 300 seconds. It then reads the files again by itself. A policy change (new config epoch) does not shorten this, and SIGHUP ends the process. So the worker only replaces the files: no reload and no restart. A new certificate is used at once; a renewed one is on every node within about a minute and served at most 5 minutes later, which is harmless with 30 days left.
 
 ## D7. Notifications
 

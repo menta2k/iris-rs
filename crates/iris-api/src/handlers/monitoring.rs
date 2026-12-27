@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::handlers::integrations::{mark_simulated, require_enabled};
@@ -21,6 +22,9 @@ use crate::state::AppState;
 fn id(s: &str) -> Result<Uuid, DomainError> {
     Uuid::parse_str(s).map_err(|_| DomainError::validation("invalid id"))
 }
+
+/// Audit target type.
+const ACCOUNT: &str = "monitoring_account";
 
 fn port(port: i32) -> Result<u16, DomainError> {
     u16::try_from(port)
@@ -85,6 +89,9 @@ pub async fn create_account(
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     u.require(Permission::MonitoringWrite)?;
     port(b.port)?;
+    if !matches!(b.protocol.as_str(), "imap" | "pop3") {
+        return Err(DomainError::validation("protocol must be imap or pop3").into());
+    }
     let svc = s.services()?;
     let password_enc = svc.auth.cipher().encrypt_str(&b.password)?;
     let a = svc
@@ -99,6 +106,9 @@ pub async fn create_account(
             enabled: b.enabled,
         })
         .await?;
+    let detail = json!({ "host": a.host, "username": a.username });
+    let target = (ACCOUNT, a.id.to_string());
+    record_action(svc, &u, "monitoring_account.create", target, true, detail).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "data": account_json(&a) })),
@@ -120,6 +130,8 @@ pub async fn set_password(
     let svc = s.services()?;
     let enc = svc.auth.cipher().encrypt_str(&b.password)?;
     svc.monitoring.set_password(id(&pid)?, &enc).await?;
+    let action = "monitoring_account.set_password";
+    record_action(svc, &u, action, (ACCOUNT, pid), true, json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -129,7 +141,10 @@ pub async fn delete_account(
     Path(pid): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::MonitoringWrite)?;
-    s.services()?.monitoring.delete_account(id(&pid)?).await?;
+    let svc = s.services()?;
+    svc.monitoring.delete_account(id(&pid)?).await?;
+    let action = "monitoring_account.delete";
+    record_action(svc, &u, action, (ACCOUNT, pid), true, json!({})).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -190,6 +205,9 @@ pub async fn send_probe(
     svc.monitoring
         .record_event(probe.id, "queued", json!({ "token": token }))
         .await?;
+    let detail = json!({ "account_id": account_id });
+    let target = ("monitoring_probe", probe.id.to_string());
+    record_action(svc, &u, "monitoring_probe.send", target, true, detail).await;
     Ok((
         StatusCode::CREATED,
         Json(json!({ "data": mark_simulated(probe_json(&probe), simulated) })),
