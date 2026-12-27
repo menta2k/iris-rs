@@ -237,6 +237,7 @@ onMounted(load)
   margin: 0;
 }
 .scroll {
+  position: relative; /* keeps the hidden labels inside */
   overflow-x: auto;
 }
 table {

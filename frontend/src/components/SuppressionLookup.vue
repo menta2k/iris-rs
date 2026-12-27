@@ -49,6 +49,9 @@ defineExpose({ load })
         {{ found.soft_bounces.count }} unclear failures since the last delivery, the last one
         {{ when(found.soft_bounces.last_at) }}.
       </p>
+      <p v-for="r in found.rule_bounces" :key="r.pattern" class="soft">
+        {{ r.count }} of {{ r.limit }} failures for the rule "{{ r.pattern }}", the last one {{ when(r.last_at) }}.
+      </p>
 
       <p v-if="!found.mail_visible" class="soft">
         What receivers answered is shown to users who may read Mail Logs.

@@ -34,7 +34,7 @@ pub use config_reconcile::{
 // The trait moved to iris-core (shared by the reconcile worker and the standalone
 // apply path); keep re-exporting it here for callers that used iris_workers::SecretMaterializer.
 pub use deployment::DeploymentJob;
-pub use dkim_rotation::{old_key_path, KeyFilesJob, RetireKeysJob};
+pub use dkim_rotation::{old_key_users, KeyFilesJob, RetireKeysJob};
 pub use dmarc::{DmarcIngestor, DmarcWorker};
 pub use domain_health::{DomainChecker, DomainHealthJob};
 pub use dsn::{DsnIngestor, DsnOutcome, DsnWorker};

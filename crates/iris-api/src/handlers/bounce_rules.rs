@@ -100,6 +100,7 @@ pub async fn create(
     request_body(content = Object, description = "As for creating; what is left out stays"),
     responses((status = 200, description = "The rule"),
         (status = 404, description = "No such rule"),
+        (status = 409, description = "Somebody has changed it at this moment"),
         (status = 403, description = "`suppression:write` is missing")))]
 pub async fn update(
     State(s): State<AppState>,
@@ -112,10 +113,8 @@ pub async fn update(
     let pid = id(&pid)?;
     let old = svc.bounces.list().await?.into_iter().find(|r| r.id == pid);
     let old = old.ok_or_else(|| DomainError::not_found("bounce rule not found"))?;
-    let rule = svc
-        .bounces
-        .update(pid, b.over(old.settings).checked()?)
-        .await?;
+    let new = b.over(old.settings.clone()).checked()?;
+    let rule = svc.bounces.update(pid, &old.settings, new).await?;
     let detail = json!(rule.settings);
     record_action(svc, &u, "bounce_rule.update", target(&rule), true, detail).await;
     Ok(Json(json!({ "data": rule })))

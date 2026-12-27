@@ -108,8 +108,23 @@ impl BounceRuleRepository for PgBounceRuleRepository {
         Ok(rule(&row))
     }
 
-    async fn update(&self, id: Uuid, new: BounceRuleSettings) -> DomainResult<BounceRule> {
+    async fn update(
+        &self,
+        id: Uuid,
+        old: &BounceRuleSettings,
+        new: BounceRuleSettings,
+    ) -> DomainResult<BounceRule> {
         let mut tx = self.begin().await?;
+        let row = sqlx::query("SELECT * FROM bounce_rules WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_sqlx)?;
+        match row {
+            None => return refuse(tx, not_found()).await,
+            Some(row) if rule(&row).settings != *old => return refuse(tx, changed()).await,
+            Some(_) => {}
+        }
         sqlx::query(
             "DELETE FROM bounce_rule_counters c USING bounce_rules r
              WHERE r.id = $1 AND c.rule_id = r.id AND (r.pattern <> $2 OR r.action <> $3)",
@@ -132,12 +147,9 @@ impl BounceRuleRepository for PgBounceRuleRepository {
         .bind(i64::from(new.min_attempts) as i32)
         .bind(new.suppress_ttl.map(|t| i64::from(t) as i32))
         .bind(new.enabled)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(map_sqlx)?;
-        let Some(row) = row else {
-            return refuse(tx, not_found()).await;
-        };
         tx.commit().await.map_err(map_sqlx)?;
         Ok(rule(&row))
     }

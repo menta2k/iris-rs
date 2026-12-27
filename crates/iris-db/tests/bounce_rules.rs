@@ -73,7 +73,10 @@ async fn rules_keep_their_order_without_gaps() {
         ErrorKind::NotFound
     );
     assert_eq!(
-        repo.update(c.id, rule("x")).await.unwrap_err().kind(),
+        repo.update(c.id, &c.settings, rule("x"))
+            .await
+            .unwrap_err()
+            .kind(),
         ErrorKind::NotFound
     );
 }
@@ -143,10 +146,13 @@ async fn failures_count_until_a_delivery_or_a_changed_rule() {
         note: "new".into(),
         ..rule("full")
     };
-    repo.update(made.id, noted).await.unwrap();
+    let update = |old, new| repo.update(made.id, old, new);
+    update(&made.settings, noted.clone()).await.unwrap();
+    let lost = update(&made.settings, rule("lost")).await.unwrap_err();
+    assert_eq!(lost.kind(), ErrorKind::Conflict, "somebody was faster");
     assert!(f.fail("6").await, "the third");
     assert!(!f.fail("7").await && !f.fail("8").await, "starts over");
-    repo.update(made.id, rule("quota")).await.unwrap();
+    update(&noted, rule("quota")).await.unwrap();
     assert!(!f.fail("9").await);
 
     // Counting for a rule that was deleted meanwhile is no error.

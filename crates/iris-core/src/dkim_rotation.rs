@@ -58,14 +58,13 @@ pub fn dkim_record_value(public_key: &str) -> String {
 /// Selectors become part of a DNS name and of a file name.
 #[must_use]
 pub fn is_valid_selector(selector: &str) -> bool {
-    let label = |l: &str| {
-        !l.is_empty()
-            && !l.starts_with('-')
-            && !l.ends_with('-')
-            && l.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
-    };
-    selector.len() <= 63 && selector.split('.').all(label)
+    // Without dots: `a.b` for `c.test` would have the file of `a` for `b.c.test`.
+    (1..=63).contains(&selector.len())
+        && !selector.starts_with('-')
+        && !selector.ends_with('-')
+        && selector
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
 }
 
 #[async_trait]
@@ -83,6 +82,10 @@ pub trait DkimRotationRepository: Send + Sync {
     async fn switch(&self, domain_id: Uuid, selector: &str, public_key: &str) -> DomainResult<()>;
     /// Delete the old private key.
     async fn retire(&self, domain_id: Uuid) -> DomainResult<()>;
+    /// Nodes seen within a day whose configuration signs with this key.
+    async fn nodes_using(&self, domain: &str, selector: &str) -> DomainResult<Vec<String>>;
+    /// Domain and selector of deleted keys, except those that were made again.
+    async fn deleted_keys(&self) -> DomainResult<Vec<(String, String)>>;
     /// Forget a rotation that is pending or retired.
     async fn remove(&self, domain_id: Uuid) -> DomainResult<()>;
 }
@@ -93,12 +96,12 @@ mod tests {
 
     #[test]
     fn selectors_are_safe_as_dns_and_file_names() {
-        for good in ["default", "s20261227", "k1.mail", "a_b-c"] {
+        for good in ["default", "s20261227", "a_b-c"] {
             assert!(is_valid_selector(good), "{good}");
         }
         let long = "x".repeat(64);
         for bad in [
-            "", ".", "a..b", "../x", "a/b", "a b", "-a", "a\u{0}", "ü", &long,
+            "", ".", "a.b", "../x", "a/b", "a b", "-a", "a\u{0}", "ü", &long,
         ] {
             assert!(!is_valid_selector(bad), "{bad}");
         }

@@ -175,22 +175,17 @@ impl Planner<'_> {
         write
     }
 
+    /// Keys are not restored: an older one may be replaced because it was stolen. The
+    /// current key of the domain signs, and the plan lists the other selector.
     fn dkim(&mut self, version: &ConfigSnapshot) {
         for signer in &version.dkim_signers {
-            let key = self
-                .catalog
-                .dkim
-                .iter()
-                .find(|d| d.domain == signer.domain && d.selector == signer.selector);
+            let key = self.catalog.dkim.iter().find(|d| d.domain == signer.domain);
             match key {
                 Some(d) if d.enabled => {}
                 Some(d) => self.change.dkim.push((d.domain.clone(), true)),
                 None => self.obstacle(
                     "DKIM_KEY_MISSING",
-                    format!(
-                        "the signing key of {} with selector {} no longer exists",
-                        signer.domain, signer.selector
-                    ),
+                    format!("{} has no signing key any more", signer.domain),
                 ),
             }
         }

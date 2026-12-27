@@ -210,7 +210,12 @@ async fn an_own_rule_decides_first() {
         async fn create(&self, _: BounceRuleSettings) -> DomainResult<BounceRule> {
             unreachable!()
         }
-        async fn update(&self, _: uuid::Uuid, _: BounceRuleSettings) -> DomainResult<BounceRule> {
+        async fn update(
+            &self,
+            _: uuid::Uuid,
+            _: &BounceRuleSettings,
+            _: BounceRuleSettings,
+        ) -> DomainResult<BounceRule> {
             unreachable!()
         }
         async fn delete(&self, _: uuid::Uuid) -> DomainResult<()> {

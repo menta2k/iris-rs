@@ -114,14 +114,48 @@ impl DkimRotationRepository for PgDkimRotationRepository {
 
     async fn retire(&self, domain_id: Uuid) -> DomainResult<()> {
         let done = sqlx::query(
-            "UPDATE dkim_rotations SET state = 'retired', private_key = NULL
-             WHERE domain_id = $1 AND state = 'switched'",
+            "WITH retired AS (
+                 UPDATE dkim_rotations SET state = 'retired', private_key = NULL
+                 WHERE domain_id = $1 AND state = 'switched' RETURNING domain_id, old_selector)
+             INSERT INTO dkim_deleted_keys (domain, selector)
+             SELECT d.domain, r.old_selector FROM retired r JOIN dkim_domains d ON d.id = r.domain_id
+             ON CONFLICT (domain, selector) DO UPDATE SET deleted_at = now()",
         )
         .bind(domain_id)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;
         expect_one(done.rows_affected(), "there is no old key to delete")
+    }
+
+    async fn nodes_using(&self, domain: &str, selector: &str) -> DomainResult<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT node_id FROM cluster_nodes
+             WHERE EXISTS (SELECT 1 FROM worker_status w WHERE w.node_id = cluster_nodes.node_id
+                           AND w.heartbeat_at > now() - interval '1 day')
+               AND adopted_snapshot -> 'dkim_signers'
+                   @> jsonb_build_array(jsonb_build_object('domain', $1::text, 'selector', $2::text))
+             ORDER BY node_id",
+        )
+        .bind(domain)
+        .bind(selector)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)
+    }
+
+    async fn deleted_keys(&self) -> DomainResult<Vec<(String, String)>> {
+        sqlx::query_as(
+            "SELECT domain, selector FROM dkim_deleted_keys k
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM dkim_domains d LEFT JOIN dkim_rotations r ON r.domain_id = d.id
+                 WHERE d.domain = k.domain AND (d.selector = k.selector
+                    OR (r.state = 'switched' AND r.old_selector = k.selector)))
+             ORDER BY domain, selector",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)
     }
 
     async fn remove(&self, domain_id: Uuid) -> DomainResult<()> {

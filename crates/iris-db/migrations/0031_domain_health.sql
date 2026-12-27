@@ -31,6 +31,7 @@ CREATE INDEX feedback_rcpt_lower_idx ON feedback_reports (lower(original_rcpt), 
 -- Iris decides by itself.
 DELETE FROM bounce_rules WHERE builtin;
 UPDATE bounce_rules SET action = 'soft' WHERE action = 'retry';
+UPDATE bounce_rules SET classification = left(classification, 200) WHERE length(classification) > 200;
 DELETE FROM bounce_rules
 WHERE action NOT IN ('suppress', 'soft', 'ignore') OR length(pattern) NOT BETWEEN 3 AND 200
    OR min_attempts NOT BETWEEN 1 AND 100 OR suppress_ttl NOT BETWEEN 60 AND 315360000;
@@ -91,4 +92,12 @@ CREATE TABLE dkim_rotations (
     switched_at  timestamptz,
     CHECK (state = 'pending' OR (old_selector IS NOT NULL AND switched_at IS NOT NULL)),
     CHECK (state = 'retired' OR private_key IS NOT NULL)
+);
+
+-- Keys that were deleted. Every node deletes its file, also one that was away meanwhile.
+CREATE TABLE dkim_deleted_keys (
+    domain     text NOT NULL,
+    selector   text NOT NULL,
+    deleted_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (domain, selector)
 );

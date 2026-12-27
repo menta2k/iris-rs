@@ -117,7 +117,7 @@ pub struct LookupQ {
 #[utoipa::path(get, path = "/api/v1/suppressions/lookup",
     params(("address" = String, Query, description = "The whole address")),
     responses((status = 200, description = "`suppressed`; `entries` of all mail classes; \
-            `soft_bounces` since the last delivery; and with `mail:read` the `cause` of the \
+            `soft_bounces` and `rule_bounces` since the last delivery; and with `mail:read` the `cause` of the \
             first entry and the `recent` results of 7 days"),
         (status = 400, description = "No valid address"),
         (status = 403, description = "`suppression:read` is missing")))]
@@ -141,6 +141,7 @@ pub async fn lookup(
         "entries": entries,
         "cause": found.cause,
         "soft_bounces": found.soft_bounces,
+        "rule_bounces": found.rule_bounces,
         "recent": found.recent,
         "mail_visible": with_mail,
     } })))

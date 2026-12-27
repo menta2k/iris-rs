@@ -64,7 +64,7 @@ describe('Domain Health', () => {
     await open()
     expect(wrapper.findAll('h3').map((h) => h.text())).toEqual(['b.test', 'a.test'])
     expect(wrapper.text()).toContain('k1._domainkey.b.test')
-    expect(wrapper.text()).toContain('The DNS did not answer this time')
+    expect(wrapper.text()).toContain('Iris could not tell this time')
     await press('Check now')
     expect(sent()).toEqual(['POST /domains/b.test/check'])
     await press('Key and history')

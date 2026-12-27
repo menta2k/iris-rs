@@ -287,7 +287,13 @@ pub trait BounceRuleRepository: Send + Sync {
     /// Adds it as the last one.
     async fn create(&self, new: BounceRuleSettings) -> DomainResult<BounceRule>;
     /// What a changed pattern or action had counted before starts over.
-    async fn update(&self, id: Uuid, new: BounceRuleSettings) -> DomainResult<BounceRule>;
+    /// Conflict if the rule is not as `old` any more.
+    async fn update(
+        &self,
+        id: Uuid,
+        old: &BounceRuleSettings,
+        new: BounceRuleSettings,
+    ) -> DomainResult<BounceRule>;
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
     /// Conflict unless `ids` are exactly the rules there are.
     async fn reorder(&self, ids: &[Uuid]) -> DomainResult<()>;

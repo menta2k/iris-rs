@@ -10,6 +10,9 @@ use crate::probe::{DnsProbe, ProbeResult};
 
 /// Receivers give up after that many DNS lookups, and the record counts as invalid.
 const MAX_LOOKUPS: usize = 10;
+/// The same for lookups that find nothing.
+const MAX_EMPTY: usize = 2;
+const MAX_MX: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpfVerdict {
@@ -50,6 +53,7 @@ pub struct Evaluator<'a> {
     ips: HashMap<String, ProbeResult<Vec<IpAddr>>>,
     mx: HashMap<String, ProbeResult<Vec<String>>>,
     lookups: usize,
+    empty: usize,
     unsure: Option<String>,
 }
 
@@ -72,12 +76,14 @@ impl<'a> Evaluator<'a> {
             ips: HashMap::new(),
             mx: HashMap::new(),
             lookups: 0,
+            empty: 0,
             unsure: None,
         }
     }
 
     pub async fn verdict(&mut self, domain: &str, ip: IpAddr) -> SpfVerdict {
         self.lookups = 0;
+        self.empty = 0;
         self.unsure = None;
         match (
             self.walk(domain.to_ascii_lowercase(), ip).await,
@@ -178,8 +184,20 @@ impl<'a> Evaluator<'a> {
                 } else {
                     vec![host]
                 };
+                if hosts.len() > MAX_MX {
+                    return Err(SpfVerdict::Invalid(format!(
+                        "\"{mechanism}\" in {domain} has more than {MAX_MX} mail servers"
+                    )));
+                }
+                if hosts.is_empty() {
+                    self.found_nothing()?;
+                }
                 for host in hosts {
-                    for found in self.addresses(&host).await? {
+                    let addresses = self.addresses(&host).await?;
+                    if addresses.is_empty() {
+                        self.found_nothing()?;
+                    }
+                    for found in addresses {
                         let bits = prefix(if found.is_ipv4() { v4 } else { v6 }, found);
                         if in_network(ip, found, bits.ok_or_else(invalid)?) {
                             return Ok(true);
@@ -201,6 +219,16 @@ impl<'a> Evaluator<'a> {
         if self.lookups > MAX_LOOKUPS {
             return Err(SpfVerdict::Invalid(format!(
                 "it needs more than {MAX_LOOKUPS} DNS lookups, so receivers ignore it"
+            )));
+        }
+        Ok(())
+    }
+
+    fn found_nothing(&mut self) -> Result<(), SpfVerdict> {
+        self.empty += 1;
+        if self.empty > MAX_EMPTY {
+            return Err(SpfVerdict::Invalid(format!(
+                "more than {MAX_EMPTY} of its DNS lookups find nothing, so receivers ignore it"
             )));
         }
         Ok(())

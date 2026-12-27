@@ -143,7 +143,7 @@ impl DomainChecker {
             .await
             .map_err(|_| DomainError::dependency("the DNS did not answer in time"))?
             .map_err(|e| DomainError::dependency(format!("the DNS did not answer: {e}")))?;
-        let mut keys = txts.iter().filter(|t| dkim::is_dkim1(t));
+        let mut keys = txts.iter().filter(|t| dkim::is_dkim_record(t));
         let matches =
             |t: &String| dkim::published_key(t).is_some_and(|p| dkim::keys_match(&p, public_key));
         // With a second key there, receivers may take the wrong one.

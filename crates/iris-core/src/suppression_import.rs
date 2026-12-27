@@ -285,7 +285,10 @@ fn guarded(cell: &str) -> String {
 /// Internal; cannot really happen, because nothing is written outside memory.
 pub fn export_lines(entries: &[SuppressionEntry], with_header: bool) -> DomainResult<Vec<u8>> {
     let failed = |e: &dyn std::fmt::Display| DomainError::internal(format!("csv: {e}"));
-    let mut writer = csv::Writer::from_writer(Vec::new());
+    // Quoted, so that `;` starts no new cell where it is the usual separator.
+    let mut writer = csv::WriterBuilder::new()
+        .quote_style(csv::QuoteStyle::Always)
+        .from_writer(Vec::new());
     if with_header {
         writer.write_record(EXPORT_HEADER).map_err(|e| failed(&e))?;
     }
@@ -414,8 +417,14 @@ mod tests {
         ];
         let text = export_lines(&entries, true).unwrap();
         let lines = String::from_utf8(text.clone()).unwrap();
-        assert!(lines.contains("\n'+tag@x.test,,'quoted,"), "{lines}");
-        assert!(lines.contains("\nplain@x.test,,'@SUM(A1),"), "{lines}");
+        assert!(
+            lines.contains("\n\"'+tag@x.test\",\"\",\"'quoted\","),
+            "{lines}"
+        );
+        assert!(
+            lines.contains("\n\"plain@x.test\",\"\",\"'@SUM(A1)\","),
+            "{lines}"
+        );
         let p = parse_import(&text, now()).unwrap();
         // The first is no usable address and has a line break.
         assert_eq!(addresses(&p), ["+tag@x.test", "plain@x.test"]);

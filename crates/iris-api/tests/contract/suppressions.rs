@@ -115,13 +115,13 @@ async fn a_list_is_imported_and_exported() {
     assert_eq!(status, 200);
     assert_eq!(
         lines.next(),
-        Some("address,mailclass,reason,source,expires_at,created_at")
+        Some(r#""address","mailclass","reason","source","expires_at","created_at""#)
     );
     assert!(
         lines
             .next()
             .unwrap()
-            .starts_with("b@x.test,,import,import,,"),
+            .starts_with(r#""b@x.test","","import","import","","#),
         "{csv}"
     );
     assert_eq!(lines.next(), None);

@@ -150,11 +150,21 @@ async fn spf_records_that_receivers_refuse_are_invalid() {
         .txt("typo.test", &["v=spf1 ipv4:192.0.2.1 -all"])
         .txt("bits.test", &["v=spf1 ip4:192.0.2.1/33 -all"])
         .txt("none.test", &["v=spf1 include:missing.test -all"])
+        .txt(
+            "empty.test",
+            &["v=spf1 a:x1.test a:x2.test a:x3.test ip4:192.0.2.1 -all"],
+        )
         .txt("macro.test", &["v=spf1 exists:%{i}.x.test -all"])
         .txt("down.test", &["v=spf1 include:error.test -all"]);
     dns.errors.push("error.test".into());
     let ip = "192.0.2.1".parse().unwrap();
-    for domain in ["loop.test", "typo.test", "bits.test", "none.test"] {
+    for domain in [
+        "loop.test",
+        "typo.test",
+        "bits.test",
+        "none.test",
+        "empty.test",
+    ] {
         let verdict = Evaluator::new(&dns).verdict(domain, ip).await;
         assert!(
             matches!(verdict, SpfVerdict::Invalid(_)),
@@ -184,12 +194,17 @@ async fn dmarc_is_found_and_its_policy_checked() {
             &["v=DMARC1; p=none", "v=DMARC1; p=reject"],
         )
         .txt("_dmarc.empty.test", &["v=DMARC1; rua=mailto:a@b.test"])
+        .txt("_dmarc.mid.org.test", &["v=DMARC1; p=none"])
+        .txt("_dmarc.co.uk", &["v=DMARC1; p=none"])
         .txt("_dmarc.other.test", &["v=spf1 -all"]);
     dns.errors.push("_dmarc.down.test".into());
     for (domain, wanted) in [
         ("good.test", CheckStatus::Pass),
         ("www.news.good.test", CheckStatus::Fail), // sp= counts for subdomains
         ("a.empty.test", CheckStatus::Fail),
+        // Receivers ask for the domain and its organisation, not for what is between.
+        ("a.mid.org.test", CheckStatus::Warn),
+        ("shop.co.uk", CheckStatus::Warn),
         ("two.test", CheckStatus::Fail),
         ("other.test", CheckStatus::Warn),
         ("nothing.test", CheckStatus::Warn),

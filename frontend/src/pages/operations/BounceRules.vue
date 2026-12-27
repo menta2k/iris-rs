@@ -240,6 +240,7 @@ onMounted(load)
 
 <style scoped>
 .scroll {
+  position: relative; /* keeps the hidden labels inside */
   overflow-x: auto;
   margin-bottom: 1.5rem;
 }

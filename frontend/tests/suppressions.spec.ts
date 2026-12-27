@@ -20,7 +20,7 @@ const entry = {
 const lookup = {
   address: 'a@x.test', suppressed: true, entries: [entry],
   cause: { at: '2026-01-01T00:00:00Z', kind: 'Bounce', response: '550 no such user' },
-  soft_bounces: null, recent: [], mail_visible: true,
+  soft_bounces: null, rule_bounces: [{ pattern: 'full', count: 2, limit: 3, last_at: '2026-01-01T00:00:00Z' }], recent: [], mail_visible: true,
 }
 const rule = (id: string, position: number) => ({
   id, position, pattern: `full ${id}`, note: '', action: 'suppress', min_attempts: 3, suppress_ttl: null, enabled: true,

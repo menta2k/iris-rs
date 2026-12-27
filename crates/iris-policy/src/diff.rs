@@ -151,11 +151,11 @@ fn field_changes(old: &Map<String, Value>, new: &Map<String, Value>) -> Vec<Fiel
         .collect()
 }
 
-fn restorable(entity: Entity, change: Change, fields: &[FieldChange]) -> bool {
+fn restorable(entity: Entity, change: Change) -> bool {
     match entity {
         Entity::Global | Entity::SmtpAuthUser => false,
-        // The directory of the key files is set in the environment.
-        Entity::Dkim => change != Change::Changed || fields.iter().any(|f| f.field != "key_path"),
+        // Another selector is another key, and a restore keeps the current one.
+        Entity::Dkim => change != Change::Changed,
         _ => true,
     }
 }
@@ -176,7 +176,7 @@ fn difference(entity: Entity, old: Option<&Entry>, new: Option<&Entry>) -> Optio
         entity,
         name: new.or(old).map(|e| e.name.clone()).unwrap_or_default(),
         change,
-        restorable: restorable(entity, change, &fields),
+        restorable: restorable(entity, change),
         fields,
     })
 }

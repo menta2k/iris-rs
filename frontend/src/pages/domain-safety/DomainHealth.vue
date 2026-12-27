@@ -105,7 +105,7 @@ onMounted(load)
           <span class="status" :class="c.status"><span aria-hidden="true">{{ STATUS[c.status].mark }}</span> {{ c.check.toUpperCase() }}<span class="sr-only">: {{ STATUS[c.status].label }}</span></span>
           <div>
             <p class="detail">{{ c.detail }}</p>
-            <p v-if="c.last_known" class="soft">Before: {{ STATUS[c.last_known].label }}. The DNS did not answer this time.</p>
+            <p v-if="c.last_known" class="soft">Before: {{ STATUS[c.last_known].label }}. Iris could not tell this time.</p>
             <p v-else-if="c.advice" class="soft">{{ c.advice }}</p>
             <p v-if="c.expected" class="soft">TXT <code>{{ c.expected.name }}</code> <code>{{ c.expected.value }}</code></p>
           </div>

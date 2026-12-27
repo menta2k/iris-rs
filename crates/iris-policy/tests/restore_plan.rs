@@ -89,9 +89,8 @@ fn nothing_changes_if_nothing_changed() {
 fn every_obstacle_is_found() {
     type Edit = fn(&mut ConfigCatalog);
     let then = catalog();
-    let edits: [(&str, Edit); 7] = [
+    let edits: [(&str, Edit); 6] = [
         ("DKIM_KEY_MISSING", |c| c.dkim.clear()),
-        ("DKIM_KEY_MISSING", |c| c.dkim[0].selector = "s2".into()),
         ("NODE_MISSING", |c| c.nodes = vec!["n2".into()]),
         ("WEBHOOK_SECRET_MISSING", |c| c.inbound_routes.clear()),
         ("WEBHOOK_SECRET_MISSING", |c| {
@@ -107,6 +106,18 @@ fn every_obstacle_is_found() {
         let codes: Vec<_> = plan.obstacles.iter().map(|o| o.code).collect();
         assert_eq!(codes, [code]);
     }
+}
+
+/// Spec 018: a version from before a key was replaced can be restored, with the new key.
+#[test]
+fn a_replaced_signing_key_stays() {
+    let then = catalog();
+    let mut now = then.clone();
+    now.dkim[0].selector = "s2".into();
+    let (plan, change) = plan(&then, &now);
+    assert!(plan.obstacles.is_empty() && plan.changes.is_empty());
+    assert!(change.dkim.is_empty());
+    assert_eq!(plan.not_restorable.len(), 1);
 }
 
 #[test]

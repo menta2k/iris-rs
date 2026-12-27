@@ -146,11 +146,11 @@ pub async fn check_dkim(
             "DKIM TXT lookup failed (error/timeout); retry or check the resolver.",
         )],
         Ok(txts) => {
-            let dkim_txt = txts.iter().find(|t| dkim::is_dkim1(t));
+            let dkim_txt = txts.iter().find(|t| dkim::is_dkim_record(t));
             match dkim_txt {
                 None => {
                     vec![CheckResult::fail(
-                    DKIM, &label, "dkim_txt", Some("no v=DKIM1 TXT record".into()),
+                    DKIM, &label, "dkim_txt", Some("no DKIM TXT record".into()),
                     "Publish the DKIM TXT record shown on the DKIM Domains page at this selector.",
                 )]
                 }
@@ -159,7 +159,7 @@ pub async fn check_dkim(
                         DKIM,
                         &label,
                         "dkim_txt",
-                        Some("v=DKIM1 present".into()),
+                        Some("DKIM record present".into()),
                     )];
                     match dkim::published_key(txt) {
                         None => out.push(CheckResult::fail(
@@ -302,7 +302,7 @@ pub async fn check_domain_mx(dns: &dyn DnsProbe, domain: &str) -> CheckResult {
     }
 }
 
-/// DMARC of a sending domain, or of a parent domain, which counts for it as well.
+/// DMARC of a sending domain, or else of its organisation, as RFC 7489 looks it up.
 pub async fn check_dmarc(dns: &dyn DnsProbe, domain: &str) -> Vec<CheckResult> {
     let result = |status, detail: String, hint: &str| {
         vec![CheckResult::non_pass(
@@ -314,9 +314,9 @@ pub async fn check_dmarc(dns: &dyn DnsProbe, domain: &str) -> Vec<CheckResult> {
             hint,
         )]
     };
-    let mut at = domain.trim_end_matches('.');
-    // Never a top-level domain.
-    while at.contains('.') {
+    let domain = domain.trim_end_matches('.');
+    let organisation = psl::domain_str(domain).filter(|o| *o != domain);
+    for at in std::iter::once(domain).chain(organisation) {
         let name = format!("_dmarc.{at}");
         let txts = match dns.txt(&name).await {
             Ok(txts) => txts,
@@ -330,7 +330,7 @@ pub async fn check_dmarc(dns: &dyn DnsProbe, domain: &str) -> Vec<CheckResult> {
         match records[..] {
             [] => {}
             [record] => {
-                let inherited = at.len() != domain.trim_end_matches('.').len();
+                let inherited = at != domain;
                 let policy = tag(record, "sp")
                     .filter(|_| inherited)
                     .or_else(|| tag(record, "p"))
@@ -353,7 +353,6 @@ pub async fn check_dmarc(dns: &dyn DnsProbe, domain: &str) -> Vec<CheckResult> {
                 return result(CheckStatus::Fail, detail, hint);
             }
         }
-        at = at.split_once('.').map_or("", |(_, parent)| parent);
     }
     let detail = "no DMARC record".to_string();
     let hint = "Publish a DMARC record; large receivers require one. Start with p=none to only get reports.";

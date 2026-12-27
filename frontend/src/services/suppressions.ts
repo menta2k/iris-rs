@@ -36,6 +36,8 @@ export interface SuppressionLookup {
   entries: Suppression[]
   cause: MailResult | null
   soft_bounces: { count: number; last_at: string } | null
+  /** Counted by own rules. */
+  rule_bounces: { pattern: string; count: number; limit: number; last_at: string }[]
   recent: MailResult[]
   /** False: the user may not see Mail Logs. */
   mail_visible: boolean

@@ -42,8 +42,10 @@ API: `GET /api/v1/domains/health`, `GET /api/v1/domains/{domain}/health/changes`
    exactly the new key.
 4. **Apply the configuration.** From then on mail is signed with the new key.
 5. After 7 days Iris deletes the old private key from the database and from every node. The
-   page then says which record you can remove from the DNS. If the switch was never applied,
-   the old key stays.
+   page then says which record you can remove from the DNS. As long as the switch is not
+   applied, or a node still uses the old configuration, the old key stays.
+
+Restoring an earlier configuration version keeps the current key.
 
 If a key may have been stolen, choose *Delete the old key now* after the apply, and remove
 its record from the DNS at once: as long as it is published, mail signed with the stolen key
@@ -58,4 +60,4 @@ API: `POST` and `DELETE /api/v1/dkim-domains/{id}/rotation`, `POST .../rotation/
 - **Import** takes CSV files up to 20 MB with the columns `address`, `mailclass`, `reason`
   and `expires_at`; only the address is required. Bad lines are reported and skipped.
 - **Bounce rules** decide what a refusal means. The first that matches counts; without a
-  match Iris decides. Try an answer on the page before you rely on a rule.
+  match Iris decides. KumoMTA remembers for up to a minute that an address was allowed. Try an answer on the page before you rely on a rule.

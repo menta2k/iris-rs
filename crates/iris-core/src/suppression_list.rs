@@ -41,6 +41,16 @@ pub struct SoftBounces {
     pub last_at: DateTime<Utc>,
 }
 
+/// Failures that one of the operator's rules counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleBounces {
+    pub pattern: String,
+    pub count: i32,
+    /// Suppresses with so many.
+    pub limit: i32,
+    pub last_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RecentResult {
     pub at: DateTime<Utc>,
@@ -55,6 +65,7 @@ pub struct SuppressionLookup {
     /// Of the first entry.
     pub cause: Option<SuppressionCause>,
     pub soft_bounces: Option<SoftBounces>,
+    pub rule_bounces: Vec<RuleBounces>,
     /// Newest first.
     pub recent: Vec<RecentResult>,
 }

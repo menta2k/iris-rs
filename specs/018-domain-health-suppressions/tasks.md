@@ -36,4 +36,20 @@
 ## Phase 7: Polish
 
 - [X] T014 [P] Docs, OpenAPI, release notes
-- [ ] T015 Speed: 100,000 lines, search in 1 million; live check; full suite; security review; record results
+- [X] T015 Speed: 100,000 lines, search in 1 million; live check; full suite; security review; record results
+
+## Results
+
+- **Tests**: 126 of 126 test programs (802 tests) with PostgreSQL and Redis, none skipped; after the review fixes the one test with the old CSV header was adjusted and its program run again. Frontend: 120 tests, type check, lint.
+- **Speed**: import of 100,000 lines 4.2 s, again 0.3 s. With 1,000,002 entries: list 26-28 ms, search 5-59 ms, lookup 3-4 ms, export 2.2 s.
+- **Live** (KumoMTA 2026.12.14, own DNS server): missing records are failing, not unknown; a key of more than 255 characters is found; mail is signed with the old key until the switch is applied, then with the new one; an unpublished key is refused; the old key and its file go after 7 days; a version from before the replacement can be restored and keeps the new key; an imported address and an own rule take effect. The policy remembers for up to a minute that an address was allowed.
+
+## Review
+
+An independent review found nothing critical. Fixed:
+
+1. (high) No version from before a key replacement could be restored. Now the current key stays, and the plan says so.
+2. (high) nginx refused imports of more than 1 MB.
+3. An old key was removed although a lagging node still signed with it; its file could stay if the finished replacement was hidden.
+4. Exported cells are quoted, so that `;` starts none. DMARC asks the domain and its organisation only (Public Suffix List). SPF: limits for empty lookups and mail servers. DKIM records without `v=` count.
+5. The cause of an extended suppression, counts of own rules in the lookup, two people changing one bounce rule, selectors with dots (two keys could have shared a file), long names of old classifications.

@@ -89,6 +89,7 @@ base64 = "0.22"
 # Deliverability (DKIM / DMARC / DNS)
 hickory-resolver = "0.24"
 flate2 = "1"
+psl = "2"
 csv = "1"
 quick-xml = { version = "0.37", features = ["serialize"] }
 

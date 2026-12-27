@@ -10,7 +10,7 @@ use iris_core::dkim_rotation::{
 use iris_core::entity::DkimDomain;
 use iris_core::{DomainError, DomainResult, ErrorKind, Permission};
 use iris_secrets::generate_dkim_key;
-use iris_workers::old_key_path;
+use iris_workers::old_key_users;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -238,8 +238,12 @@ pub async fn end(
     let current = rotation(svc, &domain).await?;
     if current.state == RotationState::Switched {
         let policy = svc.policy.applied().await?.content;
-        if old_key_path(&current).is_some_and(|path| policy.contains(&path)) {
-            let text = "mail is still signed with the old key; apply the configuration first";
+        let users = old_key_users(svc.dkim_rotations.as_ref(), &current, &policy).await?;
+        if !users.is_empty() {
+            let text = format!(
+                "mail is still signed with the old key by {}; apply the configuration first",
+                users.join(", ")
+            );
             return Err(DomainError::conflict(text).into());
         }
         svc.dkim_rotations.retire(domain.id).await?;

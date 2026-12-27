@@ -7,7 +7,7 @@ use iris_core::entity::SuppressionEntry;
 use iris_core::model::{Page, Pagination};
 use iris_core::suppression_import::ImportRow;
 use iris_core::suppression_list::{
-    ImportCounts, RecentResult, SoftBounces, SuppressionCause, SuppressionLookup,
+    ImportCounts, RecentResult, RuleBounces, SoftBounces, SuppressionCause, SuppressionLookup,
     SUPPRESSION_SOURCE_IMPORT,
 };
 use iris_core::{DomainResult, SuppressionDirectory, SuppressionFilter};
@@ -107,6 +107,15 @@ impl SuppressionDirectory for PgSuppressionRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(map_sqlx)?;
+        let counted = sqlx::query(
+            "SELECT r.pattern, r.min_attempts, c.count, c.last_at
+             FROM bounce_rule_counters c JOIN bounce_rules r ON r.id = c.rule_id
+             WHERE c.address = lower($1) ORDER BY r.position",
+        )
+        .bind(address)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         let (cause, recent) = match entries.first() {
             _ if !with_mail => (None, vec![]),
             Some(entry) => (
@@ -122,6 +131,15 @@ impl SuppressionDirectory for PgSuppressionRepository {
                 count: r.get("count"),
                 last_at: r.get("last_at"),
             }),
+            rule_bounces: counted
+                .iter()
+                .map(|r| RuleBounces {
+                    pattern: r.get("pattern"),
+                    count: r.get("count"),
+                    limit: r.get("min_attempts"),
+                    last_at: r.get("last_at"),
+                })
+                .collect(),
             recent,
         })
     }
@@ -168,7 +186,8 @@ impl SuppressionDirectory for PgSuppressionRepository {
     }
 }
 
-/// The last event before the entry that can have led to it. The limits are values, so that
+/// The last event before the entry that can have led to it, or else the first after it: an
+/// entry that something else made last longer keeps its time. The limits are values, so that
 /// only the days in question are read.
 async fn cause(pool: &PgPool, entry: &SuppressionEntry) -> DomainResult<Option<SuppressionCause>> {
     let sql = match entry.source.as_str() {
@@ -176,21 +195,21 @@ async fn cause(pool: &PgPool, entry: &SuppressionEntry) -> DomainResult<Option<S
             "SELECT occurred_at, type AS kind,
                     coalesce(nullif(response, ''), diagnostic, '') AS response
              FROM mail_records
-             WHERE lower(recipient) = lower($1) AND occurred_at BETWEEN $2 AND $3
+             WHERE lower(recipient) = lower($1) AND occurred_at BETWEEN $2 AND $4
                AND type IN ('Bounce', 'Expiration')
-             ORDER BY occurred_at DESC LIMIT 1"
+             ORDER BY occurred_at > $3, abs(extract(epoch FROM occurred_at - $3)) LIMIT 1"
         }
         "dsn" => {
             "SELECT occurred_at, 'Bounce message' AS kind, coalesce(diagnostic, '') AS response
              FROM dsn_messages
-             WHERE lower(recipient) = lower($1) AND occurred_at BETWEEN $2 AND $3
-             ORDER BY occurred_at DESC LIMIT 1"
+             WHERE lower(recipient) = lower($1) AND occurred_at BETWEEN $2 AND $4
+             ORDER BY occurred_at > $3, abs(extract(epoch FROM occurred_at - $3)) LIMIT 1"
         }
         "fbl" => {
             "SELECT occurred_at, 'Complaint' AS kind, coalesce(feedback_type, '') AS response
              FROM feedback_reports
-             WHERE lower(original_rcpt) = lower($1) AND occurred_at BETWEEN $2 AND $3
-             ORDER BY occurred_at DESC LIMIT 1"
+             WHERE lower(original_rcpt) = lower($1) AND occurred_at BETWEEN $2 AND $4
+             ORDER BY occurred_at > $3, abs(extract(epoch FROM occurred_at - $3)) LIMIT 1"
         }
         _ => return Ok(None),
     };
@@ -198,6 +217,7 @@ async fn cause(pool: &PgPool, entry: &SuppressionEntry) -> DomainResult<Option<S
         .bind(&entry.address)
         .bind(entry.created_at - Duration::days(LOOK_BACK_DAYS))
         .bind(entry.created_at + Duration::minutes(1))
+        .bind(Utc::now() + Duration::minutes(1))
         .fetch_optional(pool)
         .await
         .map_err(map_sqlx)?;

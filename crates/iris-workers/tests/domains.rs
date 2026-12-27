@@ -110,9 +110,8 @@ async fn the_old_key_is_kept_for_a_week_and_then_deleted() {
     rotations.switch(id, "new", "newpub").await.unwrap();
     assert_eq!(keys().await, [pair("new", "NEW"), pair("old", "OLD")]);
 
-    let rotation = rotations.list().await.unwrap().remove(0);
-    assert_eq!(rotation.public_key, "oldpub");
-    let old_file = iris_workers::old_key_path(&rotation).unwrap();
+    assert_eq!(rotations.list().await.unwrap()[0].public_key, "oldpub");
+    let old_file = iris_policy::snapshot::dkim_key_path("old", "r.test");
     std::fs::create_dir_all(std::path::Path::new(&old_file).parent().unwrap()).unwrap();
     std::fs::write(&old_file, "old").unwrap();
     let policy = dir.join("policy.lua");
@@ -134,9 +133,22 @@ async fn the_old_key_is_kept_for_a_week_and_then_deleted() {
     retire.tick().await.unwrap();
     assert_eq!(keys().await.len(), 2, "the switch was never applied");
     exec(&db, "UPDATE config_state SET content = ''").await;
+    // A node that was left out signs with it.
+    exec(&db, r#"INSERT INTO cluster_nodes (node_id, hostname, last_seen, adopted_snapshot)
+        VALUES ('n1', 'n1', now(), '{"dkim_signers": [{"domain": "r.test", "selector": "old", "key_path": "x"}]}')"#).await;
+    exec(&db, "INSERT INTO worker_status (node_id, worker, state, heartbeat_at, started_at) VALUES ('n1', 'w', 'running', now(), now())").await;
     files.tick().await.unwrap();
-    assert!(std::path::Path::new(&old_file).exists(), "not retired yet");
     retire.tick().await.unwrap();
+    assert_eq!(keys().await.len(), 2, "n1 has not taken the new key");
+    assert!(std::path::Path::new(&old_file).exists(), "not retired yet");
+    exec(
+        &db,
+        r#"UPDATE cluster_nodes SET adopted_snapshot = '{"dkim_signers": []}'"#,
+    )
+    .await;
+    retire.tick().await.unwrap();
+    // The operator hides the finished rotation; the file is still deleted.
+    rotations.remove(id).await.unwrap();
     assert_eq!(keys().await, [pair("new", "NEW")]);
 
     std::fs::write(&policy, format!("key = '{old_file}'")).unwrap();

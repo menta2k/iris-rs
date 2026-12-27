@@ -16,11 +16,23 @@ use crate::Job;
 
 const EVERY: Duration = Duration::from_secs(600);
 
-/// Where KumoMTA reads the old key, if there is one.
-#[must_use]
-pub fn old_key_path(rotation: &DkimRotation) -> Option<String> {
-    let selector = rotation.old_selector.as_ref()?;
-    Some(dkim_key_path(selector, &rotation.domain))
+/// Where mail is still signed with the old key; nowhere if empty. `policy` is the one
+/// applied last.
+///
+/// # Errors
+/// Storage errors.
+pub async fn old_key_users(
+    rotations: &dyn DkimRotationRepository,
+    rotation: &DkimRotation,
+    policy: &str,
+) -> DomainResult<Vec<String>> {
+    let Some(selector) = &rotation.old_selector else {
+        return Ok(vec![]);
+    };
+    if policy.contains(&dkim_key_path(selector, &rotation.domain)) {
+        return Ok(vec!["the applied configuration".into()]);
+    }
+    rotations.nodes_using(&rotation.domain, selector).await
 }
 
 /// Deletes old keys that no mail needs any more.
@@ -71,8 +83,9 @@ impl Job for RetireKeysJob {
         }
         let policy = self.applied.get().await?.content;
         for rotation in due {
-            // The switch was never applied, so mail is still signed with the old key.
-            if old_key_path(&rotation).is_some_and(|path| policy.contains(&path)) {
+            // The switch was never applied, or not by all nodes.
+            let users = old_key_users(self.rotations.as_ref(), &rotation, &policy).await?;
+            if !users.is_empty() {
                 continue;
             }
             self.rotations.retire(rotation.domain_id).await?;
@@ -116,12 +129,8 @@ impl Job for KeyFilesJob {
     }
 
     async fn tick(&self) -> DomainResult<()> {
-        let rotations = self.rotations.list().await?;
-        let retired = rotations
-            .iter()
-            .filter(|r| r.state == RotationState::Retired)
-            .filter_map(old_key_path);
-        for path in retired {
+        for (domain, selector) in self.rotations.deleted_keys().await? {
+            let path = dkim_key_path(&selector, &domain);
             if !tokio::fs::try_exists(&path).await.unwrap_or(true) {
                 continue;
             }
