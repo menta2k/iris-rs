@@ -1,6 +1,6 @@
 # Iris roadmap
 
-Based on the functional review of 2026-12-26, checked against the code. Specs 009 to 011 are written in full. The rest are briefs, to be detailed when reached.
+Based on the functional review of 2026-12-26, checked against the code. All specs are written.
 
 ## Written
 
@@ -9,28 +9,27 @@ Based on the functional review of 2026-12-26, checked against the code. Specs 00
 | [009 Runtime reliability](./009-runtime-reliability/spec.md) | No lost suppressions, self-recovery, live settings, worker health | US1 + US2 |
 | [010 Live integrations](./010-live-integrations/spec.md) | No false success; real injection, mailboxes, certificates, notifications, retention | US1 |
 | [011 Config history](./011-config-history/spec.md) | Apply what was reviewed; versions, comparison, restore | US1 |
+| [012 Message timeline](./012-message-timeline/spec.md) | Find a message and see what happened to it | US1 |
+| [013 Provider analytics](./013-provider-analytics/spec.md) | Rates by mailbox provider and sending IP; correct dashboard | US1 |
+| [014 Queue management](./014-queue-management/spec.md) | Queues of all nodes; actions that do what they say | US1 |
+| [015 Alerting](./015-alerting/spec.md) | Notice problems, notify, handle | US1 |
+| [016 IP reputation and warm-up](./016-ip-reputation-warmup/spec.md) | Warm-up that limits mail; health per IP | US1 |
+| [017 Node maintenance](./017-node-maintenance/spec.md) | Drain a node; apply node by node | US1 |
+| [018 Domain health and suppressions](./018-domain-health-suppressions/spec.md) | Lookup, import, bounce rules that work, domain checks, key rotation | US1 |
+| [019 Policy simulator](./019-policy-simulator/spec.md) | Explain what would happen to a message | US1, US2 |
 
-**Order**: 009 US1 and US2, 010 US1, 011 US1, and the remaining stories by priority. Migration numbers follow the order of merging.
-
-## Briefs
-
-**012 Message timeline.** Search a message and see its events in order. Today one row is kept per message and the policy drops receptions and retries, because all events share KumoMTA's message id. This needs an event table with its own identity, an opt-in policy change and a storage estimate.
-
-**013 Provider analytics.** Delivery, deferral, bounce and complaint rates by mailbox provider and source IP. Uses 012's events and TimescaleDB aggregates. Extends the Dashboard.
-
-**014 Queue management.** Queues across all nodes with age, growth, last error and retry. Extends the existing queue list and its suspend, resume and bounce actions.
-
-**015 Alerting.** Rules, acknowledgement, silencing, recovery and an incident timeline next to configuration versions. Needs 009, 010 and 011.
-
-**016 IP reputation and adaptive warm-up.** One page per sending IP; pause warm-up on bad signals. Extends existing schedules with pause and resume. Needs 013.
-
-**017 Node maintenance and rolling deployment.** Drain a node, apply node by node, stop on failure. Needs 011.
-
-**018 Domain health and suppression center.** Scheduled domain checks, DKIM rotation, suppression search, import and export, "why is this address suppressed?", and making the Bounce Rules page take effect, which it does not today. Extends Domain Readiness, DMARC and Suppressions. Needs 009.
-
-**019 Policy simulator.** Explain what would happen to a message. Should run the generated policy itself rather than copy its logic, so the two cannot disagree.
+**Order**: 012, 013, 014, 017, 018, 015, 016, 019. Alerting comes late because it watches what the others record; warm-up needs the statistics of 013. Migration numbers follow this order: 0027 to 0034.
 
 Menu changes happen as each spec lands.
+
+## Found while planning
+
+Checked against the code and kumod 2026.12.14:
+
+- A suspended queue resumes by itself after 5 minutes, and a bounced queue keeps bouncing new mail for 5 minutes (014).
+- Warm-up schedules and bounce rules are stored but have no effect (016, 018).
+- The bounce total on the dashboard is always 0 (013).
+- "Retry now" through `kcli` can hide the later delivery (012).
 
 ## Decisions
 
