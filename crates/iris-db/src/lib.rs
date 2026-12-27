@@ -14,10 +14,10 @@ pub mod repo;
 pub use epoch::PgEpochStore;
 
 pub use repo::{
-    PgAnalyticsRepository, PgAuditRepository, PgBounceRepository, PgCertificateRepository,
+    PgAnalyticsRepository, PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository,
     PgClassificationRepository, PgConfigCatalogRepository, PgConfigStateRepository,
     PgDashboardRepository, PgDeploymentRepository, PgDkimRepository, PgDmarcRepository,
-    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
+    PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
     PgMessageRepository, PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
     PgNotificationRepository, PgOutboundRepository, PgQueueRepository, PgRetentionRepository,

@@ -3,12 +3,11 @@
 
 use async_trait::async_trait;
 use iris_core::entity::{
-    BounceRule, DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport,
-    TlsPolicy,
+    DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, TlsPolicy,
 };
 use iris_core::model::{Page, Pagination};
 use iris_core::repo::{
-    BounceRuleRepository, DkimRepository, DmarcRepository, FeedbackRepository, NewDkimDomain,
+    DkimRepository, DmarcRepository, DsnRepository, FeedbackRepository, NewDkimDomain,
     NewFeedbackReport, TlsPolicyRepository,
 };
 use iris_core::{DomainError, DomainResult};
@@ -141,96 +140,17 @@ impl TlsPolicyRepository for PgTlsPolicyRepository {
 
 // ---------------- Bounce rules + DSN ----------------
 #[derive(Debug, Clone)]
-pub struct PgBounceRepository {
+pub struct PgDsnRepository {
     pool: PgPool,
 }
-impl PgBounceRepository {
+impl PgDsnRepository {
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
 }
-fn row_to_bounce(r: &sqlx::postgres::PgRow) -> BounceRule {
-    BounceRule {
-        id: r.get("id"),
-        pattern: r.get("pattern"),
-        classification: r.get("classification"),
-        action: r.get("action"),
-        min_attempts: r.get("min_attempts"),
-        suppress_ttl: r.get("suppress_ttl"),
-        builtin: r.get("builtin"),
-        enabled: r.get("enabled"),
-    }
-}
 #[async_trait]
-impl BounceRuleRepository for PgBounceRepository {
-    async fn list(&self) -> DomainResult<Vec<BounceRule>> {
-        let rows = sqlx::query("SELECT * FROM bounce_rules ORDER BY classification")
-            .fetch_all(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_bounce).collect())
-    }
-    async fn create(
-        &self,
-        pattern: &str,
-        classification: &str,
-        action: &str,
-        min_attempts: i32,
-        suppress_ttl: Option<i32>,
-    ) -> DomainResult<BounceRule> {
-        let r = sqlx::query(
-            "INSERT INTO bounce_rules (pattern, classification, action, min_attempts, suppress_ttl)
-             VALUES ($1,$2,$3,$4,$5) RETURNING *",
-        )
-        .bind(pattern)
-        .bind(classification)
-        .bind(action)
-        .bind(min_attempts)
-        .bind(suppress_ttl)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(row_to_bounce(&r))
-    }
-    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule> {
-        let r = sqlx::query(
-            "UPDATE bounce_rules SET enabled=$2, updated_at=now() WHERE id=$1 RETURNING *",
-        )
-        .bind(id)
-        .bind(enabled)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_sqlx)?
-        .ok_or_else(|| DomainError::not_found("bounce rule not found"))?;
-        Ok(row_to_bounce(&r))
-    }
-    async fn reset_defaults(&self) -> DomainResult<usize> {
-        let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        sqlx::query("DELETE FROM bounce_rules WHERE builtin = true")
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
-        let defaults = [
-            ("5.1.1", "BadMailbox", "suppress"),
-            ("5.2.2", "QuotaIssues", "retry"),
-            ("5.7.1", "SpamBlock", "suppress"),
-        ];
-        for (pattern, classification, action) in defaults {
-            sqlx::query(
-                "INSERT INTO bounce_rules (pattern, classification, action, min_attempts, builtin)
-                 VALUES ($1,$2,$3,1,true)",
-            )
-            .bind(pattern)
-            .bind(classification)
-            .bind(action)
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
-        }
-        tx.commit().await.map_err(map_sqlx)?;
-        Ok(defaults.len())
-    }
+impl DsnRepository for PgDsnRepository {
     async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>> {
         let p = page.clamped();
         let total: i64 = sqlx::query("SELECT count(*) AS n FROM dsn_messages")

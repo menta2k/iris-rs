@@ -12,9 +12,9 @@ use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
+    PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository, PgDkimRepository,
-    PgDmarcRepository, PgEventProcessorRepository, PgFeedbackRepository,
+    PgDmarcRepository, PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository,
     PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
     PgMailRepository, PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
     PgNotificationRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
@@ -125,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
         Some(suppression_cache.clone()),
     ));
     let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
-    let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
+    let bounces = Arc::new(PgBounceRuleRepository::new(pool.clone()));
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -334,7 +334,8 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // API.
-    let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
+    let worker_settings =
+        Arc::new(SettingsProvider::new(global_settings.clone()).with_rules(bounces.clone()));
     let certificates = Arc::new(PgCertificateRepository::new(pool.clone()));
     let probe_services = iris_workers::ProbeServices {
         repo: monitoring.clone(),
@@ -366,9 +367,11 @@ async fn main() -> anyhow::Result<()> {
         worker_errors,
         worker_status,
         dkim,
+        suppression_directory: suppressions.clone(),
         suppressions,
         tls,
         bounces,
+        dsn: Arc::new(PgDsnRepository::new(pool.clone())),
         feedback,
         dmarc,
         inbound,

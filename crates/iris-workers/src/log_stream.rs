@@ -8,16 +8,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use iris_core::entity::GlobalSettings;
 use iris_core::{
-    bounce_fault, event_key, is_delivery, is_expiration, is_final, is_hard_bounce, parse_record,
-    BounceFault, DomainError, DomainResult, IngestEffect, IngestOutcome, IngestRepository,
-    NewMailRecord,
+    event_key, is_delivery, is_expiration, is_final, is_hard_bounce, parse_record, DomainError,
+    DomainResult, IngestEffect, IngestOutcome, IngestRepository, NewMailRecord,
 };
 use iris_redis::StreamMessage;
 use serde_json::Value;
 
-use crate::settings::{failure_effect, SettingsProvider};
+use crate::settings::{failure_effect, Failure, LiveSettings, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
 
@@ -74,7 +72,7 @@ impl LogIngestor {
                 suppressed: false,
             });
         }
-        let effect = effect_of(&rec, &*self.settings.current().await?);
+        let effect = effect_of(&rec, &self.settings.live().await?);
         let event = serde_json::json!({
             "topic": "mail",
             "kumo_id": rec.kumo_id,
@@ -95,7 +93,7 @@ impl LogIngestor {
 }
 
 /// What this record means for its recipient (spec 009 FR-018).
-fn effect_of(rec: &NewMailRecord, settings: &GlobalSettings) -> IngestEffect {
+fn effect_of(rec: &NewMailRecord, live: &LiveSettings) -> IngestEffect {
     let Some(address) = rec.recipient.clone() else {
         return IngestEffect::None;
     };
@@ -112,12 +110,16 @@ fn effect_of(rec: &NewMailRecord, settings: &GlobalSettings) -> IngestEffect {
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" ");
-    let fault = match bounce_fault(&cause) {
-        // Waiting in vain is no proof that the address is bad.
-        BounceFault::Recipient if expired => BounceFault::Unclear,
-        fault => fault,
-    };
-    failure_effect(settings, fault, address, "hard-bounce".into(), "log")
+    failure_effect(
+        live,
+        Failure {
+            address,
+            response: &cause,
+            expired,
+            hard_reason: "hard-bounce".into(),
+            source: "log",
+        },
+    )
 }
 
 #[async_trait]

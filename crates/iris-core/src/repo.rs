@@ -425,8 +425,7 @@ pub trait WorkerErrorRepository: Send + Sync {
 // ---- US4: deliverability repositories ----
 
 use crate::entity::{
-    BounceRule, DkimDomain, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport,
-    SuppressionEntry, TlsPolicy,
+    DkimDomain, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, SuppressionEntry, TlsPolicy,
 };
 
 /// A new DKIM domain with its (already encrypted) private key + public key.
@@ -489,7 +488,14 @@ pub enum IngestEffect {
         threshold: u32,
         suppression: NewSuppression,
     },
-    /// Forget the soft bounces of this address.
+    /// Count a failure that matched a bounce rule and suppress when `threshold` is
+    /// reached.
+    RuleBounce {
+        rule_id: Uuid,
+        threshold: u32,
+        suppression: NewSuppression,
+    },
+    /// Forget the failures of this address.
     Delivered { address: String },
 }
 
@@ -555,20 +561,9 @@ pub trait TlsPolicyRepository: Send + Sync {
     async fn delete(&self, id: Uuid) -> DomainResult<()>;
 }
 
-/// Bounce-rule persistence (reset-to-defaults supported).
+/// The bounce messages that were received.
 #[async_trait]
-pub trait BounceRuleRepository: Send + Sync {
-    async fn list(&self) -> DomainResult<Vec<BounceRule>>;
-    async fn create(
-        &self,
-        pattern: &str,
-        classification: &str,
-        action: &str,
-        min_attempts: i32,
-        suppress_ttl: Option<i32>,
-    ) -> DomainResult<BounceRule>;
-    async fn set_enabled(&self, id: Uuid, enabled: bool) -> DomainResult<BounceRule>;
-    async fn reset_defaults(&self) -> DomainResult<usize>;
+pub trait DsnRepository: Send + Sync {
     async fn list_dsn(&self, page: Pagination) -> DomainResult<Page<DsnMessage>>;
 }
 

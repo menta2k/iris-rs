@@ -13,9 +13,9 @@ use axum::Router;
 use iris_api::{build_router, AppState, Services};
 use iris_auth::AuthService;
 use iris_db::{
-    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
+    PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
-    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
+    PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
     PgInboundRepository, PgInjectionRepository, PgMailRepository, PgMonitorRepository,
     PgMonitoringRepository, PgNodeRegistryRepository, PgNotificationRepository,
     PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
@@ -123,7 +123,7 @@ impl Harness {
         let dkim = Arc::new(PgDkimRepository::new(pool.clone()));
         let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), None));
         let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
-        let bounces = Arc::new(PgBounceRepository::new(pool.clone()));
+        let bounces = Arc::new(PgBounceRuleRepository::new(pool.clone()));
         let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
         let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
         let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -180,9 +180,11 @@ impl Harness {
             worker_errors,
             worker_status: Arc::new(iris_db::PgWorkerStatusRepository::new(pool.clone())),
             dkim,
+            suppression_directory: suppressions.clone(),
             suppressions,
             tls,
             bounces,
+            dsn: Arc::new(PgDsnRepository::new(pool.clone())),
             feedback,
             dmarc,
             inbound,
@@ -264,11 +266,11 @@ impl Harness {
     /// A session of a user who may only do `permission`.
     pub async fn token_with(&self, permission: &str) -> String {
         self.exec(&format!(
-            "WITH r AS (INSERT INTO roles (name) VALUES ('only') RETURNING id)
+            "WITH r AS (INSERT INTO roles (name) VALUES ('only {permission}') RETURNING id)
              INSERT INTO role_permissions SELECT id, '{permission}' FROM r"
         ))
         .await;
-        self.token_for_role("only").await
+        self.token_for_role(&format!("only {permission}")).await
     }
 
     /// Run a raw SQL statement against the test schema (seed helper).
@@ -296,7 +298,8 @@ impl Harness {
         }
     }
 
-    /// A string is sent as it is, anything else as JSON.
+    /// A string is sent as it is, anything else as JSON. An answer that is no JSON is
+    /// returned as a string.
     pub async fn request(
         &self,
         method: &str,
@@ -327,7 +330,8 @@ impl Harness {
         let json = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| String::from_utf8_lossy(&bytes).into())
         };
         (status, json)
     }

@@ -8,14 +8,13 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use iris_core::{
-    bounce_fault, classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure,
-    parse_final_recipient, verify_verp_return_path, DomainResult, IngestEffect, IngestRepository,
-    NewDsn,
+    classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure, parse_final_recipient,
+    verify_verp_return_path, DomainResult, IngestEffect, IngestRepository, NewDsn,
 };
 use iris_redis::StreamMessage;
 use tokio::time::Instant;
 
-use crate::settings::{failure_effect, SettingsProvider};
+use crate::settings::{failure_effect, Failure, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
 
@@ -176,14 +175,17 @@ impl DsnIngestor {
         // Postgres cannot store NUL, and a bounce with one is still a bounce.
         let raw = &raw.replace('\0', "");
         let classification = classify_bounce(raw).to_string();
-        let settings = self.settings.current().await?;
+        let live = self.settings.live().await?;
         let effect = match &subject {
             Subject::Proven(address) if dsn_is_final_failure(raw) => failure_effect(
-                &settings,
-                bounce_fault(&dsn_failure_text(raw)),
-                address.clone(),
-                format!("dsn:{classification}"),
-                "dsn",
+                &live,
+                Failure {
+                    address: address.clone(),
+                    response: &dsn_failure_text(raw),
+                    expired: false,
+                    hard_reason: format!("dsn:{classification}"),
+                    source: "dsn",
+                },
             ),
             _ => IngestEffect::None,
         };

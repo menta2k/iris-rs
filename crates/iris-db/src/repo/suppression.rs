@@ -16,7 +16,7 @@ use super::suppression_sync::sync_now;
 
 #[derive(Debug, Clone)]
 pub struct PgSuppressionRepository {
-    pool: PgPool,
+    pub(super) pool: PgPool,
     /// The SMTP-time lookup. Absent in deployments without Redis.
     cache: Option<SuppressionCache>,
 }
@@ -28,7 +28,7 @@ impl PgSuppressionRepository {
     }
 }
 
-fn row_to_suppression(r: &sqlx::postgres::PgRow) -> SuppressionEntry {
+pub(super) fn row_to_suppression(r: &sqlx::postgres::PgRow) -> SuppressionEntry {
     SuppressionEntry {
         id: r.get("id"),
         address: r.get("address"),

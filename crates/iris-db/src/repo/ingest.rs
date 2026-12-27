@@ -8,6 +8,7 @@ use iris_core::repo::{IngestEffect, IngestOutcome, IngestRepository, NewDsn, New
 use iris_core::DomainResult;
 use iris_redis::SuppressionCache;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use uuid::Uuid;
 
 use super::mail::insert_mail;
 use super::map_sqlx;
@@ -43,6 +44,18 @@ impl PgIngestRepository {
                 suppression,
             } => {
                 if count_soft_bounce(&mut tx, &suppression.address, occurred_at, threshold).await? {
+                    Some(store(&mut tx, &suppression).await?)
+                } else {
+                    None
+                }
+            }
+            IngestEffect::RuleBounce {
+                rule_id,
+                threshold,
+                suppression,
+            } => {
+                let address = &suppression.address;
+                if count_rule_bounce(&mut tx, rule_id, address, occurred_at, threshold).await? {
                     Some(store(&mut tx, &suppression).await?)
                 } else {
                     None
@@ -84,6 +97,42 @@ async fn count_soft_bounce(
     let reached = u32::try_from(count).is_ok_and(|c| c >= threshold);
     if reached {
         sqlx::query("DELETE FROM soft_bounce_counters WHERE address = lower($1)")
+            .bind(address)
+            .execute(conn)
+            .await
+            .map_err(map_sqlx)?;
+    }
+    Ok(reached)
+}
+
+/// Like [`count_soft_bounce`], for the failures that matched a rule. A rule deleted
+/// meanwhile counts nothing.
+async fn count_rule_bounce(
+    conn: &mut PgConnection,
+    rule_id: Uuid,
+    address: &str,
+    occurred_at: DateTime<Utc>,
+    threshold: u32,
+) -> DomainResult<bool> {
+    let count: Option<i32> = sqlx::query_scalar(
+        "INSERT INTO bounce_rule_counters AS c (rule_id, address, last_at)
+         SELECT id, lower($2), $3 FROM bounce_rules WHERE id = $1
+         ON CONFLICT (rule_id, address) DO UPDATE SET
+             last_at = greatest(c.last_at, EXCLUDED.last_at),
+             count = CASE WHEN c.last_at < EXCLUDED.last_at - interval '30 days' THEN 1
+                          ELSE c.count + 1 END
+         RETURNING count",
+    )
+    .bind(rule_id)
+    .bind(address)
+    .bind(occurred_at)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_sqlx)?;
+    let reached = count.is_some_and(|c| u32::try_from(c).is_ok_and(|c| c >= threshold));
+    if reached {
+        sqlx::query("DELETE FROM bounce_rule_counters WHERE rule_id = $1 AND address = lower($2)")
+            .bind(rule_id)
             .bind(address)
             .execute(conn)
             .await

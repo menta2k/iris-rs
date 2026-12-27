@@ -4,6 +4,7 @@
 
 pub mod analytics;
 pub mod bounce_fault;
+pub mod bounce_rule;
 pub mod certificate;
 pub mod config_history;
 pub mod deliverability;
@@ -25,6 +26,8 @@ pub mod queue;
 pub mod repo;
 pub mod retention;
 pub mod snapshot;
+pub mod suppression_import;
+pub mod suppression_list;
 pub mod worker_status;
 
 pub use analytics::{
@@ -32,6 +35,7 @@ pub use analytics::{
     StatsTable, TimelinePoint,
 };
 pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
+pub use bounce_rule::{BounceRule, BounceRuleRepository};
 pub use certificate::{
     certificate_paths, AcmeAccount, Certificate, CertificateRepository, ClaimRule,
     DnsProviderRecord, StoredCertificate, MAX_CERTIFICATE_ERROR_CHARS,
@@ -52,9 +56,9 @@ pub use deployment::{DeploymentRepository, MaintenanceRepository};
 pub use domain_name::is_valid_domain;
 pub use egress::{fnv1a_64, pin_egress_source};
 pub use entity::{
-    AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain, DmarcRecord,
-    DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings,
-    InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
+    AutomationRule, ClusterNode, DeliveryBlueprint, DkimDomain, DmarcRecord, DmarcReport,
+    DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings, InboundRoute,
+    InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
     NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult,
     SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember,
     WarmupSchedule, WorkerError,
@@ -76,8 +80,8 @@ pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
 pub use provider::Provider;
 pub use queue::{NodeQueueRepository, QueueName, QueueRepository};
 pub use repo::{
-    AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository, ClassificationRepository,
-    ConfigStateRepository, DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,
+    AppliedConfig, AuditRecord, AuditRepository, ClassificationRepository, ConfigStateRepository,
+    DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,
     EventProcessorRepository, FeedbackRepository, GlobalSettingsRepository, InboundRepository,
     IngestEffect, IngestOutcome, IngestRepository, InjectionRepository, MailRecordFilter,
     MailRecordRepository, MonitorRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
@@ -97,4 +101,6 @@ pub use snapshot::{
     LogTransport, NodeIdentity, RenderedPolicy, ResolvedGlobalSettings, ScanEnrichment,
     SecretMaterializer, ShapingSettings, TlsPolicyEntry, VerpSettings, CURRENT_POLICY_FORMAT,
 };
+pub use suppression_import::check_address;
+pub use suppression_list::{SuppressionDirectory, SuppressionFilter};
 pub use worker_status::{WorkerStatus, WorkerStatusRepository, MAX_WORKER_ERROR_CHARS};

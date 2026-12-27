@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use iris_core::model::Pagination;
-use iris_core::repo::{NewDkimDomain, NewSuppression};
+use iris_core::repo::NewDkimDomain;
 use iris_core::{DomainError, Permission};
 use iris_secrets::generate_dkim_key;
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-fn id(s: &str) -> Result<Uuid, DomainError> {
+pub(super) fn id(s: &str) -> Result<Uuid, DomainError> {
     Uuid::parse_str(s).map_err(|_| DomainError::validation("invalid id"))
 }
 
@@ -27,7 +27,7 @@ pub struct PageQ {
     pub page_size: Option<u32>,
 }
 impl PageQ {
-    fn p(&self) -> Pagination {
+    pub(super) fn p(&self) -> Pagination {
         Pagination {
             page: self.page.unwrap_or(1),
             page_size: self.page_size.unwrap_or(50),
@@ -103,71 +103,6 @@ pub async fn set_dkim_enabled(
     ))
 }
 
-// ---------- Suppressions ----------
-#[derive(Debug, Deserialize)]
-pub struct SuppressionBody {
-    pub address: String,
-    #[serde(default)]
-    pub mailclass: String,
-    #[serde(default)]
-    pub reason: String,
-    #[serde(default)]
-    pub ttl_secs: Option<u64>,
-}
-
-pub async fn list_suppressions(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Query(q): Query<PageQ>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SuppressionRead)?;
-    let page = s.services()?.suppressions.list(q.p()).await?;
-    Ok(Json(json!({
-        "data": page.items.iter().map(|e| json!({
-            "id": e.id, "address": e.address, "mailclass": e.mailclass, "reason": e.reason,
-            "source": e.source, "expires_at": e.expires_at.map(|t| t.to_rfc3339()),
-        })).collect::<Vec<_>>(),
-        "meta": { "total": page.total, "page": page.page, "page_size": page.page_size },
-    })))
-}
-
-pub async fn create_suppression(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<SuppressionBody>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    u.require(Permission::SuppressionWrite)?;
-    let e = s
-        .services()?
-        .suppressions
-        .upsert(NewSuppression {
-            address: b.address,
-            mailclass: b.mailclass,
-            reason: if b.reason.is_empty() {
-                "manual".into()
-            } else {
-                b.reason
-            },
-            source: "manual".into(),
-            ttl_secs: b.ttl_secs,
-        })
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "data": { "id": e.id, "address": e.address } })),
-    ))
-}
-
-pub async fn delete_suppression(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(pid): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    u.require(Permission::SuppressionWrite)?;
-    s.services()?.suppressions.delete(id(&pid)?).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
 // ---------- TLS policy ----------
 #[derive(Debug, Deserialize)]
 pub struct TlsBody {
@@ -195,35 +130,14 @@ pub async fn upsert_tls(
     ))
 }
 
-// ---------- Bounce rules + DSN ----------
-pub async fn list_bounce_rules(
-    State(s): State<AppState>,
-    u: AuthUser,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SuppressionRead)?;
-    let items = s.services()?.bounces.list().await?;
-    Ok(Json(json!({ "data": items.iter().map(|r| json!({
-        "id": r.id, "pattern": r.pattern, "classification": r.classification, "action": r.action,
-        "min_attempts": r.min_attempts, "suppress_ttl": r.suppress_ttl, "builtin": r.builtin, "enabled": r.enabled,
-    })).collect::<Vec<_>>() })))
-}
-
-pub async fn reset_bounce_rules(
-    State(s): State<AppState>,
-    u: AuthUser,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::SuppressionWrite)?;
-    let n = s.services()?.bounces.reset_defaults().await?;
-    Ok(Json(json!({ "data": { "restored": n } })))
-}
-
+// ---------- Bounce messages ----------
 pub async fn list_dsn(
     State(s): State<AppState>,
     u: AuthUser,
     Query(q): Query<PageQ>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let page = s.services()?.bounces.list_dsn(q.p()).await?;
+    let page = s.services()?.dsn.list_dsn(q.p()).await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|d| json!({
             "id": d.id, "verp": d.verp, "recipient": d.recipient,
@@ -236,9 +150,10 @@ pub async fn list_dsn(
 
 /// The global settings as they are now; nothing is cached between requests.
 fn live_settings(svc: &crate::state::Services) -> std::sync::Arc<iris_workers::SettingsProvider> {
-    std::sync::Arc::new(iris_workers::SettingsProvider::new(
-        svc.global_settings.clone(),
-    ))
+    std::sync::Arc::new(
+        iris_workers::SettingsProvider::new(svc.global_settings.clone())
+            .with_rules(svc.bounces.clone()),
+    )
 }
 
 #[derive(Debug, Deserialize)]

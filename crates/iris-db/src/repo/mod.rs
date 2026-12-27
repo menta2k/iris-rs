@@ -2,6 +2,7 @@
 
 mod analytics;
 mod audit;
+mod bounce_rule;
 mod certificates;
 mod cluster;
 mod config_catalog;
@@ -23,6 +24,7 @@ mod queues;
 mod retention;
 mod role;
 mod suppression;
+mod suppression_directory;
 mod suppression_sync;
 mod user;
 mod worker_error;
@@ -30,13 +32,14 @@ mod worker_status;
 
 pub use analytics::PgAnalyticsRepository;
 pub use audit::PgAuditRepository;
+pub use bounce_rule::PgBounceRuleRepository;
 pub use certificates::PgCertificateRepository;
 pub use cluster::PgNodeRegistryRepository;
 pub use config_catalog::PgConfigCatalogRepository;
 pub use config_versions::PgConfigStateRepository;
 pub use dashboard::PgDashboardRepository;
 pub use deliverability::{
-    PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
+    PgDkimRepository, PgDmarcRepository, PgDsnRepository, PgFeedbackRepository,
     PgTlsPolicyRepository,
 };
 pub use deployment::PgDeploymentRepository;

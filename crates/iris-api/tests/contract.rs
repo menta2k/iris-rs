@@ -8,6 +8,8 @@ mod support;
 mod analytics;
 #[path = "contract/auth.rs"]
 mod auth;
+#[path = "contract/bounce_rules.rs"]
+mod bounce_rules;
 #[path = "contract/certificates.rs"]
 mod certificates;
 #[path = "contract/cluster.rs"]
@@ -50,6 +52,8 @@ mod security_leak;
 mod self_test;
 #[path = "contract/settings.rs"]
 mod settings;
+#[path = "contract/suppressions.rs"]
+mod suppressions;
 #[path = "contract/users.rs"]
 mod users;
 #[path = "contract/workers.rs"]

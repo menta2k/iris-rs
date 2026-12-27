@@ -39,8 +39,11 @@ pub struct Services {
     pub worker_status: Arc<dyn WorkerStatusRepository>,
     pub dkim: Arc<dyn DkimRepository>,
     pub suppressions: Arc<dyn SuppressionRepository>,
+    /// The same list, for looking things up in it.
+    pub suppression_directory: Arc<dyn iris_core::SuppressionDirectory>,
     pub tls: Arc<dyn TlsPolicyRepository>,
     pub bounces: Arc<dyn BounceRuleRepository>,
+    pub dsn: Arc<dyn iris_core::repo::DsnRepository>,
     pub feedback: Arc<dyn FeedbackRepository>,
     pub dmarc: Arc<dyn DmarcRepository>,
     pub inbound: Arc<dyn InboundRepository>,

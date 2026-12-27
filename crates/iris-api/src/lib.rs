@@ -170,12 +170,19 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/suppressions",
-            get(handlers::deliverability::list_suppressions)
-                .post(handlers::deliverability::create_suppression),
+            get(handlers::suppressions::list).post(handlers::suppressions::create),
         )
+        .route("/suppressions/lookup", get(handlers::suppressions::lookup))
+        .route(
+            "/suppressions/import",
+            post(handlers::suppressions::import).layer(DefaultBodyLimit::max(
+                handlers::suppressions::MAX_IMPORT_BYTES,
+            )),
+        )
+        .route("/suppressions/export", get(handlers::suppressions::export))
         .route(
             "/suppressions/:id",
-            axum::routing::delete(handlers::deliverability::delete_suppression),
+            axum::routing::delete(handlers::suppressions::delete),
         )
         .route(
             "/tls-policies",
@@ -183,11 +190,13 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/bounce-rules",
-            get(handlers::deliverability::list_bounce_rules),
+            get(handlers::bounce_rules::list).post(handlers::bounce_rules::create),
         )
+        .route("/bounce-rules/order", put(handlers::bounce_rules::reorder))
+        .route("/bounce-rules/test", post(handlers::bounce_rules::test))
         .route(
-            "/bounce-rules/reset",
-            post(handlers::deliverability::reset_bounce_rules),
+            "/bounce-rules/:id",
+            patch(handlers::bounce_rules::update).delete(handlers::bounce_rules::delete),
         )
         .route("/bounces", get(handlers::deliverability::list_bounces))
         .route("/dsn-messages", get(handlers::deliverability::list_dsn))

@@ -36,28 +36,48 @@ export class ApiError extends Error {
 
 export interface RequestOptions {
   method?: HttpMethod
+  /** A file is sent as it is, anything else as JSON. */
   body?: unknown
   /** Override the stored session token (used during the MFA step). */
   token?: string | null
 }
 
-export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+async function send(path: string, options: RequestOptions): Promise<Response> {
   const { method = 'GET', body } = options
   const token = options.token !== undefined ? options.token : getToken()
 
   const headers: Record<string, string> = {}
-  if (body !== undefined) {
+  const file = body instanceof Blob
+  if (body !== undefined && !file) {
     headers['content-type'] = 'application/json'
   }
   if (token) {
     headers.authorization = `Bearer ${token}`
   }
 
-  const response = await fetch(`${BASE}${path}`, {
+  return fetch(`${BASE}${path}`, {
     method,
     headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: file ? body : body !== undefined ? JSON.stringify(body) : undefined,
   })
+}
+
+/** Save what `path` answers as a file. */
+export async function apiDownload(path: string, filename: string): Promise<void> {
+  const response = await send(path, {})
+  if (!response.ok) {
+    throw new ApiError(response.status, 'UNKNOWN', `The file could not be loaded (${response.status}).`)
+  }
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+export async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await send(path, options)
 
   const text = await response.text()
 

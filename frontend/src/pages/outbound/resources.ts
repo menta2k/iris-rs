@@ -381,32 +381,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     ],
     writePermission: 'dkim:write',
   },
-  suppressions: {
-    title: 'Suppressions',
-    description: 'Addresses blocked from sending, with optional TTL and per-mail-class scope.',
-    path: '/suppressions',
-    columns: ['address', 'mailclass', 'reason', 'source', 'expires_at'],
-    fields: [
-      { key: 'address', label: 'Address', type: 'text', required: true },
-      {
-        key: 'mailclass',
-        label: 'Mail class (blank = all classes)',
-        type: 'text',
-        default: '',
-        placeholder: 'bulk',
-      },
-      { key: 'reason', label: 'Reason', type: 'text' },
-      {
-        key: 'ttl_secs',
-        label: 'TTL (seconds — 0 = permanent)',
-        type: 'number',
-        default: 0,
-        placeholder: '86400 = 1 day',
-      },
-    ],
-    writePermission: 'suppression:write',
-    deletable: true,
-  },
   tls: {
     title: 'TLS Policy',
     description: 'Per-domain outbound TLS policy for receivers with broken certificates.',
@@ -436,22 +410,6 @@ export const RESOURCES: Record<string, ResourceSpec> = {
       permission: 'suppression:write',
       doneKey: 'verified',
       confirm: 'Mark this loop as verified? Its complaints will then suppress addresses.',
-    },
-  },
-  bounceRules: {
-    title: 'Bounce Rules',
-    description:
-      'Classification rules that map a receiver’s bounce response to an action (suppress, retry, …) and drive auto-suppression. Built-in rules ship by default; Reset restores them.',
-    path: '/bounce-rules',
-    columns: ['pattern', 'classification', 'action', 'min_attempts', 'suppress_ttl', 'builtin', 'enabled'],
-    fields: [],
-    writePermission: 'suppression:write',
-    readOnly: true,
-    action: {
-      label: 'Reset to built-in rules',
-      busyLabel: 'Resetting…',
-      path: '/bounce-rules/reset',
-      permission: 'suppression:write',
     },
   },
   bounces: {

@@ -3,6 +3,7 @@
 pub mod analytics;
 pub mod audit;
 pub mod auth;
+pub mod bounce_rules;
 pub mod certificates;
 pub mod cluster;
 pub mod config_versions;
@@ -23,5 +24,6 @@ pub mod queues;
 pub mod rbl;
 pub mod retention;
 pub mod self_test;
+pub mod suppressions;
 pub mod users;
 pub mod workers;

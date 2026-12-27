@@ -151,30 +151,6 @@ async fn tls_policy_upsert_validates_mode() {
 }
 
 #[tokio::test]
-async fn bounce_rules_reset_to_defaults() {
-    let Some(h) = Harness::setup().await else {
-        return;
-    };
-    let t = h.owner_token().await;
-
-    let (status, body) = h
-        .request("POST", "/api/v1/bounce-rules/reset", Some(&t), None)
-        .await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(body["data"]["restored"], 3);
-
-    let (_, body) = h
-        .request("GET", "/api/v1/bounce-rules", Some(&t), None)
-        .await;
-    assert_eq!(body["data"].as_array().unwrap().len(), 3);
-    assert!(body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .all(|r| r["builtin"] == true));
-}
-
-#[tokio::test]
 async fn feedback_loop_upsert_and_verify() {
     let Some(h) = Harness::setup().await else {
         return;

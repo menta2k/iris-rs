@@ -29,7 +29,6 @@ const BODY_TO_RESOURCE: Record<string, string> = {
   BlueprintBody: 'blueprints',
   AutomationBody: 'automation',
   DkimBody: 'dkim',
-  SuppressionBody: 'suppressions',
   TlsBody: 'tls',
   FeedbackLoopBody: 'feedbackLoops',
   RouteBody: 'inboundRoutes',
@@ -47,6 +46,10 @@ const BODY_TO_RESOURCE: Record<string, string> = {
  * a maintainer to decide where its fields surface in the UI.
  */
 const NON_DESCRIPTOR_BODIES = new Set<string>([
+  'SuppressionBody', // Suppressions.vue
+  'BounceRuleBody', // BounceRules.vue
+  'RuleOrderBody', // BounceRules.vue
+  'RuleTestBody', // BounceRules.vue
   'ApplyBody', // KumoConfig.vue
   'RolloutBody', // KumoConfig.vue
   'MaintenanceBody', // ClusterHealth.vue

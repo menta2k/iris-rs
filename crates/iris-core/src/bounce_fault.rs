@@ -98,9 +98,13 @@ pub fn bounce_fault(text: &str) -> BounceFault {
 
 /// The first status code that is not generic.
 fn specific_code(text: &str) -> Option<Code> {
+    status_codes(text).find(|(_, subject, detail)| !GENERIC_CODES.contains(&(*subject, *detail)))
+}
+
+/// All status codes in the text.
+pub(crate) fn status_codes(text: &str) -> impl Iterator<Item = Code> + '_ {
     text.split(|c: char| !c.is_ascii_digit() && c != '.')
         .filter_map(parse_code)
-        .find(|(_, subject, detail)| !GENERIC_CODES.contains(&(*subject, *detail)))
 }
 
 /// Parse `5.1.1`, optionally followed by a full stop. IP addresses have a
@@ -115,7 +119,7 @@ fn parse_code(token: &str) -> Option<Code> {
 }
 
 /// Drop email addresses: `spam@example.com` is a recipient, not a reason.
-fn without_addresses(text: &str) -> String {
+pub(crate) fn without_addresses(text: &str) -> String {
     text.split_whitespace()
         .filter(|word| !word.contains('@'))
         .collect::<Vec<_>>()

@@ -64,6 +64,9 @@ pub(super) async fn insert_mail<'e>(
          RETURNING 1),
          cleared AS (
          DELETE FROM soft_bounce_counters
+         WHERE address = lower($15) AND last_at <= $1 AND EXISTS (SELECT 1 FROM added)),
+         cleared_rules AS (
+         DELETE FROM bounce_rule_counters
          WHERE address = lower($15) AND last_at <= $1 AND EXISTS (SELECT 1 FROM added))
          SELECT EXISTS (SELECT 1 FROM added)",
     )

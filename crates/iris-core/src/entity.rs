@@ -232,19 +232,6 @@ pub struct TlsPolicy {
     pub mode: String, // require | relax | disable
 }
 
-/// A bounce classification + action rule.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BounceRule {
-    pub id: Uuid,
-    pub pattern: String,
-    pub classification: String,
-    pub action: String,
-    pub min_attempts: i32,
-    pub suppress_ttl: Option<i32>,
-    pub builtin: bool,
-    pub enabled: bool,
-}
-
 /// A captured async DSN (delivery status notification).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DsnMessage {
