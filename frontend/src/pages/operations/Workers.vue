@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import SavedFilters from '../../components/SavedFilters.vue'
+import DataTable from '../../components/DataTable.vue'
 import Pager from '../../components/Pager.vue'
 import { usePagedList } from '../../composables/usePagedList'
 import { onMounted, onUnmounted, ref } from 'vue'
@@ -79,7 +81,7 @@ onUnmounted(() => clearInterval(timer))
       </p>
 
       <div class="card table-card" data-table="workers">
-        <table>
+        <table class="mobile-records">
           <thead>
             <tr>
               <th>Node</th>
@@ -93,15 +95,15 @@ onUnmounted(() => clearInterval(timer))
           </thead>
           <tbody>
             <tr v-for="w in processing.workers" :key="`${w.node_id}/${w.worker}`">
-              <td class="mono">{{ w.node_id }}</td>
-              <td>{{ w.worker }}</td>
-              <td>
+              <td data-label="Node" class="mono">{{ w.node_id }}</td>
+              <td data-label="Worker">{{ w.worker }}</td>
+              <td data-label="State">
                 <span :class="['badge', BADGES[stateOf(w)] ?? 'badge-off']">{{ stateOf(w) }}</span>
               </td>
-              <td :title="w.heartbeat_at">{{ ago(w.heartbeat_at) }}</td>
-              <td :title="w.last_success_at ?? ''">{{ ago(w.last_success_at) }}</td>
-              <td>{{ w.restarts }}</td>
-              <td>
+              <td data-label="Heartbeat" :title="w.heartbeat_at">{{ ago(w.heartbeat_at) }}</td>
+              <td data-label="Last success" :title="w.last_success_at ?? ''">{{ ago(w.last_success_at) }}</td>
+              <td data-label="Restarts">{{ w.restarts }}</td>
+              <td data-label="Last error">
                 <template v-if="!w.last_error">—</template>
                 <span v-else-if="stateOf(w) === 'running'" class="recovered">
                   Recovered from: {{ w.last_error }}
@@ -121,7 +123,7 @@ onUnmounted(() => clearInterval(timer))
         The event store cannot be read: {{ processing.streams_error }}
       </p>
       <div v-else class="card table-card" data-table="streams">
-        <table>
+        <table class="mobile-records">
           <thead>
             <tr>
               <th>Stream</th>
@@ -133,11 +135,11 @@ onUnmounted(() => clearInterval(timer))
           </thead>
           <tbody>
             <tr v-for="s in processing.streams" :key="s.stream">
-              <td class="mono">{{ s.stream }}</td>
-              <td>{{ s.waiting ?? 'unknown' }}</td>
-              <td>{{ s.unacknowledged }}</td>
-              <td>{{ duration(s.oldest_age_secs) }}</td>
-              <td title="Events that can never be stored, kept in the .deadletter stream">
+              <td data-label="Stream" class="mono">{{ s.stream }}</td>
+              <td data-label="Waiting">{{ s.waiting ?? 'unknown' }}</td>
+              <td data-label="Unacknowledged">{{ s.unacknowledged }}</td>
+              <td data-label="Oldest">{{ duration(s.oldest_age_secs) }}</td>
+              <td data-label="Set aside" title="Events that can never be stored, kept in the .deadletter stream">
                 {{ s.dead_lettered }}
               </td>
             </tr>
@@ -149,29 +151,11 @@ onUnmounted(() => clearInterval(timer))
     <h3>Errors</h3>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <input v-model="query" type="search" placeholder="Search worker errors…" />
+    <SavedFilters scope="operations/Workers" :filters="{q:query}" @apply="query=$event.q" />
     <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
 
-    <div class="card table-card" data-table="errors">
-      <table>
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Worker</th>
-            <th>Error</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="r in errors" :key="r.id">
-            <td class="mono">{{ r.occurred_at }}</td>
-            <td>{{ r.worker }}</td>
-            <td>{{ r.error }}</td>
-          </tr>
-          <tr v-if="!error && !loading && errors.length === 0">
-            <td colspan="3" class="empty">No errors recorded.</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <DataTable name="Worker errors" data-table="errors" :rows="errors" :columns="['occurred_at','worker','error']"
+      paged :loading="loading" :error="error" :empty="query ? 'No matching errors.' : 'No errors recorded.'" />
   </section>
 </template>
 

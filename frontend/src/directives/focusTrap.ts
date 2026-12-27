@@ -30,6 +30,7 @@ function focusable(el: HTMLElement): HTMLElement[] {
 
 export const vFocusTrap: Directive<HTMLElement, FocusTrapValue | undefined> = {
   mounted(el: HTMLElement, binding: DirectiveBinding<FocusTrapValue | undefined>) {
+    if (!binding.value) return
     const previouslyFocused = document.activeElement as HTMLElement | null
 
     const handler = (e: KeyboardEvent): void => {

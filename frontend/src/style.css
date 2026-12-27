@@ -1,15 +1,5 @@
 @import 'tailwindcss';
 
-/* ---------------------------------------------------------------------------
-   iris-rs design system — matches the original iris admin UI (Vuexy dark
-   theme on Vuetify 3). Palette lifted verbatim from the reference template:
-   violet primary #7367F0 on a dark navy surface, flat hairline-bordered
-   cards, system sans typography, MDI-style status colors.
-
-   Token NAMES are stable across the app; every page inherits the base
-   element styling + the component classes below, so re-skinning happens here.
---------------------------------------------------------------------------- */
-
 @theme {
   /* Primary = Vuexy violet. Tints (50–200) are translucent so they read as
      tonal overlays on the dark surface; 300–400 are light violets for text
@@ -18,34 +8,34 @@
   --color-brand-100: rgba(115, 103, 240, 0.24);
   --color-brand-200: rgba(115, 103, 240, 0.32);
   --color-brand-300: #b4acf8;
-  --color-brand-400: #8e82f4;
-  --color-brand-500: #7367f0;
-  --color-brand-600: #7367f0;
-  --color-brand-700: #675dd8;
+  --color-brand-400: #b2aaff;
+  --color-brand-500: #6653d9;
+  --color-brand-600: #6653d9;
+  --color-brand-700: #5845c7;
   --color-brand-800: #b4acf8;
   --color-brand-900: #d8d3fb;
 
-  /* Dark theme neutrals (Vuexy dark). */
-  --color-ink: #e1def5;
-  --color-ink-soft: rgba(225, 222, 245, 0.68);
-  --color-ink-faint: rgba(225, 222, 245, 0.6);
-  --color-line: rgba(225, 222, 245, 0.12);
-  --color-surface: #2f3349;
-  --color-canvas: #25293c;
-  --color-inset: #353a52;
+  /* Application surfaces */
+  --color-ink: #f1f5f9;
+  --color-ink-soft: #b8c5d9;
+  --color-ink-faint: #a2b1c8;
+  --color-line: #34445c;
+  --color-surface: #1e293b;
+  --color-canvas: #111827;
+  --color-inset: #273449;
 
   /* Chrome (app bar / nav drawer) share the surface color. */
-  --color-chrome: #2f3349;
-  --color-chrome-line: rgba(225, 222, 245, 0.12);
-  --color-chrome-soft: rgba(225, 222, 245, 0.68);
-  --color-chrome-bright: #e1def5;
+  --color-chrome: #172033;
+  --color-chrome-line: #34445c;
+  --color-chrome-soft: #b8c5d9;
+  --color-chrome-bright: #f1f5f9;
 
-  /* MDI status vocabulary (Vuexy). */
-  --color-success: #28c76f;
+  /* Status colors */
+  --color-success: #34d399;
   --color-info: #00bad1;
-  --color-warn: #ff9f43;
-  --color-danger: #ff4c51;
-  --color-idle: rgba(225, 222, 245, 0.6);
+  --color-warn: #fbbf24;
+  --color-danger: #fb7185;
+  --color-idle: #a2b1c8;
 
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
@@ -82,13 +72,13 @@
   }
   /* Page title. */
   h2 {
-    font-size: 1.5rem;
+    font-size: 1.625rem;
     letter-spacing: -0.01em;
     margin: 0 0 1.25rem;
   }
   /* Section heading inside a page / card. */
   h3 {
-    font-size: 1.0625rem;
+    font-size: 1.125rem;
     margin: 0 0 0.75rem;
   }
 
@@ -241,7 +231,7 @@
   }
   thead th {
     text-align: left;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--color-ink-soft);
     background: var(--color-inset);
@@ -320,7 +310,7 @@
   }
 
   .btn-danger {
-    background: var(--color-danger) !important;
+    background: #be2646 !important;
   }
   .btn-danger:hover:not(:disabled) {
     background: #e64449 !important;
@@ -404,7 +394,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     padding: 0.15rem 0.55rem;
     border-radius: 0.3rem;
@@ -481,4 +471,40 @@
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+}
+
+/* Shared layout constraints for operator screens. */
+html {color-scheme:dark}
+body {font-variant-numeric:tabular-nums}
+button:focus-visible,summary:focus-visible {outline:2px solid var(--color-brand-300)!important;outline-offset:3px}
+fieldset,form label,dd,.card {min-width:0}
+dd,.drawer {overflow-wrap:anywhere}
+.card,fieldset {border-radius:.875rem}
+.drawer-body > p,.drawer-body > button {margin:.75rem 1.25rem 0}
+.muted {color:var(--color-ink-soft);font-size:.875rem}
+summary {cursor:pointer}
+.pager .pages {flex-wrap:wrap}
+.table-card:has(> table) {overflow-x:auto!important}
+@media(max-width:760px) {
+  .drawer[role=dialog] {width:100vw!important;max-width:100vw!important;height:100dvh!important}
+  .pager .controls {gap:.6rem;max-width:100%}
+  .appbar {gap:.5rem!important;padding:0 .75rem!important}
+  .appbar .badge {font-size:.75rem;line-height:1.15}
+  .appbar .signout,.appbar .nav-toggle {flex:none}
+  .appbar .alerts {font-size:.75rem}
+  .page-header-actions {max-width:100%}
+  .page-header-actions select {width:auto}
+  .table-scroll {max-width:100%}
+  fieldset {padding:1rem}
+}
+.sticky-actions {position:sticky;bottom:0;background:var(--color-surface);padding:.75rem 0}
+@media(max-width:760px) {
+  table.mobile-records, .mobile-records tbody, .mobile-records tr, .mobile-records td {
+    display:block;width:100%!important;min-width:0!important;max-width:none!important;
+    white-space:normal!important;text-align:left!important;overflow-wrap:anywhere;
+  }
+  .mobile-records thead {display:none}
+  .mobile-records tr {background:var(--color-surface);border:1px solid var(--color-line);border-radius:.875rem;padding:.75rem;margin-bottom:.75rem}
+  .mobile-records tbody td {border:0;padding:.4rem!important}
+  .mobile-records td[data-label]::before {content:attr(data-label);display:block;font:500 .8125rem var(--font-sans);color:var(--color-ink-soft);margin-bottom:.2rem}
 }

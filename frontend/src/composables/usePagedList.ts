@@ -1,3 +1,4 @@
+import { useViewQuery } from './useViewQuery'
 import { getCurrentScope, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useLatestRequest } from './useLatestRequest'
 import type { ListParams } from '../services/paging'
@@ -8,9 +9,10 @@ const SEARCH_DELAY = 250
 export function usePagedList<T>(load: Load<T>, remote = () => true) {
   const rows = shallowRef<T[]>([])
   const error = ref('')
-  const page = ref(1)
-  const pageSize = ref(50)
-  const query = ref('')
+  const view = useViewQuery()
+  const page = ref(view.page())
+  const pageSize = ref(view.size(50))
+  const query = ref(view.get('q'))
   const total = ref(0)
   const loading = ref(false)
   const requests = useLatestRequest()
@@ -28,9 +30,9 @@ export function usePagedList<T>(load: Load<T>, remote = () => true) {
   function reset() {
     resetting = true
     clear()
-    page.value = 1
-    pageSize.value = 50
-    query.value = ''
+    page.value = view.page()
+    pageSize.value = view.size(50)
+    query.value = view.get('q')
     total.value = 0
     resetting = false
   }
@@ -64,6 +66,9 @@ export function usePagedList<T>(load: Load<T>, remote = () => true) {
     }
   }
 
+  watch([query,page,pageSize], () => {
+    view.save({q:query.value.trim(),page:page.value>1 ? page.value : undefined,page_size:pageSize.value!==50 ? pageSize.value : undefined})
+  })
   watch(page, () => {
     if (resetting) return
     clear()

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
 import Pager from '../../components/Pager.vue'
@@ -29,7 +30,7 @@ const emptyForm = () => ({ address: '', reason: '', mailclass: '', ttl_secs: 0 }
 
 const auth = useAuthStore()
 const writable = computed(() => auth.can('suppression:write'))
-const filter = reactive<SuppressionFilter>({ search: '', source: '', reason: '', state: '' })
+const filter = reactive<SuppressionFilter>({ search: new URLSearchParams(location.search).get('search') ?? '', source: '', reason: '', state: '' })
 /** What the shown list was asked for; typing changes nothing until "Search". */
 const applied = ref<SuppressionFilter>({ ...filter })
 const found = ref<SuppressionPage | null>(null)
@@ -93,7 +94,7 @@ async function add(): Promise<void> {
   }
 }
 async function remove(entry: Suppression): Promise<void> {
-  if (!window.confirm(`Remove the suppression of ${entry.address}? Mail to it is accepted again.`)) return
+  if (!(await ask(`Remove the suppression of ${entry.address}? Mail to it is accepted again.`, 'Remove suppression'))) return
   try {
     await deleteSuppression(entry.id)
     await changed()
@@ -160,7 +161,7 @@ onMounted(load)
     <template v-else-if="found">
       <p class="soft">{{ found.meta.total.toLocaleString() }} {{ found.meta.total === 1 ? 'entry' : 'entries' }}</p>
       <div v-if="found.data.length" class="scroll">
-        <table>
+        <table class="mobile-records">
           <thead>
             <tr>
               <th scope="col">Address</th>

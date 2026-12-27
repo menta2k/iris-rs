@@ -17,6 +17,9 @@ use crate::state::AppState;
 
 #[derive(Debug, Default, Deserialize)]
 pub struct MailQuery {
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub source: Option<String>,
+    pub q: Option<String>,
     pub kind: Option<String>,
     pub domain: Option<String>,
     pub recipient: Option<String>,
@@ -34,6 +37,8 @@ impl MailQuery {
     }
     fn filter(&self) -> MailRecordFilter {
         MailRecordFilter {
+            since: self.since,
+            source: self.source.clone(),
             kind: self.kind.clone(),
             domain: self.domain.clone(),
             recipient: self.recipient.clone(),
@@ -67,7 +72,14 @@ pub async fn list_mail(
     Query(q): Query<MailQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let page = s.services()?.mail.list(q.filter(), q.pagination()).await?;
+    let page = s
+        .services()?
+        .mail
+        .search(
+            q.filter(),
+            iris_core::model::Search::new(q.pagination(), q.q),
+        )
+        .await?;
     Ok(Json(json!({
         "data": page.items.iter().map(mail_json).collect::<Vec<_>>(),
         "meta": { "total": page.total, "page": page.page, "page_size": page.page_size },

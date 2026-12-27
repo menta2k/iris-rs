@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask, notify } from '../services/feedback'
 import { ref } from 'vue'
 
 const props = defineProps<{
@@ -10,6 +11,7 @@ const props = defineProps<{
 const emit = defineEmits<{ saved: [] }>()
 const current = ref('')
 const password = ref('')
+const revealed = ref(false)
 const pending = ref(false)
 const error = ref('')
 const saved = ref(false)
@@ -26,10 +28,11 @@ async function submit() {
     error.value = 'Use at least 12 characters.'
     return
   }
-  if (props.target && !window.confirm(`Replace the password for ${props.target}?`)) return
+  if (props.target && !(await ask(`Replace the password for ${props.target}?`, 'Replace password'))) return
   pending.value = true
   try {
     await props.save(password.value, current.value)
+    notify('Password updated')
     saved.value = true
     emit('saved')
   } catch (e) {
@@ -44,11 +47,12 @@ async function submit() {
 <template>
   <form @submit.prevent="submit">
     <label v-if="personal">Current password
-      <input v-model="current" type="password" autocomplete="current-password" required />
+      <input v-model="current" :type="revealed?'text':'password'" autocomplete="current-password" required />
     </label>
     <label>New password
-      <input v-model="password" type="password" autocomplete="new-password" required />
+      <input v-model="password" :type="revealed?'text':'password'" autocomplete="new-password" required />
     </label>
+    <button type="button" class="btn-ghost" :aria-pressed="revealed" @click="revealed=!revealed">{{ revealed?'Hide':'Show' }} password</button>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="saved" role="status">Password changed.</p>
     <button type="submit" :disabled="pending">Save password</button>

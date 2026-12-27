@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, ref } from 'vue'
 import CrudList from '../outbound/CrudList.vue'
 import { apiFetch } from '../../services/http'
@@ -46,7 +47,7 @@ const post = (action: 'confirm' | 'run'): Promise<void> =>
       action === 'run'
         ? 'Delete and compress old data now? Deleted data cannot be restored.'
         : 'Allow deleting old data as set below, now and every day? Deleted data cannot be restored.'
-    if (!window.confirm(question)) return
+    if (!(await ask(question, 'Run retention'))) return
     await apiFetch(`/retention/${action}`, { method: 'POST' })
     await load()
   })

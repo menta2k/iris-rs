@@ -63,6 +63,7 @@ pub async fn health() -> &'static str {
         crate::handlers::analytics::providers,
         crate::handlers::analytics::sources,
         crate::handlers::analytics::timeline,
+        crate::handlers::analytics::activity,
         crate::handlers::analytics::reasons,
         crate::handlers::maintenance::set_maintenance,
         crate::handlers::domains::health,

@@ -163,3 +163,38 @@ pub async fn reasons(
     let reasons = s.services()?.analytics.reasons(since, &filter).await?;
     Ok(Json(json!({ "data": reasons })))
 }
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ActivityQuery {
+    /// Number of hourly buckets including the in-progress hour.
+    pub hours: u32,
+}
+
+#[utoipa::path(get, path = "/api/v1/dashboard/activity", params(ActivityQuery), responses(
+    (status = 200, description = "Hourly activity for the selected and preceding periods. Empty hours are omitted. End is exclusive."),
+    (status = 400, description = "Unsupported range"),
+    (status = 403, description = "Dashboard access required"),
+))]
+pub async fn activity(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<ActivityQuery>,
+) -> Result<Json<Value>, ApiError> {
+    use chrono::{Duration, DurationRound};
+    u.require(Permission::DashboardRead)?;
+    if !matches!(q.hours, 1 | 6 | 24 | 168 | 720) {
+        return Err(DomainError::validation("Choose 1, 6, 24, 168 or 720 hours").into());
+    }
+    let hour = Duration::hours(1);
+    let end = Utc::now()
+        .duration_trunc(hour)
+        .map_err(|_| DomainError::internal("Invalid time"))?
+        + hour;
+    let since = end - Duration::hours(2 * i64::from(q.hours));
+    let points = s
+        .services()?
+        .analytics
+        .timeline(since, true, &StatsFilter::default())
+        .await?;
+    Ok(Json(json!({"data": points, "end":end})))
+}

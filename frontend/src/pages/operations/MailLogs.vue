@@ -1,5 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import SavedFilters from '../../components/SavedFilters.vue'
+import DataTable from '../../components/DataTable.vue'
+import { useAuthStore } from '../../stores/auth'
+import { copyText } from '../../services/copyText'
+import { useViewQuery } from '../../composables/useViewQuery'
 import { useRoute } from 'vue-router'
 import { listMail, streamEvents, type MailFilter, type MailRecord, type StreamState } from '../../services/observe'
 import { ApiError } from '../../services/http'
@@ -8,6 +13,18 @@ import MessageTimeline from '../../components/MessageTimeline.vue'
 import Pager from '../../components/Pager.vue'
 
 const route = useRoute()
+const auth = useAuthStore()
+const view = useViewQuery()
+const tab = ref('Overview')
+const paused = ref(false)
+const unseen = ref(0)
+const expanded = ref(false)
+function stamp(value:string) {
+  const d = new Date(value)
+  if (Number.isNaN(+d)) return value
+  const time = d.toLocaleTimeString(undefined,{hour12:false})
+  return d.toDateString()===new Date().toDateString() ? time : d.toLocaleDateString(undefined,{month:'short',day:'numeric'}) + ' · ' + time
+}
 const rows = ref<MailRecord[]>([])
 const selected = ref<MailRecord | null>(null)
 const error = ref('')
@@ -18,7 +35,7 @@ const labels = {
   live: 'Live', failed: 'Live unavailable. Click to retry.',
 }
 let generation = 0
-let loading = false
+const loading = ref(false)
 let pending = false
 let refreshTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -32,11 +49,28 @@ const filter = reactive<MailFilter>({
   kind: qp('kind'),
   domain: qp('domain'),
   recipient: qp('recipient'),
+  q: qp('q'), source: qp('source'), classification: qp('classification'),
+
 })
 /** What the list shows. Live updates must not use what is still being typed. */
-let applied: MailFilter = { ...filter }
-const page = ref(1)
-const pageSize = ref(25)
+const applied = ref<MailFilter>({ ...filter })
+const hours = ref(['1','6','24','168','720'].includes(qp('hours')) ? qp('hours') : '')
+const appliedHours = ref(hours.value)
+const chips = computed(()=>Object.entries(applied.value).filter(([,v])=>v))
+function restore(saved:Record<string,string>) {
+  for (const k of Object.keys(filter)) Object.assign(filter,{[k]:saved[k] ?? ''})
+  hours.value=saved.hours ?? ''
+  search()
+}
+function clear(key?:string) {
+  Object.assign(filter,applied.value)
+  hours.value = appliedHours.value
+  if (key==='hours' || !key) hours.value=''
+  for (const k of Object.keys(filter)) if (!key || key===k) Object.assign(filter,{[k]:''})
+  search()
+}
+const page = ref(view.page())
+const pageSize = ref(view.size(25))
 const total = ref(0)
 let stopStream: (() => void) | null = null
 
@@ -47,19 +81,23 @@ function messageOf(e: unknown): string {
 
 async function refresh(): Promise<void> {
   const request = ++generation
-  loading = true
+  loading.value = true
   pending = false
   clearTimeout(refreshTimer)
   refreshTimer = undefined
   error.value = ''
   try {
     const clean: MailFilter = {
-      kind: applied.kind || undefined,
-      domain: applied.domain || undefined,
-      recipient: applied.recipient || undefined,
+      ...applied.value,
+      since: [1,6,24,168,720].includes(+appliedHours.value)
+        ? new Date((Math.floor(Date.now()/3600000)+1-Number(appliedHours.value))*3600000).toISOString() : undefined,
+      kind: applied.value.kind || undefined,
+      domain: applied.value.domain || undefined,
+      recipient: applied.value.recipient || undefined,
       page: page.value,
       page_size: pageSize.value,
     }
+    view.save({...applied.value, hours:appliedHours.value, page:page.value>1 ? page.value : undefined, page_size:pageSize.value===25 ? undefined:pageSize.value})
     const reply = await listMail(clean)
     if (request !== generation) return
     rows.value = reply.data
@@ -68,7 +106,7 @@ async function refresh(): Promise<void> {
     if (request === generation) error.value = messageOf(e)
   } finally {
     if (request === generation) {
-      loading = false
+      loading.value = false
       if (pending) queueRefresh()
     }
   }
@@ -76,17 +114,22 @@ async function refresh(): Promise<void> {
 
 /** Reset to page 1 and reload — used by the filter form and page-size change. */
 function search(): void {
-  applied = { ...filter }
+  applied.value = { ...filter }
+  appliedHours.value = hours.value
+  rows.value = []
+  unseen.value = 0
   page.value = 1
   void refresh()
 }
 
 function onPage(p: number): void {
+  rows.value=[]
   page.value = p
   void refresh()
 }
 
 function onPageSize(n: number): void {
+  rows.value=[]
   pageSize.value = n
   page.value = 1
   void refresh()
@@ -94,16 +137,17 @@ function onPageSize(n: number): void {
 
 function queueRefresh() {
   pending = true
-  if (!loading && refreshTimer === undefined) refreshTimer = setTimeout(refresh, 150)
+  if (!loading.value && refreshTimer === undefined) refreshTimer = setTimeout(refresh, 150)
 }
 
 function startLive() {
   stopStream = streamEvents(() => {
     liveCount.value++
+    if (paused.value || page.value>1 || selected.value) { unseen.value++; return }
     queueRefresh()
   }, next => {
     state.value = next
-    if (next === 'live') queueRefresh()
+    if (next === 'live' && !paused.value && page.value === 1 && !selected.value) queueRefresh()
     if (next === 'unauthorized' || next === 'forbidden' || next === 'failed') stopStream = null
   })
 }
@@ -116,7 +160,21 @@ function stopLive() {
   refreshTimer = undefined
 }
 
+function catchUp() {
+  paused.value=false
+  unseen.value=0
+  page.value=1
+  void refresh()
+}
+function pause() {
+  paused.value=true
+  pending=false
+  clearTimeout(refreshTimer)
+  refreshTimer=undefined
+}
 function toggleLive() {
+  paused.value=false
+  unseen.value=0
   if (stopStream) stopLive()
   else startLive()
 }
@@ -138,8 +196,9 @@ onUnmounted(() => {
       description="Delivery, bounce and feedback events as they happen. Click a row for the full record."
     >
       <template #actions>
+        <button v-if="state==='live'" class="btn-ghost" @click="paused ? catchUp() : pause()">{{ paused ? 'Resume' : 'Pause' }}</button>
         <button type="button" :class="state === 'live' ? 'btn-live' : 'btn-ghost'" @click="toggleLive">
-          {{ state === 'live' ? `● Live (${liveCount})` : labels[state] }}
+          {{ paused && state==='live' ? 'Paused' : state === 'live' ? `● Live (${liveCount})` : labels[state] }}
         </button>
       </template>
     </PageHeader>
@@ -147,47 +206,33 @@ onUnmounted(() => {
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <form class="card filters" @submit.prevent="search">
-      <input v-model="filter.kind" placeholder="type (Delivery/Bounce/…)" />
-      <input v-model="filter.domain" placeholder="domain" />
-      <input v-model="filter.recipient" placeholder="recipient" />
+      <label>Event type<input v-model="filter.kind" list="event-types" placeholder="All types" /></label>
+      <datalist id="event-types"><option v-for="k in ['Delivery','Bounce','TransientFailure','Expiration','Reception','Rejection']" :key="k">{{k}}</option></datalist>
+      <label>Domain<input v-model="filter.domain" placeholder="Any domain" /></label>
+      <label class="wide">Search<input v-model="filter.q" placeholder="Sender, recipient, message ID, response…" /></label>
+      <label>Time range<select v-model="hours"><option value="">All time</option><option v-for="h in [1,6,24,168,720]" :key="h" :value="String(h)">{{ h>24 ? h/24+' days' : h+'h' }}</option></select></label>
+      <template v-if="expanded">
+        <label>Recipient<input v-model="filter.recipient" placeholder="Exact address" /></label>
+        <label>VMTA<input v-model="filter.source" placeholder="Source name" /></label>
+        <label>Classification<input v-model="filter.classification" /></label>
+      </template>
+      <button type="button" class="btn-ghost" :aria-expanded="expanded" @click="expanded=!expanded">{{ expanded ? 'Fewer filters' : 'More filters' }}</button>
       <button type="submit">Filter</button>
     </form>
-
-    <div class="card table-card table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>Type</th>
-            <th>Recipient</th>
-            <th>Domain</th>
-            <th>Response</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="r in rows"
-            :key="r.id"
-            class="row"
-            tabindex="0"
-            role="button"
-            :aria-label="`View ${r.type} record for ${r.recipient ?? 'recipient'}`"
-            @click="selected = r"
-            @keydown.enter="selected = r"
-            @keydown.space.prevent="selected = r"
-          >
-            <td class="mono">{{ r.occurred_at }}</td>
-            <td>{{ r.type }}</td>
-            <td>{{ r.recipient ?? '—' }}</td>
-            <td>{{ r.domain ?? '—' }}</td>
-            <td>{{ r.response ?? '—' }}</td>
-          </tr>
-          <tr v-if="rows.length === 0">
-            <td colspan="5" class="empty">No records.</td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="chips">
+      <button v-for="[key,v] in chips" :key="key" class="btn-ghost" @click="clear(key)">{{ key==='q'?'Search':key }} · {{v}} ×</button>
+      <button v-if="appliedHours" class="btn-ghost" @click="clear('hours')">{{appliedHours}}h ×</button>
+      <button v-if="chips.length || appliedHours" class="btn-ghost" @click="clear()">Clear all</button>
+      <button v-if="unseen" @click="catchUp">{{unseen}} new {{ unseen === 1 ? 'event' : 'events' }} · Show latest</button>
     </div>
+    <SavedFilters scope="mail" :filters="{...Object.fromEntries(chips),hours:appliedHours}" @apply="restore" />
+    <DataTable name="Mail logs" :rows="rows" :columns="['occurred_at','type','recipient','domain','response']"
+      :labels="{occurred_at:'Time'}" paged interactive exportable :loading="loading" :error="error"
+      :describe="r=>'View '+r.type+' record for '+r.recipient" @open="r=>{selected=r;tab='Overview'}">
+      <template #occurred_at="{text}"><time class="mono" :title="text">{{stamp(text)}}</time></template>
+      <template #type="{text}"><span class="badge" :class="text==='Delivery' ? 'badge-ok' : text==='Bounce'||text==='Expiration' ? 'badge-bad':'badge-warn'">{{ text }}</span></template>
+      <template #response="{text}"><span class="response" :title="text">{{ text }}</span></template>
+    </DataTable>
 
     <Pager
       :page="page"
@@ -207,7 +252,10 @@ onUnmounted(() => {
     >
       <button type="button" class="close btn-ghost" aria-label="Close" @click="selected = null">×</button>
       <h3>{{ selected.type }} · {{ selected.kumo_id }}</h3>
+      <div class="chips"><button v-for="t in ['Overview','Timeline','SMTP response','Record']" :key="t" :aria-pressed="tab===t" :class="{'btn-ghost':tab!==t}" @click="tab=t">{{ t }}</button></div>
+      <template v-if="tab==='Overview'">
       <dl>
+        <dt>Occurred</dt><dd>{{selected.occurred_at}}</dd>
         <dt>Recipient</dt><dd>{{ selected.recipient ?? '—' }}</dd>
         <dt>Sender</dt><dd>{{ selected.sender ?? '—' }}</dd>
         <dt>Classification</dt><dd>{{ selected.classification ?? '—' }}</dd>
@@ -216,77 +264,36 @@ onUnmounted(() => {
         <dt>Diagnostic</dt><dd>{{ selected.diagnostic ?? '—' }}</dd>
         <dt>Next attempt</dt><dd>{{ selected.next_attempt ?? '—' }}</dd>
       </dl>
-      <h4>What happened</h4>
-      <MessageTimeline :message-id="selected.kumo_id" />
+      <div class="chips">
+        <button class="btn-ghost" @click="copyText(selected.kumo_id)">Copy message ID</button>
+        <button v-if="selected.recipient" class="btn-ghost" @click="copyText(selected.recipient)">Copy recipient</button>
+        <button v-if="selected.sender" class="btn-ghost" @click="copyText(selected.sender)">Copy sender</button>
+      </div>
+      <div class="chips">
+        <router-link :to="{path:'/operations/messages',query:{message_id:selected.kumo_id}}">Message history</router-link>
+        <router-link v-if="auth.can('queue:read') && selected.domain" :to="{path:'/operations/queues',query:{search:selected.domain}}">Related queues</router-link>
+        <router-link v-if="auth.can('suppression:read') && selected.recipient" :to="{path:'/domain-safety/suppressions',query:{search:selected.recipient}}">Suppressions</router-link>
+        <router-link v-if="auth.can('dkim:read')" to="/domain-safety/health">Domain health</router-link>
+      </div>
+      </template>
+      <pre v-else-if="tab==='SMTP response'">{{selected.response ?? 'No response recorded.'}}
+{{selected.diagnostic}}</pre>
+      <pre v-else-if="tab==='Record'">{{JSON.stringify(selected,null,2)}}</pre>
+      <MessageTimeline v-else :message-id="selected.kumo_id" />
     </aside>
   </section>
 </template>
 
 <style scoped>
-.filters {
-  display: flex;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-  flex-wrap: wrap;
-  align-items: center;
-}
-.filters input {
-  flex: 1;
-  min-width: 10rem;
-}
-.btn-live {
-  background: var(--color-success) !important;
-}
-.btn-live:hover {
-  background: #24b364 !important;
-}
-.table-card {
-  padding: 0;
-  overflow-y: visible;
-}
-.table-card :deep(th),
-.table-card :deep(td) {
-  padding-left: 1.25rem;
-}
-.mono {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--color-ink-soft);
-  white-space: nowrap;
-}
-.empty {
-  color: var(--color-ink-faint);
-  text-align: center;
-}
-.row {
-  cursor: pointer;
-}
-.row:hover {
-  background: var(--color-canvas);
-}
-.drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  width: 26rem;
-  max-width: 90vw;
-  height: 100%;
-  background: var(--color-surface);
-  border-left: 1px solid var(--color-line);
-  padding: 1.5rem;
-  overflow: auto;
-  box-shadow: -8px 0 24px rgb(0 0 0 / 0.4);
-  z-index: 30;
-}
-.drawer .close {
-  float: right;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  font-size: 1.1rem;
-  line-height: 1;
-}
-.drawer h3 {
-  margin-top: 0.25rem;
-}
+.filters,.chips {display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin-bottom:1rem}
+.filters label {flex:1 1 8rem;min-width:0}
+.filters .wide {flex:2 1 16rem}
+.chips {margin-top:1rem;align-items:center;font-size:.875rem}
+.chips button {overflow-wrap:anywhere;max-width:100%}
+.btn-live {background:var(--color-success)!important;color:var(--color-canvas)!important}
+.response {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.drawer {width:34rem;overflow-wrap:anywhere}
+.close {float:right}
+pre {white-space:pre-wrap}
+time {white-space:nowrap}
 </style>

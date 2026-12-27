@@ -380,6 +380,8 @@ pub struct NewMailRecord {
 /// Filters for the Mail Logs query.
 #[derive(Debug, Clone, Default)]
 pub struct MailRecordFilter {
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub source: Option<String>,
     pub kind: Option<String>,
     pub domain: Option<String>,
     pub recipient: Option<String>,

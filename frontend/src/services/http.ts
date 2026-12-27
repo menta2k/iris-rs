@@ -43,6 +43,12 @@ export interface RequestOptions {
   token?: string | null
 }
 
+let requests = new AbortController()
+export function cancelRequests() {
+  requests.abort()
+  requests = new AbortController()
+}
+
 async function send(path: string, options: RequestOptions): Promise<Response> {
   const { method = 'GET', body } = options
   const token = options.token !== undefined ? options.token : getToken()
@@ -56,12 +62,18 @@ async function send(path: string, options: RequestOptions): Promise<Response> {
     headers.authorization = `Bearer ${token}`
   }
 
-  return fetch(`${BASE}${path}`, {
-    signal: options.signal,
+  const response = await fetch(`${BASE}${path}`, {
+    signal: options.signal ? AbortSignal.any?.([requests.signal, options.signal]) ?? options.signal : requests.signal,
     method,
     headers,
     body: file ? body : body !== undefined ? JSON.stringify(body) : undefined,
   })
+  // A wrong current password is a form error, not an expired session.
+  if (response.status === 401 && token && token === getToken() && !path.startsWith('/auth/')) {
+    window.dispatchEvent(new Event('iris:expired'))
+  }
+  if (response.ok && method !== "GET" && !path.startsWith("/auth/")) window.dispatchEvent(new Event("iris:configuration"))
+  return response
 }
 
 /** Save what `path` answers as a file. */

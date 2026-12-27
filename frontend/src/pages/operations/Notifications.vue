@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, reactive, ref } from 'vue'
 import ChannelForm from '../../components/ChannelForm.vue'
 import IntegrationBadge from '../../components/IntegrationBadge.vue'
@@ -53,7 +54,7 @@ async function test(channel: Channel): Promise<void> {
 }
 
 async function remove(channel: Channel): Promise<void> {
-  if (!window.confirm(`Delete ${channel.name}?`)) return
+  if (!(await ask(`Delete ${channel.name}?`, 'Delete'))) return
   try {
     await deleteChannel(channel.id)
     if (editing.value?.id === channel.id) editing.value = undefined

@@ -1,12 +1,31 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import ConfigState from './components/ConfigState.vue'
+import { clearFilters } from './components/SavedFilters.vue'
+import FeedbackHost from './components/FeedbackHost.vue'
+import { finishConfirmation, notify } from './services/feedback'
+import { useRouter, useRoute } from 'vue-router'
 import AlertBadge from './components/AlertBadge.vue'
 import NavSidebar from './components/NavSidebar.vue'
 import { useAuthStore } from './stores/auth'
 
 const auth = useAuthStore()
 const route = useRoute()
+const router = useRouter()
+const small = window.matchMedia('(max-width: 900px)')
+const mobile = ref(small.matches)
+const toggle = ref<HTMLButtonElement>()
+function resize() {
+  mobile.value = small.matches
+  if (!mobile.value) navOpen.value = false
+}
+function signOut() {
+  auth.logout()
+  void router.replace('/login')
+}
+function sessionChanged(e: StorageEvent) {
+  if ((e.key === 'iris_token' || e.key === null) && e.newValue !== auth.token) location.reload()
+}
 
 // Chrome (nav) only once authenticated and off the login page.
 const showChrome = computed(() => auth.isAuthenticated && route.path !== '/login')
@@ -18,9 +37,31 @@ watch(
   () => route.fullPath,
   () => {
     navOpen.value = false
+    finishConfirmation()
   },
 )
 
+watch(navOpen, open => {
+  if (!open && mobile.value) toggle.value?.focus()
+}, {flush:'post'})
+watch(showChrome, shown => {
+  if (!shown) {
+    finishConfirmation()
+    clearFilters()
+    notify('')
+    navOpen.value = false
+  }
+})
+onMounted(() => {
+  small.addEventListener('change', resize)
+  window.addEventListener('iris:expired', signOut)
+  window.addEventListener('storage', sessionChanged)
+})
+onUnmounted(() => {
+  small.removeEventListener('change', resize)
+  window.removeEventListener('iris:expired', signOut)
+  window.removeEventListener('storage', sessionChanged)
+})
 function onKey(e: KeyboardEvent): void {
   if (e.key === 'Escape') navOpen.value = false
 }
@@ -30,38 +71,40 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
 <template>
   <div class="app-shell">
-    <a v-if="showChrome" href="#main-content" class="skip-link">Skip to main content</a>
+    <FeedbackHost />
+    <a v-if="showChrome && !navOpen" href="#main-content" class="skip-link">Skip to main content</a>
     <div class="layout">
-      <NavSidebar v-if="showChrome" :open="navOpen" @close="navOpen = false" />
+      <NavSidebar v-if="showChrome && (!mobile || navOpen)" :key="String(mobile)" :open="navOpen" @close="navOpen = false" />
       <div
         v-if="showChrome && navOpen"
         class="nav-backdrop"
         aria-hidden="true"
         @click="navOpen = false"
       ></div>
-      <div class="main-col">
+      <div class="main-col" :inert="mobile && navOpen">
         <header v-if="showChrome" class="appbar">
           <button
             type="button"
-            class="btn-ghost nav-toggle"
+            ref="toggle" class="btn-ghost nav-toggle"
             :aria-expanded="navOpen"
             aria-label="Toggle navigation menu"
             @click="navOpen = !navOpen"
           >
             <span class="burger" aria-hidden="true"></span>
           </button>
+          <ConfigState v-if="auth.can('vmta:read')" />
           <div class="appbar-spacer"></div>
           <AlertBadge v-if="auth.can('alerts:read')" />
           <div v-if="auth.user" class="whoami">
             <span class="whoami-email">{{ auth.user.email }}</span>
             <span class="whoami-role">{{ auth.user.roles.join(', ') }}</span>
           </div>
-          <button type="button" class="btn-ghost signout" @click="auth.logout()">
+          <button type="button" class="btn-ghost signout" @click="signOut">
             Sign out
           </button>
         </header>
         <main id="main-content" class="content" :class="{ 'content-plain': !showChrome }">
-          <router-view />
+          <router-view v-if="showChrome || route.meta.public" />
         </main>
       </div>
     </div>
@@ -109,7 +152,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
   position: sticky;
   top: 0;
   z-index: 20;
-  height: 3.5rem;
+  min-height: 3.5rem;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -160,6 +204,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
   background: rgba(0, 0, 0, 0.5);
 }
 .whoami {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -200,6 +246,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 }
 
 @media (max-width: 640px) {
+  .appbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "menu policy logout" "menu alerts logout";
+    row-gap: 0 !important;
+  }
+  .appbar-spacer {display: none}
+  .nav-toggle {grid-area: menu}
+  .signout {grid-area: logout}
+  .appbar :deep(.badge) {grid-area: policy; justify-self: center; align-self: end}
+  .appbar :deep(.alerts) {grid-area: alerts; justify-self: center; padding: 0 .4rem}
+  .appbar :deep(.badge:only-of-type), .appbar :deep(.alerts:only-of-type) {grid-row: 1 / 3; align-self: center}
+
   .content {
     padding: 1.25rem 1rem;
   }

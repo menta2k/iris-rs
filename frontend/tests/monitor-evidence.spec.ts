@@ -36,6 +36,8 @@ it('keeps unknown settings, rejects arrays and confirms channel tests',async()=>
   const w=mount(SystemMonitor)
   await flushPromises()
   expect(w.get('textarea').element.value).toContain('custom')
+  await w.get('input[type=number]').setValue('42')
+  expect(JSON.parse(w.get('textarea').element.value)).toEqual({custom:42})
   await w.get('textarea').setValue('[]')
   await w.get('form').trigger('submit')
   expect(w.get('[role=alert]').text()).toContain('object')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../services/feedback'
 import { computed, onMounted, ref } from 'vue'
 import { ApiError } from '../services/http'
 import {
@@ -77,7 +78,7 @@ async function run(action: QueueActionName): Promise<void> {
   const where = node.value ? `on ${node.value}` : 'on all nodes'
   const what = props.current ? `the ${waiting.value.toLocaleString()} messages waiting` : 'all mail waiting'
   const question = `Bounce ${what} in ${props.queue.name} ${where}? It is not delivered, and this cannot be undone.`
-  if (action === 'bounce' && !window.confirm(question)) return
+  if (action === 'bounce' && !(await ask(question, 'Bounce messages'))) return
   const suspend = action === 'suspend'
   busy.value = action
   error.value = ''

@@ -134,7 +134,7 @@ onUnmounted(() => clearInterval(timer))
       {{ state || severity ? 'No incident matches.' : 'Nothing has happened so far.' }}
     </p>
     <div v-else-if="incidents" class="scroll">
-      <table>
+      <table class="mobile-records">
         <thead>
           <tr>
             <th scope="col">Severity</th>
@@ -145,13 +145,13 @@ onUnmounted(() => clearInterval(timer))
         </thead>
         <tbody>
           <tr v-for="i in incidents" :key="i.id" :class="{ over: i.state === 'resolved' }">
-            <td><span class="severity" :class="i.severity"><span aria-hidden="true">{{ SEVERITY[i.severity].mark }}</span> {{ SEVERITY[i.severity].label }}</span></td>
-            <td class="problem">
+            <td data-label="Severity"><span class="severity" :class="i.severity"><span aria-hidden="true">{{ SEVERITY[i.severity].mark }}</span> {{ SEVERITY[i.severity].label }}</span></td>
+            <td data-label="Problem" class="problem">
               <RouterLink :to="`/operations/alerts/${i.id}`">{{ i.rule }}: {{ i.subject }}</RouterLink>
               <span class="soft sub">{{ i.summary }}</span>
             </td>
-            <td><time :datetime="i.started_at">{{ when(i.started_at) }}</time></td>
-            <td>{{ condition(i) }}</td>
+            <td data-label="Since"><time :datetime="i.started_at">{{ when(i.started_at) }}</time></td>
+            <td data-label="State">{{ condition(i) }}</td>
           </tr>
         </tbody>
       </table>

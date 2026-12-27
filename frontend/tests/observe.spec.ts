@@ -66,6 +66,27 @@ describe('MailLogs page', () => {
     expect(wrapper.find('.drawer').text()).toContain('k1')
   })
 
+  it('counts events while paused and refreshes once on resume', async () => {
+    vi.mocked(listMail).mockResolvedValue({ data: [], meta: { total: 0, page: 1, page_size: 50 } })
+    const wrapper = mount(MailLogs)
+    await flushPromises()
+    const [event, state] = vi.mocked(streamEvents).mock.calls[0]
+    state('live')
+    await flushPromises()
+    const button = wrapper.findAll('button').find(b => b.text() === 'Pause')!
+    await button.trigger('click')
+    event(record())
+    event(record())
+    await flushPromises()
+    expect(wrapper.text()).toContain('2 new events')
+    expect(listMail).toHaveBeenCalledOnce()
+    await button.trigger('click')
+    await flushPromises()
+    expect(listMail).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('2 new events')
+    wrapper.unmount()
+  })
+
   it('applies filters through the service', async () => {
     vi.mocked(listMail).mockResolvedValue({ data: [], meta: { total: 0, page: 1, page_size: 50 } })
     const wrapper = mount(MailLogs)

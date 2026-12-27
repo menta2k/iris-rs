@@ -341,6 +341,7 @@ pub fn build_router(state: AppState) -> Router {
             "/dashboard/stats",
             get(handlers::operations::dashboard_stats),
         )
+        .route("/dashboard/activity", get(handlers::analytics::activity))
         .route("/queues", get(handlers::queues::list))
         .route("/queues/action", post(handlers::queues::action))
         .route(

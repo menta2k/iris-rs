@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AcmeAccountCard from '../../components/AcmeAccountCard.vue'
 import DnsProvidersCard from '../../components/DnsProvidersCard.vue'
@@ -75,7 +76,7 @@ const renew = (c: Certificate): Promise<void> =>
 const remove = (c: Certificate): Promise<void> =>
   attempt(async () => {
     const question = `Delete the certificate for ${c.domain}? It is no longer renewed. The files stay on the nodes.`
-    if (!window.confirm(question)) return
+    if (!(await ask(question, 'Delete certificate'))) return
     await deleteCertificate(c.id)
     await loadCertificates()
   })

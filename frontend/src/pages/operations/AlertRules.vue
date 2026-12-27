@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onMounted, ref } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
 import {
@@ -103,7 +104,7 @@ async function change(what: () => Promise<unknown>): Promise<void> {
   busy.value = false
 }
 async function remove(r: AlertRule): Promise<void> {
-  if (!window.confirm(`Delete the rule "${r.name}"? Its open incidents end.`)) return
+  if (!(await ask(`Delete the rule "${r.name}"? Its open incidents end.`, 'Delete'))) return
   await change(() => deleteAlertRule(r.id))
 }
 function edit(r: AlertRule | null): void {

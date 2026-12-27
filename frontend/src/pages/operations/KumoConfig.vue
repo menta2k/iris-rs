@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ask } from '../../services/feedback'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   applyConfig,
@@ -128,7 +129,7 @@ async function apply(): Promise<void> {
   try {
     await refreshing
     const question = doubt()
-    if (question && !window.confirm(question)) return
+    if (question && !(await ask(question, 'Continue'))) return
     lastApply.value = await applyConfig(preview.value.revision, note.value.trim(), rollout())
     note.value = ''
     await Promise.all([refresh(), panel.value?.load()])
