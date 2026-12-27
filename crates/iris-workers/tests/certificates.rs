@@ -18,6 +18,8 @@ const DOMAIN: &str = "mx.example.com";
 #[derive(Default)]
 struct Authority {
     down: AtomicBool,
+    /// Until somebody registers again.
+    lost_account: AtomicBool,
     registered: AtomicUsize,
     issued: AtomicUsize,
 }
@@ -26,6 +28,7 @@ struct Authority {
 impl CertificateAuthority for Authority {
     async fn register(&self, email: &str, _: &str) -> DomainResult<String> {
         self.registered.fetch_add(1, Ordering::SeqCst);
+        self.lost_account.store(false, Ordering::SeqCst);
         Ok(format!("credentials of {email}"))
     }
     async fn issue(
@@ -37,6 +40,9 @@ impl CertificateAuthority for Authority {
         assert_eq!(credentials, "credentials of ops@example.com");
         if self.down.load(Ordering::SeqCst) {
             return Err(DomainError::upstream("authority is down"));
+        }
+        if self.lost_account.load(Ordering::SeqCst) {
+            return Err(DomainError::upstream(iris_acme::UNKNOWN_ACCOUNT));
         }
         dns.set_txt(domain, "v").await?;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -141,6 +147,13 @@ async fn a_request_waits_for_an_account_and_is_then_issued() {
     job.tick().await.unwrap();
     assert_eq!(s.get().await.fingerprint.as_deref(), Some("f1"));
     assert_eq!(s.authority.registered.load(Ordering::SeqCst), 1);
+
+    // The authority forgot the account.
+    s.authority.lost_account.store(true, Ordering::SeqCst);
+    s.repo.renew(s.get().await.id).await.unwrap();
+    job.tick().await.unwrap();
+    assert_eq!(s.get().await.fingerprint.as_deref(), Some("f2"));
+    assert_eq!(s.authority.registered.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

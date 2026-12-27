@@ -54,7 +54,8 @@ Set `injection.smtp_addr` if
   allow-list or set `smtp_auth: true`.
 
 Connections to other hosts are encrypted and the certificate is checked, unless
-`tls_insecure` is set. A listener that requires a password is preferred, because the
+`tls_insecure` is set. With `smtp_auth`, inbox probes sign in with the first enabled
+injection credential. A listener that requires a password is preferred, because the
 allowed From domains only apply there. If the connection breaks before the answer, KumoMTA may still
 have taken the message, and trying again can send it twice.
 
@@ -79,6 +80,7 @@ live, simulated or disabled, and why. Values for `mailbox`, `certificates` and
   arrive, for 24 hours at most.
 - **Blocklists** (`integrations.blocklists`): most refuse queries through public DNS
   resolvers such as 8.8.8.8, which shows as *unknown*. Use a resolver of your own.
+  *Not listed* is only shown if the list also answers for its test entry `127.0.0.2`.
 
 ## Notifications
 

@@ -97,7 +97,7 @@ onUnmounted(() => clearInterval(timer))
   <section>
     <PageHeader
       title="TLS Certificates"
-      description="Certificates for your mail hosts, obtained through Cloudflare DNS, installed on every node and renewed 30 days before they expire."
+      description="Certificates for your mail hosts, obtained through Cloudflare DNS, installed on every node and renewed automatically before they expire."
     >
       <template #actions>
         <IntegrationBadge name="certificates" :refresh-key="setupChanges" />
@@ -231,6 +231,9 @@ onUnmounted(() => clearInterval(timer))
   font-family: var(--font-mono);
   font-size: 0.75rem;
   user-select: all;
+}
+.actions button + button {
+  margin-left: 0.5rem;
 }
 .actions {
   text-align: right;

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt};
-use iris_core::repo::DkimRepository;
+use iris_core::repo::{DkimRepository, InjectionRepository};
 use iris_core::{DomainError, DomainResult, MonitoringProbe, MonitoringRepository, ProbeStep};
 use iris_monitoring::{MailboxCredentials, MailboxFetcher};
 use iris_mta::{text_message, Submission, Submitter, TextMessage};
@@ -31,6 +31,8 @@ pub struct ProbeServices {
     pub submitter: Arc<dyn Submitter>,
     pub dkim: Arc<dyn DkimRepository>,
     pub cipher: Cipher,
+    /// Set if the mail server asks for a password: probes use the first enabled one.
+    pub injection: Option<Arc<dyn InjectionRepository>>,
     /// Empty: `probe@` the first DKIM domain.
     pub sender: String,
     /// The mailboxes are not real, so the mail server need not be either.
@@ -142,7 +144,7 @@ impl ProbeJob {
                 sender: sender.clone(),
                 recipients: vec![to],
                 message,
-                credentials: None,
+                credentials: self.mail_credentials().await?,
             })
             .await?;
         if receipt.simulated && !s.simulated {
@@ -155,6 +157,21 @@ impl ProbeJob {
             Some(r) if r.permanent => Err(DomainError::rejected(r.reason.clone())),
             Some(r) => Err(DomainError::dependency(r.reason.clone())),
         }
+    }
+
+    /// What to sign in to the mail server with, if that is needed.
+    async fn mail_credentials(&self) -> DomainResult<Option<(String, String)>> {
+        let Some(injection) = &self.services.injection else {
+            return Ok(None);
+        };
+        let missing =
+            || DomainError::validation("sending needs an enabled credential in Injection API");
+        let all = injection.list().await?;
+        let first = all.iter().find(|c| c.enabled).ok_or_else(missing)?;
+        let material = injection.auth_material(&first.username).await?;
+        let password_enc = material.ok_or_else(missing)?.password_enc;
+        let password = self.services.cipher.decrypt_str(&password_enc)?;
+        Ok(Some((first.username.clone(), password)))
     }
 
     async fn sender(&self) -> DomainResult<String> {

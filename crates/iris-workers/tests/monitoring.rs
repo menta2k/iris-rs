@@ -3,9 +3,11 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use iris_core::repo::{NewDkimDomain, NewMonitoringAccount};
+use iris_core::repo::{
+    InjectionRepository, NewDkimDomain, NewInjectionCredential, NewMonitoringAccount,
+};
 use iris_core::{DomainError, DomainResult, MonitoringProbe, MonitoringRepository};
-use iris_db::{PgDkimRepository, PgMonitoringRepository};
+use iris_db::{PgDkimRepository, PgInjectionRepository, PgMonitoringRepository};
 use iris_monitoring::{Arrival, MailboxCredentials, MailboxFetcher, StubFetcher};
 use iris_mta::{Receipt, Rejection, StubSubmitter, Submission, Submitter};
 use iris_secrets::Cipher;
@@ -76,6 +78,7 @@ async fn setup() -> Option<Setup> {
         submitter: mta.clone(),
         dkim: Arc::new(PgDkimRepository::new(db.pool().clone())),
         cipher: Cipher::from_bytes(&[9u8; 32]).unwrap(),
+        injection: None,
         sender: "probe@sender.example".into(),
         simulated: false,
     };
@@ -243,4 +246,32 @@ async fn a_simulated_mail_server_does_not_count_as_sent() {
     let simulated = s.probe("b@seed.example", "mail", "t-2").await;
     ProbeJob::new(s.services.clone()).tick().await.unwrap();
     assert_eq!(s.get(simulated).await.status, "sent");
+}
+
+#[tokio::test]
+async fn probes_sign_in_if_the_mail_server_asks_for_it() {
+    let Some(mut s) = setup().await else { return };
+    let injection = Arc::new(PgInjectionRepository::new(s.db.pool().clone()));
+    s.services.injection = Some(injection.clone());
+    let early = s.probe("a@seed.example", "mail", "t-1").await;
+    let job = ProbeJob::new(s.services.clone());
+    job.tick().await.unwrap();
+    let probe = s.get(early).await;
+    assert_eq!(probe.status, "failed");
+    assert!(probe.reason.unwrap().contains("credential"));
+
+    for name in ["off", "on"] {
+        let created = injection.create(NewInjectionCredential {
+            name: name.into(),
+            username: name.into(),
+            password_enc: s.services.cipher.encrypt_str("pw").unwrap(),
+            max_recipients: 10,
+        });
+        let id = created.await.unwrap().id;
+        injection.set_enabled(id, name == "on").await.unwrap();
+    }
+    s.probe("b@seed.example", "mail", "t-2").await;
+    job.tick().await.unwrap();
+    let sent = s.mta.0.lock().unwrap()[0].credentials.clone();
+    assert_eq!(sent, Some(("on".into(), "pw".into())));
 }

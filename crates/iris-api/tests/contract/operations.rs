@@ -279,7 +279,11 @@ async fn blocklists_are_really_asked() {
             "2.0.0.127.one.test".into(),
             Ok(vec!["127.0.0.4".parse().unwrap()]),
         ),
-        ("2.0.0.127.two.test".into(), failed.clone()),
+        // Its test entry. It has none for IPv6, so it says nothing about that.
+        (
+            "2.0.0.127.two.test".into(),
+            Ok(vec!["127.0.0.2".parse().unwrap()]),
+        ),
         ("3.0.0.127.two.test".into(), failed),
         // The list refuses to answer this resolver, which is not a listing.
         (
@@ -303,12 +307,13 @@ async fn blocklists_are_really_asked() {
     };
     let t = h.owner_token().await;
     for (ip, listed, one, two) in [
-        ("127.0.0.2", json!(true), "listed", "unknown"),
+        ("127.0.0.2", json!(true), "listed", "listed"),
         ("127.0.0.3", json!(null), "not_listed", "unknown"),
         ("127.0.0.4", json!(null), "unknown", "not_listed"),
         ("127.0.0.5", json!(null), "unknown", "not_listed"),
         ("127.0.0.6", json!(false), "not_listed", "not_listed"),
-        ("2001:db8::1", json!(true), "listed", "not_listed"),
+        ("2001:db8::1", json!(true), "listed", "unknown"),
+        ("2001:db8::2", json!(null), "unknown", "unknown"),
     ] {
         let (status, body) = h
             .request(

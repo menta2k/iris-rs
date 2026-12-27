@@ -87,11 +87,22 @@ async fn a_certificate_from_request_to_expiry() {
     );
 
     // Due 30 days before the expiry, and expired only once that has passed.
-    repo.record_issued(c.id, &issued("mx.example.com", 29, "f2"))
+    repo.record_issued(c.id, &issued("mx.example.com", 90, "f2"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE acme_certificates SET expires_at = now() + interval '29 days'")
+        .execute(db.pool())
         .await
         .unwrap();
     assert!(repo.claim_due(RULE).await.unwrap().is_some());
     assert_eq!(repo.expire().await.unwrap(), 0);
+    // A short-lived one is not renewed at once, but at half of its life.
+    repo.record_issued(c.id, &issued("mx.example.com", 6, "f3"))
+        .await
+        .unwrap();
+    assert!(repo.claim_due(RULE).await.unwrap().is_none());
+    let next = repo.list().await.unwrap()[0].next_attempt_at.unwrap();
+    assert_eq!((next - Utc::now()).num_hours(), 71);
     repo.record_issued(c.id, &issued("mx.example.com", -1, "f3"))
         .await
         .unwrap();

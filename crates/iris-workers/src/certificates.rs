@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use iris_acme::{CertificateAuthority, DnsProvider};
+use iris_acme::{CertificateAuthority, DnsProvider, UNKNOWN_ACCOUNT};
 use iris_core::{
     AcmeAccount, Certificate, CertificateRepository, ClaimRule, DomainError, DomainResult,
     StoredCertificate,
@@ -106,10 +106,20 @@ impl CertificateJob {
             DomainError::validation("there is no account at a certificate authority")
         })?;
         let credentials = self.credentials(&account).await?;
-        let issued = self
+        let domain = &certificate.domain;
+        let mut issued = self
             .authority
-            .issue(&credentials, &certificate.domain, dns.as_ref())
-            .await?;
+            .issue(&credentials, domain, dns.as_ref())
+            .await;
+        if matches!(&issued, Err(e) if e.message.contains(UNKNOWN_ACCOUNT)) {
+            tracing::warn!("the certificate authority does not know the account, opening it again");
+            let credentials = self.open_account(&account).await?;
+            issued = self
+                .authority
+                .issue(&credentials, domain, dns.as_ref())
+                .await;
+        }
+        let issued = issued?;
         Ok(StoredCertificate {
             domain: certificate.domain.clone(),
             key_enc: self.cipher.encrypt_str(&issued.key_pem)?,
@@ -124,6 +134,10 @@ impl CertificateJob {
         if let Some(encrypted) = &account.credentials_enc {
             return self.cipher.decrypt_str(encrypted);
         }
+        self.open_account(account).await
+    }
+
+    async fn open_account(&self, account: &AcmeAccount) -> DomainResult<String> {
         let credentials = self
             .authority
             .register(&account.email, &account.directory_url)

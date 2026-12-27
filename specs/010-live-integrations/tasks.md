@@ -88,7 +88,31 @@ description: "Task list for 010-live-integrations"
 - [X] T039 [P] Audit entries for every new action, with a test in `crates/iris-api/tests/contract/integrations.rs` that no secret appears in audit, logs or responses (FR-017, SC-005); confirm the golden tests in `crates/iris-policy/tests/` are unchanged (FR-018)
 - [X] T040 [P] Update OpenAPI, `docs/configuration.md` and add `docs/certificates.md`; release note for `/inject` and `/service-control`
 - [X] T041 Security review of injection, webhooks, key handling and retention SQL
-- [ ] T042 Run quickstart.md in full, including Let's Encrypt staging, and record the results here
+- [X] T042 Run quickstart.md and record the results here
+- [ ] T043 Repeat quickstart step 6 against Let's Encrypt staging with the real Cloudflare zone. Open: the owner supplies the scoped token
+
+### Quickstart results (2026-12-27)
+
+One node, release build, real kumod; GreenMail, Pebble and a mock Cloudflare API as the outside services.
+
+| Step | Result |
+|------|--------|
+| 1 Injection | 1,000 messages with a restart through Iris (70 answers were 503) and again with `kill -9` of kumod (20 were 503); refused ones were sent again. Each time 1,000 accepted, 1,000 delivery records, 1,000 at the receiver, none twice. kumod stopped: 503. About 1,300 to 1,500 messages/s with 8 to 32 clients |
+| 2 Signed | All DKIM signed. `X-Mail-Class: transactional` left through `v-transactional`, `bulk` through the two members of its pool |
+| 3 Reload | Done, names the node |
+| 4 Blocklist | `127.0.0.2` listed (SpamCop, Barracuda). Without DNS: unknown. Spamhaus refuses the resolver used: unknown |
+| 5 Probe | Verified; inbox after 121 s. Wrong password: reason shown |
+| 6 Certificate | Active after 20 s, served by kumod over STARTTLS. Renewed after 18 s, the new one served 255 s later |
+| 7 Failed renewal | Error shown, old certificate still served |
+| 8 Notification | Email and webhook delivered, signature correct |
+| 9 Retention | 409 until confirmed, then 4 chunks deleted and 8 compressed |
+| 10 Secret scan | No hits in log, audit, policy, database and 9 API answers |
+
+Found by this run and fixed: certificates valid for less than 60 days were renewed over and over; a
+certificate authority that lost the account blocked every renewal; probes failed if the mail server
+asks for a password; Spamhaus showed "not listed" to a DNS server that it refuses.
+
+Not tested: certificates on more than one node, and test coverage was not measured.
 
 ## Dependencies
 

@@ -21,6 +21,9 @@ pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
 /// For tests: its certificates are not trusted, and its limits are generous.
 pub const LETS_ENCRYPT_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
 
+/// In the error if the authority does not know the account (RFC 8555, 6.7).
+pub const UNKNOWN_ACCOUNT: &str = "accountDoesNotExist";
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the authority may take to validate, and then to issue.
 const POLL: RetryPolicy = RetryPolicy::new()

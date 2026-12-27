@@ -1,7 +1,7 @@
 //! Blocklist lookups (spec 010 FR-004, research D3). A list that cannot be asked
 //! is reported as unknown, never as "not listed".
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +19,9 @@ use serde_json::{json, Value};
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::state::AppState;
+
+/// Listed on every list (RFC 5782, section 5); for IPv6 as a mapped address.
+const TEST_ENTRY: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
 
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -89,14 +92,39 @@ impl Blocklists {
         Self { zones, dns }
     }
 
+    async fn ask(&self, ip: IpAddr, zone: &str) -> (Listing, String) {
+        let query = format!("{}.{zone}", reversed(ip));
+        let answer = tokio::time::timeout(LOOKUP_TIMEOUT, self.dns.addresses(&query))
+            .await
+            .unwrap_or_else(|_| Err(DomainError::dependency("DNS lookup timed out")));
+        interpret(answer)
+    }
+
+    /// Some lists answer "does not exist" to DNS servers that they refuse. So "not
+    /// listed" only counts if the list has its test entry, which is always there.
+    async fn check_zone(&self, ip: IpAddr, zone: &str) -> (Listing, String) {
+        let test_entry = if ip.is_ipv4() {
+            IpAddr::V4(TEST_ENTRY)
+        } else {
+            IpAddr::V6(TEST_ENTRY.to_ipv6_mapped())
+        };
+        let (found, test) = tokio::join!(self.ask(ip, zone), self.ask(test_entry, zone));
+        match (found.0, test.0) {
+            (Listing::NotListed, Listing::NotListed) => {
+                let family = if ip.is_ipv4() { "" } else { " about IPv6" };
+                let reason = format!(
+                    "the list does not answer this DNS server{family}: its test entry is missing"
+                );
+                (Listing::Unknown, reason)
+            }
+            (Listing::NotListed, Listing::Unknown) => test,
+            _ => found,
+        }
+    }
+
     async fn check(&self, ip: IpAddr) -> Vec<ListResult> {
-        let name = &reversed(ip);
         join_all(self.zones.iter().map(|zone| async move {
-            let query = format!("{name}.{zone}");
-            let answer = tokio::time::timeout(LOOKUP_TIMEOUT, self.dns.addresses(&query))
-                .await
-                .unwrap_or_else(|_| Err(DomainError::dependency("DNS lookup timed out")));
-            let (result, detail) = interpret(answer);
+            let (result, detail) = self.check_zone(ip, zone).await;
             ListResult {
                 zone: zone.clone(),
                 result,

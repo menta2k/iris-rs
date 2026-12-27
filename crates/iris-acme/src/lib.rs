@@ -11,4 +11,5 @@ pub use cloudflare::Cloudflare;
 pub use dns::{DnsProvider, Propagation, TxtRecord};
 pub use live::{
     AcmeClient, CertificateAuthority, IssuedCertificate, LETS_ENCRYPT, LETS_ENCRYPT_STAGING,
+    UNKNOWN_ACCOUNT,
 };

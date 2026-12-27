@@ -342,6 +342,10 @@ async fn main() -> anyhow::Result<()> {
         submitter: submitter.clone(),
         dkim: dkim.clone(),
         cipher: build_cipher(&cfg)?,
+        injection: cfg
+            .injection
+            .smtp_auth
+            .then(|| injection_for_policy.clone()),
         sender: cfg.integrations.probe_sender.clone(),
         simulated: cfg.integration_settings().mailbox_status().mode
             == iris_core::IntegrationMode::Simulated,

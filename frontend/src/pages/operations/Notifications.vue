@@ -148,6 +148,9 @@ onMounted(load)
 .target p {
   margin: 0.35rem 0 0;
 }
+.actions button + button {
+  margin-left: 0.5rem;
+}
 .actions {
   text-align: right;
   white-space: nowrap;

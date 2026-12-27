@@ -151,10 +151,14 @@ impl CertificateRepository for PgCertificateRepository {
     }
 
     async fn record_issued(&self, id: Uuid, issued: &StoredCertificate) -> DomainResult<()> {
+        // A short-lived one would always be close to its expiry, and so be renewed over
+        // and over. It gets a time of its own: half of its life.
         sqlx::query(
             "UPDATE acme_certificates SET status = 'active', cert_pem = $2, key_pem = $3,
                  fingerprint = $4, expires_at = $5, last_error = NULL, attempts = 0,
-                 next_attempt_at = NULL, updated_at = now()
+                 next_attempt_at = CASE WHEN $5 < now() + interval '60 days'
+                     THEN now() + ($5 - now()) / 2 END,
+                 updated_at = now()
              WHERE id = $1",
         )
         .bind(id)

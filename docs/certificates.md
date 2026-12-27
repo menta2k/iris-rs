@@ -24,7 +24,8 @@ with a DNS record, so no web server is needed. The DNS provider must be Cloudfla
 
 ## Afterwards
 
-- Certificates are renewed 30 days before they expire. If that fails, the current one
+- Certificates are renewed 30 days before they expire, or at half of their life if they
+  are valid for less than 60 days. If that fails, the current one
   stays in use, the page shows the reason, and Iris tries again after 1, 6 and then
   every 24 hours. Let's Encrypt limits failed attempts, so fix the cause before
   pressing **Try now** repeatedly.
