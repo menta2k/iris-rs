@@ -289,26 +289,13 @@ pub trait OutboundRepository: Send + Sync {
     ) -> DomainResult<AutomationRule>;
 }
 
-/// Persistence for the singleton applied-policy state (`config_state`).
+/// Reads the active configuration (`config_state`), which cluster nodes adopt. It is
+/// written by [`crate::ConfigHistoryRepository`].
 #[async_trait]
 pub trait ConfigStateRepository: Send + Sync {
     /// Current applied content + checksums + shared snapshot, or defaults if
     /// never applied.
     async fn get(&self) -> DomainResult<AppliedConfig>;
-    /// Record a successful apply (single-node / legacy path: content + checksums).
-    async fn set(
-        &self,
-        content: &str,
-        checksum: &str,
-        init_checksum: &str,
-        applied_by: &str,
-    ) -> DomainResult<()>;
-    /// Publish the cluster-shared desired-state snapshot at `epoch` (spec 003,
-    /// research D1/D4). This is the propagation source of truth that every node
-    /// reconciles from. Writing it is the precondition that gates any kumod
-    /// mutation; a failure here (e.g. Postgres down) MUST abort the apply with
-    /// nothing changed (FR-006/007).
-    async fn publish(&self, published: &PublishedConfig<'_>) -> DomainResult<()>;
 }
 
 /// The last applied policy snapshot (from `config_state`).
@@ -325,18 +312,6 @@ pub struct AppliedConfig {
     pub policy_format: i32,
     pub applied_at: Option<chrono::DateTime<chrono::Utc>>,
     pub applied_by: Option<String>,
-}
-
-/// Arguments for [`ConfigStateRepository::publish`] (borrowed; spec 003).
-#[derive(Debug, Clone, Copy)]
-pub struct PublishedConfig<'a> {
-    pub snapshot_json: &'a str,
-    pub content: &'a str,
-    pub checksum: &'a str,
-    pub init_checksum: &'a str,
-    pub policy_format: i32,
-    pub epoch: i64,
-    pub applied_by: &'a str,
 }
 
 /// Persistence for the cluster node registry (`cluster_nodes`, spec 003 plane ②).

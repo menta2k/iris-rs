@@ -15,13 +15,12 @@ use async_trait::async_trait;
 use iris_cluster::{
     classify, reconcile_decision, restart_gate, InstallClass, ReconcileDecision, RolloutGate,
 };
-use iris_core::entity::{ClusterNode, Vmta};
 use iris_core::{
-    ConfigSnapshot, ConfigStateRepository, DkimRepository, DomainError, DomainResult, NodeIdentity,
+    ConfigSnapshot, ConfigStateRepository, DkimRepository, DomainError, DomainResult,
     NodeRegistryRepository, RenderedPolicy, SecretMaterializer,
 };
 use iris_mta::MtaAdapter;
-use iris_policy::render_for_node;
+use iris_policy::{decode_snapshot, node_identity, peer_proxies, render_for_node};
 use iris_secrets::{write_env_file, write_key_file, Cipher};
 
 // The `SecretMaterializer` trait now lives in `iris-core` so both the cluster
@@ -193,63 +192,6 @@ impl SecretMaterializer for InjectionCredentialMaterializer {
     }
 }
 
-/// Every *other* node's kumo-proxy address, keyed by node id.
-fn peer_proxies(nodes: &[ClusterNode], me: &str) -> BTreeMap<String, String> {
-    nodes
-        .iter()
-        .filter(|n| n.node_id != me)
-        .filter_map(|n| Some((n.node_id.clone(), n.proxy_endpoint.clone()?)))
-        .collect()
-}
-
-/// Decode a published snapshot for this node.
-///
-/// A node re-adopts the published snapshot on every restart, including one that a
-/// <= v0.3.0 leader published before an upgrade. Those carry no per-node scope, so
-/// resolve it from the registry exactly as that version did: the node's listeners
-/// are its registry listeners, and egress ownership is each node's
-/// `owned_egress_ips`. Without this, an upgrade restart would drop them.
-fn decode_snapshot(
-    json: &str,
-    me: &ClusterNode,
-    nodes: &[ClusterNode],
-) -> DomainResult<ConfigSnapshot> {
-    let decode_err = |e| DomainError::internal(format!("decode snapshot: {e}"));
-    let raw: serde_json::Value = serde_json::from_str(json).map_err(decode_err)?;
-    // v0.4.0 wrote the scope keys but not the `node_scoped` marker.
-    let has_key = |list: &str, key: &str| {
-        raw[list]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|i| i.get(key).is_some()))
-    };
-    let scoped = has_key("listeners", "node_id") || has_key("vmtas", "owner_node");
-    let snapshot: ConfigSnapshot = serde_json::from_value(raw).map_err(decode_err)?;
-    if snapshot.node_scoped || scoped {
-        return Ok(snapshot);
-    }
-
-    // Own IPs take precedence over a peer's conflicting claim, as before.
-    let owner_of = |ip: &String| {
-        std::iter::once(me)
-            .chain(nodes)
-            .find(|n| n.owned_egress_ips.contains(ip))
-            .map(|n| n.node_id.clone())
-    };
-    let vmtas = snapshot
-        .vmtas
-        .into_iter()
-        .map(|v| Vmta {
-            owner_node: owner_of(&v.ip_address),
-            ..v
-        })
-        .collect();
-    Ok(ConfigSnapshot {
-        listeners: me.listeners.clone(),
-        vmtas,
-        ..snapshot
-    })
-}
-
 /// Per-node config reconcile worker. Holds the node's convergence state in memory
 /// (last adopted epoch + last installed init-checksum, for reload-vs-restart).
 #[allow(missing_debug_implementations)]
@@ -307,41 +249,6 @@ impl ConfigReconciler {
         self.adopted_epoch
     }
 
-    /// Build this node's render identity (spec 008 consolidation): its own node
-    /// facts (hostname/spool from the registry) plus egress ownership *derived
-    /// from the shared snapshot's VMTAs* — a VMTA whose `owner_node` is this node
-    /// is bound directly; one owned by another node hops that node's kumo-proxy
-    /// (its `proxy_endpoint` from the registry). Listeners are no longer part of
-    /// node identity — they live in the snapshot and are filtered per node at
-    /// render time.
-    fn node_identity(
-        &self,
-        me: &ClusterNode,
-        snapshot: &ConfigSnapshot,
-        proxies: &BTreeMap<String, String>,
-    ) -> NodeIdentity {
-        let mut owned_egress_ips = Vec::new();
-        let mut egress_owner_map = BTreeMap::new();
-        for v in &snapshot.vmtas {
-            let Some(owner) = &v.owner_node else {
-                continue;
-            };
-            if owner == &self.node_id {
-                owned_egress_ips.push(v.ip_address.clone());
-            } else if let Some(proxy) = proxies.get(owner) {
-                egress_owner_map.insert(v.ip_address.clone(), proxy.clone());
-            }
-        }
-        NodeIdentity {
-            node_id: me.node_id.clone(),
-            hostname: me.hostname.clone(),
-            spool_data_path: me.spool_data_path.clone(),
-            spool_meta_path: me.spool_meta_path.clone(),
-            owned_egress_ips,
-            egress_owner_map,
-        }
-    }
-
     /// Run one reconcile pass. Idempotent: adopts the published epoch if it is
     /// newer and renderable, otherwise does nothing. Returns the decision taken.
     pub async fn reconcile_once(&mut self) -> DomainResult<ReconcileDecision> {
@@ -382,7 +289,7 @@ impl ConfigReconciler {
             return Ok(ReconcileDecision::UpToDate);
         };
         let snapshot = decode_snapshot(&published.snapshot, me, &nodes)?;
-        let identity = self.node_identity(me, &snapshot, &proxies);
+        let identity = node_identity(me, &snapshot, &proxies);
 
         // Materialize secrets (DKIM key files) BEFORE rendering/installing (FR-020/021):
         // the policy references key paths that must exist on this node before the

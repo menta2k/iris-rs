@@ -119,6 +119,23 @@ pub fn build_router(state: AppState) -> Router {
         .route("/kumo-config/apply", post(handlers::kumo_config::apply))
         .route("/kumo-config/applied", get(handlers::kumo_config::applied))
         .route("/kumo-config/status", get(handlers::kumo_config::status))
+        .route("/kumo-config/diff", get(handlers::config_versions::diff))
+        .route(
+            "/kumo-config/versions",
+            get(handlers::config_versions::list),
+        )
+        .route(
+            "/kumo-config/versions/:version",
+            get(handlers::config_versions::get),
+        )
+        .route(
+            "/kumo-config/versions/:version/restore-plan",
+            get(handlers::config_versions::restore_plan),
+        )
+        .route(
+            "/kumo-config/versions/:version/restore",
+            post(handlers::config_versions::restore),
+        )
         .route(
             "/service-control",
             post(handlers::kumo_config::service_control),

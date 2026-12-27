@@ -305,3 +305,73 @@ async fn migration_0025_asks_again_if_there_is_other_data() {
         assert_eq!(confirmed, expected);
     }
 }
+
+/// Undo 0026.
+const BEFORE_0026: &str = "
+    DROP TABLE config_restore_pending, config_versions;
+    DROP FUNCTION config_versions_are_immutable();
+    ALTER TABLE config_state DROP COLUMN version;
+";
+const MIGRATION_0026: &str = include_str!("../migrations/0026_config_history.sql");
+
+/// Spec 011 (0026): what a cluster has published becomes the first version, without
+/// passwords. A standalone server has no snapshot stored, so its history starts with
+/// the next apply.
+#[tokio::test]
+async fn migration_0026_keeps_the_active_configuration() {
+    if !storage_available().await {
+        eprintln!("skipping: Postgres not reachable (run docker compose up)");
+        return;
+    }
+    let url = "redis://:LEAK@h:6379/0?password=LEAK";
+    let content = format!("node = '{url}' }}\n-- http://h/x@y \"http://a@b\" http://h?k=LEAK");
+    let snapshot = serde_json::json!({
+        "global": { "suppression_redis_url": url, "verp": { "enabled": false } },
+        "inbound_routes": [{ "destination": "https://h/?key=LEAK" }],
+    });
+    for (snapshot, versions) in [(serde_json::json!({}), 0), (snapshot, 1)] {
+        let db = TestDb::new().await;
+        sqlx::raw_sql(BEFORE_0026).execute(db.pool()).await.unwrap();
+        sqlx::query(
+            "UPDATE config_state SET content = $1, checksum = 'c', init_checksum = 'i',
+                 snapshot = $2, epoch = 3, applied_by = 'op'",
+        )
+        .bind(&content)
+        .bind(&snapshot)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::raw_sql(MIGRATION_0026)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let rows = sqlx::query("SELECT * FROM config_versions")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), versions);
+        let active: Option<i64> = sqlx::query_scalar("SELECT version FROM config_state")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(active, (versions == 1).then_some(1));
+        for r in rows {
+            // SQL and Rust mask the same way.
+            let mut expected = snapshot.clone();
+            iris_core::mask_strings(&mut expected);
+            assert_eq!(r.get::<serde_json::Value, _>("snapshot"), expected);
+            let masked: String = r.get("content");
+            assert_eq!(masked, iris_core::mask_credentials(&content));
+            assert!(!masked.contains("LEAK") && !expected.to_string().contains("LEAK"));
+            let (author, revision): (String, String) = (r.get("author"), r.get("revision"));
+            assert_eq!((author.as_str(), revision.as_str()), ("op", "c"));
+            assert_eq!(r.get::<i64, _>("epoch"), 3);
+        }
+        // The active configuration itself still has its password.
+        let kept: String = sqlx::query_scalar("SELECT content FROM config_state")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(kept, content);
+    }
+}

@@ -3,6 +3,9 @@
 mod audit;
 mod certificates;
 mod cluster;
+mod config_catalog;
+mod config_restore;
+mod config_versions;
 mod deliverability;
 mod inbound;
 mod ingest;
@@ -23,6 +26,8 @@ mod worker_status;
 pub use audit::PgAuditRepository;
 pub use certificates::PgCertificateRepository;
 pub use cluster::PgNodeRegistryRepository;
+pub use config_catalog::PgConfigCatalogRepository;
+pub use config_versions::PgConfigStateRepository;
 pub use deliverability::{
     PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
     PgTlsPolicyRepository,
@@ -37,7 +42,7 @@ pub use operations::{
     PgClassificationRepository, PgDashboardRepository, PgEventProcessorRepository,
     PgGlobalSettingsRepository, PgMonitorRepository,
 };
-pub use outbound::{PgConfigStateRepository, PgOutboundRepository};
+pub use outbound::PgOutboundRepository;
 pub use retention::PgRetentionRepository;
 pub use role::PgRoleRepository;
 pub use suppression::PgSuppressionRepository;

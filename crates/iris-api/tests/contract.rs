@@ -10,6 +10,8 @@ mod auth;
 mod certificates;
 #[path = "contract/cluster.rs"]
 mod cluster;
+#[path = "contract/config_versions.rs"]
+mod config_versions;
 #[path = "contract/deliverability.rs"]
 mod deliverability;
 #[path = "contract/inbound.rs"]

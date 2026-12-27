@@ -13,10 +13,10 @@ use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
 use iris_db::{
     PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
-    PgConfigStateRepository, PgDashboardRepository, PgDkimRepository, PgDmarcRepository,
-    PgEventProcessorRepository, PgFeedbackRepository, PgGlobalSettingsRepository,
-    PgInboundRepository, PgIngestRepository, PgInjectionRepository, PgMailRepository,
-    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
+    PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository, PgDkimRepository,
+    PgDmarcRepository, PgEventProcessorRepository, PgFeedbackRepository,
+    PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
+    PgMailRepository, PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
     PgNotificationRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
     PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
     PgWorkerErrorRepository, PgWorkerStatusRepository,
@@ -179,14 +179,11 @@ async fn main() -> anyhow::Result<()> {
     };
     let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let mut policy_service = PolicyService::new(
-        outbound.clone(),
+        Arc::new(PgConfigCatalogRepository::new(pool.clone())),
         config_state.clone(),
         audit.clone(),
         mta.clone(),
     )
-    .with_deliverability(dkim.clone(), tls.clone())
-    .with_inbound(inbound.clone())
-    .with_injection(injection_for_policy.clone())
     .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
     .with_rspamd_url(if cfg.rspamd.stub {
         String::new()
@@ -209,7 +206,6 @@ async fn main() -> anyhow::Result<()> {
     // 004 US1: outbound VERP return-path rewrite + bounce capture. Disabled
     // config renders no VERP policy.
     .with_verp(cfg.verp.to_resolved())
-    .with_global_settings(global_settings.clone())
     // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
     .with_egress_tuning(
         cfg.throughput.cluster_throttles && cfg.cluster.enabled,

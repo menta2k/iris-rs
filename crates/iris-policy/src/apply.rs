@@ -7,13 +7,16 @@ use std::sync::Arc;
 
 use iris_core::repo::NewAuditEntry;
 use iris_core::{
-    is_valid_domain, AuditRepository, ConfigStateRepository, DkimRepository, DomainError,
-    DomainResult, GlobalSettingsRepository, InboundRepository, InjectionRepository,
-    OutboundRepository, RenderedPolicy, ResolvedGlobalSettings, TlsPolicyRepository, VerpSettings,
+    is_valid_domain, mask_credentials, revision_changed, stored_snapshot, AppliedVersion,
+    AuditRepository, ClusterNode, ConfigCatalog, ConfigCatalogRepository, ConfigHistoryRepository,
+    ConfigSnapshot, DomainError, DomainResult, RenderedPolicy, ResolvedGlobalSettings, Revision,
+    SavedVersion, VerpSettings, VersionId, CURRENT_POLICY_FORMAT, MAX_NOTE_CHARS,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
 use crate::checksum::publish_checksum;
+use crate::diff::{diff, summary, Difference};
+use crate::node_identity::{node_effects, NodeEffect};
 use crate::render::render;
 use crate::snapshot::assemble;
 
@@ -23,6 +26,59 @@ pub struct PublishOutcome {
     pub epoch: i64,
     pub checksum: String,
     pub policy_format: u32,
+    pub saved: SavedVersion,
+}
+
+/// Who applies what.
+#[derive(Debug, Clone, Default)]
+pub struct ApplyRequest {
+    pub actor: String,
+    /// The revision that was reviewed. Anything else is refused. `None` applies whatever
+    /// is saved now, for scripts that do not review.
+    pub expected_revision: Option<String>,
+    pub note: Option<String>,
+}
+
+impl ApplyRequest {
+    #[must_use]
+    pub fn by(actor: &str) -> Self {
+        Self {
+            actor: actor.to_string(),
+            ..Self::default()
+        }
+    }
+
+    fn note(&self) -> DomainResult<Option<String>> {
+        let note = self.note.as_deref().map(str::trim).unwrap_or_default();
+        if note.chars().count() > MAX_NOTE_CHARS {
+            return Err(DomainError::validation(format!(
+                "a note can have at most {MAX_NOTE_CHARS} characters"
+            )));
+        }
+        Ok((!note.is_empty()).then(|| note.to_string()))
+    }
+}
+
+/// The saved configuration, read at one moment, and the policy of exactly that.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub catalog: ConfigCatalog,
+    pub snapshot: ConfigSnapshot,
+    pub policy: RenderedPolicy,
+    pub revision: Revision,
+}
+
+/// What applying would do.
+#[derive(Debug, Clone)]
+pub struct Preview {
+    pub policy: RenderedPolicy,
+    pub revision: Revision,
+    pub active_version: Option<VersionId>,
+    /// Compared with the active version. Empty if there is none.
+    pub changes: Vec<Difference>,
+    pub restart_required: bool,
+    /// For each registered node of a cluster.
+    pub nodes: Vec<NodeEffect>,
 }
 
 /// Status of the applied policy relative to the current desired state.
@@ -38,15 +94,10 @@ pub struct PolicyStatus {
 /// Composed policy service.
 #[derive(Clone)]
 pub struct PolicyService {
-    outbound: Arc<dyn OutboundRepository>,
-    state: Arc<dyn ConfigStateRepository>,
+    pub(crate) catalog: Arc<dyn ConfigCatalogRepository>,
+    pub(crate) state: Arc<dyn ConfigHistoryRepository>,
     audit: Arc<dyn AuditRepository>,
     mta: Arc<dyn MtaAdapter>,
-    dkim: Option<Arc<dyn DkimRepository>>,
-    tls: Option<Arc<dyn TlsPolicyRepository>>,
-    inbound: Option<Arc<dyn InboundRepository>>,
-    injection: Option<Arc<dyn InjectionRepository>>,
-    settings: Option<Arc<dyn GlobalSettingsRepository>>,
     log_hook_url: String,
     rspamd_url: String,
     suppression_redis_url: String,
@@ -73,21 +124,16 @@ impl std::fmt::Debug for PolicyService {
 impl PolicyService {
     #[must_use]
     pub fn new(
-        outbound: Arc<dyn OutboundRepository>,
-        state: Arc<dyn ConfigStateRepository>,
+        catalog: Arc<dyn ConfigCatalogRepository>,
+        state: Arc<dyn ConfigHistoryRepository>,
         audit: Arc<dyn AuditRepository>,
         mta: Arc<dyn MtaAdapter>,
     ) -> Self {
         Self {
-            outbound,
+            catalog,
             state,
             audit,
             mta,
-            dkim: None,
-            tls: None,
-            inbound: None,
-            injection: None,
-            settings: None,
             log_hook_url: String::new(),
             rspamd_url: String::new(),
             suppression_redis_url: String::new(),
@@ -189,69 +235,30 @@ impl PolicyService {
         self
     }
 
-    /// Attach deliverability repositories so DKIM signing + TLS policy render
-    /// into the policy (US4). Builder-style, immutable.
-    #[must_use]
-    pub fn with_deliverability(
-        mut self,
-        dkim: Arc<dyn DkimRepository>,
-        tls: Arc<dyn TlsPolicyRepository>,
-    ) -> Self {
-        self.dkim = Some(dkim);
-        self.tls = Some(tls);
-        self
-    }
-
-    /// Attach the inbound-route repository so inbound dispatch + rspamd scanning
-    /// render into the policy (US5). Builder-style, immutable.
-    #[must_use]
-    pub fn with_inbound(mut self, inbound: Arc<dyn InboundRepository>) -> Self {
-        self.inbound = Some(inbound);
-        self
-    }
-
-    /// Provide the injection-credential repository so a require-auth listener can
-    /// enumerate the usernames kumod should accept over SMTP AUTH (FR-006).
-    #[must_use]
-    pub fn with_injection(mut self, injection: Arc<dyn InjectionRepository>) -> Self {
-        self.injection = Some(injection);
-        self
-    }
-
-    /// Provide the saved global settings, whose bounce domain replaces the
-    /// configured default one (spec 009 FR-011).
-    #[must_use]
-    pub fn with_global_settings(mut self, settings: Arc<dyn GlobalSettingsRepository>) -> Self {
-        self.settings = Some(settings);
-        self
-    }
-
-    /// The VERP settings with the saved bounce domain. An empty one keeps the
-    /// configured value, and without VERP nothing is rendered either way.
-    async fn verp(&self) -> DomainResult<VerpSettings> {
+    /// The VERP settings with the saved bounce domain (spec 009 FR-011). An empty one
+    /// keeps the configured value, and without VERP nothing is rendered either way.
+    fn verp(&self, saved: &str) -> VerpSettings {
         let mut verp = self.verp.clone();
-        if let (true, Some(settings)) = (verp.enabled, &self.settings) {
-            let saved = settings.get().await?.bounce_domain.trim().to_lowercase();
-            // Earlier versions stored this setting unchecked, and never used it.
-            if is_valid_domain(&saved) {
-                let configured = std::mem::replace(&mut verp.default_bounce_domain, saved);
-                if !configured.is_empty() && configured != verp.default_bounce_domain {
-                    verp.accepted_domains.push(configured);
-                }
-            } else if !saved.is_empty() {
-                tracing::warn!("the saved bounce domain is not a domain name and is ignored");
+        let saved = saved.trim().to_lowercase();
+        // Earlier versions stored this setting unchecked, and never used it.
+        if verp.enabled && is_valid_domain(&saved) {
+            let configured = std::mem::replace(&mut verp.default_bounce_domain, saved);
+            if !configured.is_empty() && configured != verp.default_bounce_domain {
+                verp.accepted_domains.push(configured);
             }
+        } else if verp.enabled && !saved.is_empty() {
+            tracing::warn!("the saved bounce domain is not a domain name and is ignored");
         }
-        Ok(verp)
+        verp
     }
 
-    async fn global(&self) -> DomainResult<ResolvedGlobalSettings> {
-        Ok(ResolvedGlobalSettings {
+    fn global(&self, bounce_domain: &str) -> ResolvedGlobalSettings {
+        ResolvedGlobalSettings {
             log_hook_url: self.log_hook_url.clone(),
             rspamd_url: self.rspamd_url.clone(),
             suppression_redis_url: self.suppression_redis_url.clone(),
             suppression_redis_cluster: self.suppression_redis_cluster,
-            verp: self.verp().await?,
+            verp: self.verp(bounce_domain),
             cluster_throttles: self.cluster_throttles,
             pinned_pools: self.pinned_pools.clone(),
             path_tuning: self.path_tuning.clone(),
@@ -259,28 +266,99 @@ impl PolicyService {
             scan_enrichment: self.scan_enrichment.clone(),
             log_transport: self.log_transport.clone(),
             ..ResolvedGlobalSettings::default()
+        }
+    }
+
+    /// The snapshot, policy and revision of `catalog`.
+    pub(crate) fn pending_of(&self, catalog: ConfigCatalog) -> DomainResult<Pending> {
+        let snapshot = assemble(&catalog, self.global(&catalog.bounce_domain));
+        let policy = render(&snapshot)?;
+        let revision = Revision(publish_checksum(&snapshot, &policy.checksum));
+        Ok(Pending {
+            catalog,
+            snapshot,
+            policy,
+            revision,
         })
     }
 
-    /// Assemble the current cluster-shared desired-state snapshot (no node
-    /// identity). Spec 003: this is what gets published to `config_state` and
-    /// what every node renders from.
-    pub async fn assemble_snapshot(&self) -> DomainResult<iris_core::ConfigSnapshot> {
-        assemble(
-            self.outbound.as_ref(),
-            self.dkim.as_deref(),
-            self.tls.as_deref(),
-            self.inbound.as_deref(),
-            self.injection.as_deref(),
-            self.global().await?,
-        )
-        .await
+    /// The saved configuration. Everything is read at one moment (spec 011).
+    pub async fn pending(&self) -> DomainResult<Pending> {
+        self.pending_of(self.catalog.read().await?)
     }
 
-    /// Render the current desired state (preview). Does not touch the MTA.
-    pub async fn preview(&self) -> DomainResult<RenderedPolicy> {
-        let snapshot = self.assemble_snapshot().await?;
-        render(&snapshot)
+    /// What applying the saved configuration would do. Does not touch the MTA. `nodes`
+    /// are those of the cluster, if there is one.
+    pub async fn preview(&self, nodes: &[ClusterNode]) -> DomainResult<Preview> {
+        let pending = self.pending().await?;
+        let applied = self.state.get().await?;
+        let active = self.state.active_version().await?;
+        let changes = match &active {
+            Some(a) if a.revision != pending.revision => {
+                diff(&a.snapshot, &stored_snapshot(&pending.snapshot)?)
+            }
+            _ => vec![],
+        };
+        let effects = node_effects(&applied.snapshot, &pending.snapshot, nodes)?;
+        Ok(Preview {
+            restart_required: applied.init_checksum != pending.policy.init_checksum,
+            revision: pending.revision,
+            policy: pending.policy,
+            active_version: active.map(|a| a.info.version),
+            changes,
+            nodes: effects,
+        })
+    }
+
+    /// The configuration to apply, if it is the reviewed one and valid.
+    async fn reviewed(&self, request: &ApplyRequest) -> DomainResult<Pending> {
+        let pending = self.pending().await?;
+        let changed = request
+            .expected_revision
+            .as_ref()
+            .is_some_and(|expected| *expected != pending.revision.0);
+        if changed {
+            let summary = "refused: changed since it was reviewed";
+            self.audit_apply(request, &pending, Err(summary)).await;
+            return Err(revision_changed(&pending.revision.0));
+        }
+        if !pending.policy.is_valid() {
+            self.audit_apply(request, &pending, Err("lint failed"))
+                .await;
+            return Err(DomainError::conflict(format!(
+                "policy failed lint; not applied ({} issue(s))",
+                pending.policy.lint_issues.len()
+            )));
+        }
+        Ok(pending)
+    }
+
+    async fn save(
+        &self,
+        request: &ApplyRequest,
+        pending: &Pending,
+        (checksum, published): (&str, Option<(String, i64)>),
+    ) -> DomainResult<SavedVersion> {
+        let stored = stored_snapshot(&pending.snapshot)?;
+        let changes = match self.state.active_version().await? {
+            Some(active) => diff(&active.snapshot, &stored),
+            None => vec![],
+        };
+        self.state
+            .save(&AppliedVersion {
+                content: pending.policy.content.clone(),
+                checksum: checksum.to_string(),
+                init_checksum: pending.policy.init_checksum.clone(),
+                published,
+                policy_format: i32::try_from(CURRENT_POLICY_FORMAT).unwrap_or(i32::MAX),
+                author: request.actor.clone(),
+                note: request.note()?,
+                revision: pending.revision.clone(),
+                stored_snapshot: stored,
+                stored_content: mask_credentials(&pending.policy.content),
+                summary: summary(&changes),
+            })
+            .await
     }
 
     /// Publish the cluster-shared desired state at `epoch` to `config_state`
@@ -290,62 +368,42 @@ impl PolicyService {
     /// cluster mode the leader converges via the reconcile loop like any node.
     /// The Postgres write is the precondition: if it fails (e.g. Postgres down)
     /// this errors with nothing changed (FR-006/007).
-    pub async fn publish(&self, actor_email: &str, epoch: i64) -> DomainResult<PublishOutcome> {
-        let mut snapshot = self.assemble_snapshot().await?;
-        snapshot.epoch = epoch.max(0) as u64;
-        snapshot.policy_format = iris_core::CURRENT_POLICY_FORMAT;
-        let rendered = render(&snapshot)?;
-        if !rendered.is_valid() {
-            self.audit_apply(actor_email, false, &rendered, "lint failed")
-                .await;
-            return Err(DomainError::conflict(format!(
-                "policy failed lint; not published ({} issue(s))",
-                rendered.lint_issues.len()
-            )));
-        }
-        let checksum = publish_checksum(&snapshot, &rendered.checksum);
-        let snapshot_json = serde_json::to_string(&snapshot)
+    pub async fn publish(
+        &self,
+        request: &ApplyRequest,
+        epoch: i64,
+    ) -> DomainResult<PublishOutcome> {
+        request.note()?;
+        let _lock = self.state.lock().await?;
+        let mut pending = self.reviewed(request).await?;
+        pending.snapshot.epoch = u64::try_from(epoch).unwrap_or_default();
+        pending.snapshot.policy_format = CURRENT_POLICY_FORMAT;
+        let checksum = pending.revision.0.clone();
+        let snapshot = serde_json::to_string(&pending.snapshot)
             .map_err(|e| DomainError::internal(format!("serialize snapshot: {e}")))?;
-        self.state
-            .publish(&iris_core::PublishedConfig {
-                snapshot_json: &snapshot_json,
-                content: &rendered.content,
-                checksum: &checksum,
-                init_checksum: &rendered.init_checksum,
-                policy_format: iris_core::CURRENT_POLICY_FORMAT as i32,
-                epoch,
-                applied_by: actor_email,
-            })
+        let saved = self
+            .save(request, &pending, (&checksum, Some((snapshot, epoch))))
             .await?;
-        self.audit_apply(
-            actor_email,
-            true,
-            &rendered,
-            &format!("published epoch {epoch}"),
-        )
-        .await;
+        let done = Ok((format!("published epoch {epoch}"), saved));
+        self.audit_apply(request, &pending, done).await;
         Ok(PublishOutcome {
             epoch,
             checksum,
-            policy_format: iris_core::CURRENT_POLICY_FORMAT,
+            policy_format: CURRENT_POLICY_FORMAT,
+            saved,
         })
     }
 
     /// Apply the current desired state. Rejects an invalid policy with a
     /// `Conflict` (409) and never writes it.
-    pub async fn apply(&self, actor_email: &str) -> DomainResult<ApplyOutcome> {
-        // Assemble once so the materializers see exactly the snapshot that was
-        // rendered (same key_paths, same signer set) rather than re-reading state.
-        let snapshot = self.assemble_snapshot().await?;
-        let rendered = render(&snapshot)?;
-        if !rendered.is_valid() {
-            self.audit_apply(actor_email, false, &rendered, "lint failed")
-                .await;
-            return Err(DomainError::conflict(format!(
-                "policy failed lint; not applied ({} issue(s))",
-                rendered.lint_issues.len()
-            )));
-        }
+    pub async fn apply(
+        &self,
+        request: &ApplyRequest,
+    ) -> DomainResult<(ApplyOutcome, SavedVersion)> {
+        request.note()?;
+        let _lock = self.state.lock().await?;
+        // The materializers, the policy and the version all use this one snapshot.
+        let pending = self.reviewed(request).await?;
 
         // Standalone mode: write the secret files the policy references (DKIM keys,
         // webhook signing secrets) BEFORE installing, so kumod can load the signer
@@ -353,26 +411,33 @@ impl PolicyService {
         // apply — the local kumod keeps its previous, working policy. In cluster
         // mode this list is empty (the reconcile worker materializes per node).
         for materializer in &self.materializers {
-            materializer.materialize(&snapshot).await?;
+            materializer.materialize(&pending.snapshot).await?;
         }
 
         let applied = self.state.get().await?;
-        let restart =
-            applied.init_checksum.is_empty() || applied.init_checksum != rendered.init_checksum;
+        let restart = applied.init_checksum.is_empty()
+            || applied.init_checksum != pending.policy.init_checksum;
+        let outcome = self.mta.apply_config(&pending.policy, restart).await?;
 
-        let outcome = self.mta.apply_config(&rendered, restart).await?;
-
-        self.state
-            .set(
-                &rendered.content,
-                &rendered.checksum,
-                &rendered.init_checksum,
-                actor_email,
-            )
-            .await?;
-        self.audit_apply(actor_email, true, &rendered, &outcome.summary)
-            .await;
-        Ok(outcome)
+        let saved = match self
+            .save(request, &pending, (&pending.policy.checksum, None))
+            .await
+        {
+            Ok(saved) => saved,
+            Err(mut e) => {
+                let problem = "installed, but not recorded in the history";
+                self.audit_apply(request, &pending, Err(problem)).await;
+                e.message = format!(
+                    "KumoMTA uses the new configuration, but it could not be recorded; \
+                     apply it again: {}",
+                    e.message
+                );
+                return Err(e);
+            }
+        };
+        let done = Ok((outcome.summary.clone(), saved));
+        self.audit_apply(request, &pending, done).await;
+        Ok((outcome, saved))
     }
 
     /// The last applied policy content + checksums.
@@ -385,10 +450,10 @@ impl PolicyService {
     /// per-node scope) instead of the one [`Self::apply`] records.
     pub async fn status(&self, cluster: bool) -> DomainResult<PolicyStatus> {
         let applied = self.state.get().await?;
-        let snapshot = self.assemble_snapshot().await?;
-        let rendered = render(&snapshot)?;
+        let pending = self.pending().await?;
+        let rendered = pending.policy;
         let current = if cluster {
-            publish_checksum(&snapshot, &rendered.checksum)
+            pending.revision.0
         } else {
             rendered.checksum.clone()
         };
@@ -404,19 +469,53 @@ impl PolicyService {
         })
     }
 
-    async fn audit_apply(&self, actor: &str, success: bool, r: &RenderedPolicy, summary: &str) {
+    async fn audit_apply(
+        &self,
+        request: &ApplyRequest,
+        pending: &Pending,
+        result: Result<(String, SavedVersion), &str>,
+    ) {
+        let (summary, saved) = match &result {
+            Ok((summary, saved)) => (summary.as_str(), Some(*saved)),
+            Err(problem) => (*problem, None),
+        };
+        let mut detail = serde_json::json!({
+            "checksum": pending.policy.checksum,
+            "init_checksum": pending.policy.init_checksum,
+            "revision": pending.revision,
+            "reviewed_revision": request.expected_revision,
+            "version": saved.map(|s| s.version),
+            "summary": summary,
+        });
+        if request.expected_revision.is_none() {
+            detail["warning"] = "applied without saying which revision was reviewed".into();
+        }
+        self.audit(
+            &request.actor,
+            "kumo_config.apply",
+            None,
+            result.is_ok(),
+            detail,
+        )
+        .await;
+    }
+
+    pub(crate) async fn audit(
+        &self,
+        actor: &str,
+        action: &str,
+        target: Option<String>,
+        success: bool,
+        detail: serde_json::Value,
+    ) {
         let entry = NewAuditEntry {
             actor_user_id: None,
             actor_email: Some(actor.to_string()),
-            action: "kumo_config.apply".into(),
+            action: action.into(),
             target_type: Some("config".into()),
-            target_id: None,
+            target_id: target,
             success,
-            detail: serde_json::json!({
-                "checksum": r.checksum,
-                "init_checksum": r.init_checksum,
-                "summary": summary,
-            }),
+            detail,
             request_id: None,
         };
         if let Err(e) = self.audit.record(entry).await {

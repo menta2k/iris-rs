@@ -170,7 +170,7 @@ fn node_identity_json(n: &iris_core::entity::ClusterNode) -> Value {
 
 /// Leader-only guard for identity writes: on a follower, 409 with a leader hint
 /// (parity with `register_node` and config apply, FR-010).
-fn require_leader(svc: &crate::state::Services) -> Result<(), ApiError> {
+pub(super) fn require_leader(svc: &crate::state::Services) -> Result<(), ApiError> {
     let st = svc.leadership.state();
     if st.role != Role::Leader {
         let hint = st

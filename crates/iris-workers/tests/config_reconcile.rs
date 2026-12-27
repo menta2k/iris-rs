@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use iris_core::entity::{ClusterNode, Listener, NodeRegistration, Vmta};
 use iris_core::{
     AppliedConfig, ConfigSnapshot, ConfigStateRepository, DomainError, DomainResult,
-    NodeRegistryRepository, PublishedConfig, RenderedPolicy,
+    NodeRegistryRepository, RenderedPolicy,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter, MtaCommand};
 use iris_workers::config_reconcile::ConfigReconciler;
@@ -35,12 +35,6 @@ impl FakeConfigState {
 impl ConfigStateRepository for FakeConfigState {
     async fn get(&self) -> DomainResult<AppliedConfig> {
         Ok(self.inner.lock().unwrap().clone())
-    }
-    async fn set(&self, _: &str, _: &str, _: &str, _: &str) -> DomainResult<()> {
-        Ok(())
-    }
-    async fn publish(&self, _: &PublishedConfig<'_>) -> DomainResult<()> {
-        Ok(())
     }
 }
 

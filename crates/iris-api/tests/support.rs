@@ -139,11 +139,12 @@ impl Harness {
             Duration::from_secs(3600),
         ));
         let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new("/tmp/iris-test.lua", true));
-        let policy = Arc::new(
-            PolicyService::new(outbound.clone(), config_state, audit.clone(), mta.clone())
-                .with_deliverability(dkim.clone(), tls.clone())
-                .with_inbound(inbound.clone()),
-        );
+        let policy = Arc::new(PolicyService::new(
+            Arc::new(iris_db::PgConfigCatalogRepository::new(pool.clone())),
+            config_state,
+            audit.clone(),
+            mta.clone(),
+        ));
 
         let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
         let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));

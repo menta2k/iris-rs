@@ -17,9 +17,11 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 async-trait = "0.1"
+tokio = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true }
+iris-mta = { workspace = true }
+iris-policy = { workspace = true }
 iris-testkit = { workspace = true }
 iris-auth = { workspace = true }
 iris-secrets = { workspace = true }

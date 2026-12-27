@@ -1,5 +1,5 @@
 //! Outbound configuration persistence (US2): listeners, VMTAs, groups, routing
-//! rules, warmup schedules, blueprints, automation rules; plus `config_state`.
+//! rules, warmup schedules, blueprints, automation rules.
 
 use async_trait::async_trait;
 use iris_core::entity::{
@@ -7,8 +7,8 @@ use iris_core::entity::{
     WarmupSchedule,
 };
 use iris_core::repo::{
-    AppliedConfig, ConfigStateRepository, NewAutomationRule, NewBlueprint, NewListener,
-    NewRoutingRule, NewVmta, NewVmtaGroup, NewWarmupSchedule, OutboundRepository,
+    NewAutomationRule, NewBlueprint, NewListener, NewRoutingRule, NewVmta, NewVmtaGroup,
+    NewWarmupSchedule, OutboundRepository,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -28,7 +28,7 @@ impl PgOutboundRepository {
     }
 }
 
-fn row_to_listener(r: &sqlx::postgres::PgRow) -> Listener {
+pub(super) fn row_to_listener(r: &sqlx::postgres::PgRow) -> Listener {
     Listener {
         id: r.get("id"),
         name: r.get("name"),
@@ -48,7 +48,7 @@ fn row_to_listener(r: &sqlx::postgres::PgRow) -> Listener {
     }
 }
 
-fn row_to_vmta(r: &sqlx::postgres::PgRow) -> Vmta {
+pub(super) fn row_to_vmta(r: &sqlx::postgres::PgRow) -> Vmta {
     Vmta {
         id: r.get("id"),
         name: r.get("name"),
@@ -62,7 +62,7 @@ fn row_to_vmta(r: &sqlx::postgres::PgRow) -> Vmta {
     }
 }
 
-fn row_to_routing(r: &sqlx::postgres::PgRow) -> RoutingRule {
+pub(super) fn row_to_routing(r: &sqlx::postgres::PgRow) -> RoutingRule {
     RoutingRule {
         id: r.get("id"),
         priority: r.get("priority"),
@@ -513,83 +513,5 @@ impl PgOutboundRepository {
             .into_iter()
             .find(|g| g.id == id)
             .ok_or_else(|| DomainError::internal("group vanished after write"))
-    }
-}
-
-/// `config_state` singleton persistence.
-#[derive(Debug, Clone)]
-pub struct PgConfigStateRepository {
-    pool: PgPool,
-}
-
-impl PgConfigStateRepository {
-    #[must_use]
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
-    }
-}
-
-#[async_trait]
-impl ConfigStateRepository for PgConfigStateRepository {
-    async fn get(&self) -> DomainResult<AppliedConfig> {
-        let r = sqlx::query(
-            "SELECT content, checksum, init_checksum, snapshot::text AS snapshot,
-                    epoch, policy_format, applied_at, applied_by
-             FROM config_state WHERE id = 1",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(AppliedConfig {
-            content: r.get("content"),
-            checksum: r.get("checksum"),
-            init_checksum: r.get("init_checksum"),
-            snapshot: r.get("snapshot"),
-            epoch: r.get("epoch"),
-            policy_format: r.get("policy_format"),
-            applied_at: r.get("applied_at"),
-            applied_by: r.get("applied_by"),
-        })
-    }
-
-    async fn set(
-        &self,
-        content: &str,
-        checksum: &str,
-        init_checksum: &str,
-        applied_by: &str,
-    ) -> DomainResult<()> {
-        sqlx::query(
-            "UPDATE config_state SET content=$1, checksum=$2, init_checksum=$3,
-             applied_at=now(), applied_by=$4 WHERE id = 1",
-        )
-        .bind(content)
-        .bind(checksum)
-        .bind(init_checksum)
-        .bind(applied_by)
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(())
-    }
-
-    async fn publish(&self, p: &iris_core::PublishedConfig<'_>) -> DomainResult<()> {
-        sqlx::query(
-            "UPDATE config_state
-             SET snapshot = $1::jsonb, content = $2, checksum = $3, init_checksum = $4,
-                 policy_format = $5, epoch = $6, applied_at = now(), applied_by = $7
-             WHERE id = 1",
-        )
-        .bind(p.snapshot_json)
-        .bind(p.content)
-        .bind(p.checksum)
-        .bind(p.init_checksum)
-        .bind(p.policy_format)
-        .bind(p.epoch)
-        .bind(p.applied_by)
-        .execute(&self.pool)
-        .await
-        .map_err(map_sqlx)?;
-        Ok(())
     }
 }

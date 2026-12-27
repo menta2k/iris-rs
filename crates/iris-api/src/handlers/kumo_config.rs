@@ -2,10 +2,12 @@
 //! status; plus `/service-control`. Apply is gated by `vmta:write`; service
 //! control by `service:control`. Both are audited (apply via `PolicyService`).
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::Json;
-use iris_core::{DomainError, ErrorKind, Permission};
+use iris_core::{ClusterNode, DomainError, ErrorKind, Permission};
 use iris_mta::MtaCommand;
+use iris_policy::ApplyRequest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -14,22 +16,84 @@ use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
 use crate::handlers::integrations::mark_simulated;
-use crate::state::AppState;
+use crate::state::{AppState, Services};
 
-pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::VmtaRead)?;
-    let r = s.services()?.policy.preview().await?;
-    Ok(Json(json!({
-        "content": r.content,
-        "checksum": r.checksum,
-        "init_checksum": r.init_checksum,
-        "lint_issues": r.lint_issues,
-        "valid": r.is_valid(),
-    })))
+/// The registered nodes. Empty without a cluster.
+pub(super) async fn cluster_nodes(svc: &Services) -> Result<Vec<ClusterNode>, ApiError> {
+    match &svc.node_registry {
+        Some(registry) if svc.cluster_enabled => Ok(registry.list().await?),
+        _ => Ok(vec![]),
+    }
 }
 
-pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+/// The policy of the saved configuration, and what applying it would change.
+#[utoipa::path(get, path = "/api/v1/kumo-config/preview",
+    responses(
+        (status = 200, description = "`content`, `checksum`, `init_checksum`, `lint_issues` and \
+            `valid`; `revision`, to send with Apply; `active_version`; `changes` against it; \
+            `restart_required`; and in a cluster `nodes` with `node_id`, `changed` and \
+            `restart_required`"),
+        (status = 403, description = "`vmta:read` is missing"),
+    ))]
+pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::VmtaRead)?;
+    let svc = s.services()?;
+    let p = svc.policy.preview(&cluster_nodes(svc).await?).await?;
+    let mut body = json!({
+        "content": p.policy.content,
+        "checksum": p.policy.checksum,
+        "init_checksum": p.policy.init_checksum,
+        "lint_issues": p.policy.lint_issues,
+        "valid": p.policy.is_valid(),
+        "revision": p.revision,
+        "active_version": p.active_version,
+        "changes": p.changes,
+        "restart_required": p.restart_required,
+    });
+    if svc.cluster_enabled {
+        body["nodes"] = json!(p.nodes);
+    }
+    Ok(Json(body))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyBody {
+    /// The `revision` of the preview that was reviewed.
+    pub expected_revision: Option<String>,
+    pub note: Option<String>,
+}
+
+/// Applies the saved configuration. In a cluster it is published, and every node installs
+/// its own policy.
+#[utoipa::path(post, path = "/api/v1/kumo-config/apply",
+    request_body(content = Object, description = "Optional. `expected_revision`: the `revision` \
+        of the reviewed preview, anything else is refused; `note`: up to 500 characters"),
+    responses(
+        (status = 200, description = "Applied or published, with `version` and `version_created` \
+            (false if this configuration was active already)"),
+        (status = 403, description = "`vmta:write` is missing"),
+        (status = 409, description = "`REVISION_CHANGED` with `details.current_revision`: not \
+            what was reviewed, nothing was done. `CONFLICT`: not the leader, or the policy is \
+            invalid"),
+    ))]
+pub async fn apply(
+    State(s): State<AppState>,
+    u: AuthUser,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
+    let body: ApplyBody = if body.is_empty() {
+        ApplyBody::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| DomainError::validation(format!("unusable request: {e}")))?
+    };
+    let request = ApplyRequest {
+        actor: u.0.email.clone(),
+        expected_revision: body.expected_revision,
+        note: body.note,
+    };
     // 002-cluster-ha US3 (FR-008/FR-011, research D4): fence config apply. Only
     // the quorum-backed leader may apply, AND the apply commits a monotonic epoch
     // (= the Raft term) via compare-and-set, so a leader that was deposed between
@@ -61,7 +125,7 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
     if svc.cluster_enabled {
         let out = svc
             .policy
-            .publish(&u.0.email, i64::try_from(granted.get()).unwrap_or(i64::MAX))
+            .publish(&request, i64::try_from(granted.get()).unwrap_or(i64::MAX))
             .await?;
         // Same race as the inline path (002 LOW-2): the fence CAS and the publish
         // are not atomic. If a newer leader bumped the epoch while we published,
@@ -91,11 +155,13 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
             "epoch": out.epoch,
             "checksum": out.checksum,
             "policy_format": out.policy_format,
+            "version": out.saved.version,
+            "version_created": out.saved.created,
             "summary": "published cluster-shared config; nodes reconcile and install locally",
         })));
     }
 
-    let outcome = svc.policy.apply(&u.0.email).await?;
+    let (outcome, saved) = svc.policy.apply(&request).await?;
 
     // 002-cluster-ha LOW-2 (security review): the fence CAS and the apply are not
     // a single atomic step — a leader deposed *during* the render/MTA write can
@@ -125,6 +191,8 @@ pub async fn apply(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>
         "applied_path": outcome.applied_path,
         "restarted": outcome.restarted,
         "manual_restart_required": outcome.manual_restart_required,
+        "version": saved.version,
+        "version_created": saved.created,
         "summary": outcome.summary,
     })))
 }

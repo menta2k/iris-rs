@@ -4,6 +4,7 @@
 
 pub mod bounce_fault;
 pub mod certificate;
+pub mod config_history;
 pub mod deliverability;
 mod domain_name;
 pub mod egress;
@@ -25,6 +26,13 @@ pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, Bou
 pub use certificate::{
     certificate_paths, AcmeAccount, Certificate, CertificateRepository, ClaimRule,
     DnsProviderRecord, StoredCertificate, MAX_CERTIFICATE_ERROR_CHARS,
+};
+pub use config_history::{
+    is_masked, mask_credentials, mask_strings, revision_changed, stored_snapshot, AppliedVersion,
+    ApplyLock, CatalogCredential, CatalogDkim, CatalogInbound, ConfigCatalog,
+    ConfigCatalogRepository, ConfigHistoryRepository, ConfigVersion, ConfigVersionInfo,
+    RestoreChange, RestoreDecision, Revision, SavedVersion, VersionId, KEPT_VERSIONS,
+    MAX_NOTE_CHARS,
 };
 pub use deliverability::{
     classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,
@@ -59,10 +67,10 @@ pub use repo::{
     MailRecordRepository, MonitorRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
     NewDkimDomain, NewDsn, NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord,
     NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup,
-    NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, PublishedConfig, RoleRecord,
-    RoleRepository, RspamdRepository, SuppressionProjection, SuppressionRepository,
-    TlsPolicyRepository, UserCredentials, UserRecord, UserRepository, UserUpdate,
-    WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
+    NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, RoleRecord, RoleRepository,
+    RspamdRepository, SuppressionProjection, SuppressionRepository, TlsPolicyRepository,
+    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
+    SUPPRESSION_SOURCE_MANUAL,
 };
 pub use retention::{
     check_retention, RetentionRepository, RetentionResult, RetentionState, MAX_RETENTION_DAYS,

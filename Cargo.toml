@@ -95,6 +95,7 @@ quick-xml = { version = "0.37", features = ["serialize"] }
 minijinja = "2"
 full_moon = "1"
 sha2 = "0.10"
+similar = "2"
 hmac = "0.12"
 hex = "0.4"
 

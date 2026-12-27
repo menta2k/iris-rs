@@ -4,6 +4,7 @@ pub mod audit;
 pub mod auth;
 pub mod certificates;
 pub mod cluster;
+pub mod config_versions;
 pub mod deliverability;
 pub mod domain_check;
 pub mod inbound;
