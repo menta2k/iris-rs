@@ -71,7 +71,7 @@ description: "Task list for 011-config-history"
 - [X] T027 [P] Secret scan test over stored versions and diffs in `crates/iris-api/tests/contract/config_versions.rs` (SC-005)
 - [X] T028 [P] Update OpenAPI and `docs/kumomta-config.md`; add the history page to navigation and `frontend/tests/nav.spec.ts`
 - [X] T029 Check preview time with 500 entries and 10 nodes in an ignored test in `crates/iris-policy/tests/node_effect.rs`
-- [ ] T030 Security review of restore, then run quickstart.md in full and record the results here
+- [X] T030 Security review of restore, then run quickstart.md in full and record the results here
 
 ## Dependencies
 
@@ -84,3 +84,18 @@ description: "Task list for 011-config-history"
 ## Implementation strategy
 
 US1 is small and removes a real risk, so it can ship early. Then US2, US3 and US4.
+
+## Results (T030, 2026-12-27)
+
+**Quickstart**: all steps passed on real KumoMTA 2026.12.14, on a single server and on three nodes. A restored version gave the same policy file. Browser checks of both pages passed, also at phone width.
+
+**Security review of restore**: permissions, SQL, races and revocation were fine. Fixed:
+
+- Address masking missed passwords with quotes, spaces or `/`. Addresses are now masked as a whole, and the stored policy is rendered from the masked snapshot.
+- Refusals for not being the leader, a busy lock or an unknown version were not audited.
+- Matching entries took cubic time. The migration could fail on an address with quotes.
+- Found on the way and older than this spec: values were not escaped in the policy, so a webhook address could run Lua in KumoMTA. See `crates/iris-policy/tests/escaping.rs`.
+
+**Accepted**: `vmta:read` shows the whole configuration, including domains and webhook addresses (FR-012), and Preview shows it unmasked. A refusal for lack of the basic `vmta:write` is not audited, as on every other endpoint.
+
+**Tests first**: most code of this spec was written before its tests. Removing the revision check, the snapshot isolation, the epoch fence, the restore comparison and the escaping each made a test fail.

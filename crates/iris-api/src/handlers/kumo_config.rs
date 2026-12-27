@@ -100,20 +100,24 @@ pub async fn apply(
     // the leadership check and the write is still fenced out. Single-node mode
     // uses the permanent-leader shim at a fixed term, so this is a no-op there.
     let svc = s.services()?;
-    let granted = match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
+    let gate = match iris_cluster::gate_apply(&*svc.leadership, &*svc.config_epoch).await? {
+        iris_cluster::ApplyGate::Granted(term) => Ok(term),
         iris_cluster::ApplyGate::NotLeader => {
-            return Err(iris_core::DomainError::conflict(
-                "this node is not the cluster leader; apply configuration on the leader node",
-            )
-            .into());
+            Err("this node is not the cluster leader; apply configuration on the leader node")
         }
-        iris_cluster::ApplyGate::Fenced => {
-            return Err(iris_core::DomainError::conflict(
-                "this node has been superseded by a newer leader; refusing to apply stale configuration",
-            )
-            .into());
+        iris_cluster::ApplyGate::Fenced => Err(
+            "this node has been superseded by a newer leader; refusing to apply stale configuration",
+        ),
+    };
+    let granted = match gate {
+        Ok(term) => term,
+        Err(message) => {
+            let e = DomainError::conflict(message);
+            svc.policy
+                .audit_refusal(&request.actor, "kumo_config.apply", None, &e)
+                .await;
+            return Err(e.into());
         }
-        iris_cluster::ApplyGate::Granted(term) => term,
     };
 
     // 003 US1 (apply-as-publish, research D1/D2): in a cluster the leader does NOT

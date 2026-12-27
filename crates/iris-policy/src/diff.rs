@@ -2,7 +2,7 @@
 //! that versions from older and newer releases can be compared too. Credentials in
 //! URLs are masked in the result (FR-010).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use iris_core::mask_strings;
@@ -184,22 +184,29 @@ fn difference(entity: Entity, old: Option<&Entry>, new: Option<&Entry>) -> Optio
 /// Matches by id, and what is left by name.
 fn compare(entity: Entity, old: &[Entry], new: &[Entry]) -> Vec<Difference> {
     let mut partner: BTreeMap<usize, usize> = BTreeMap::new();
-    let by_id = |a: &Entry, b: &Entry| a.id.is_some() && a.id == b.id;
-    let by_name = |a: &Entry, b: &Entry| a.name == b.name;
-    for same in [&by_id as &dyn Fn(&Entry, &Entry) -> bool, &by_name] {
+    let mut taken = vec![false; old.len()];
+    let by_id = |e: &Entry| e.id.as_ref().map(ToString::to_string);
+    let by_name = |e: &Entry| Some(e.name.clone());
+    for key in [&by_id as &dyn Fn(&Entry) -> Option<String>, &by_name] {
+        let mut free: BTreeMap<String, VecDeque<usize>> = BTreeMap::new();
+        for (o, a) in old.iter().enumerate().filter(|(o, _)| !taken[*o]) {
+            if let Some(key) = key(a) {
+                free.entry(key).or_default().push_back(o);
+            }
+        }
         for (n, b) in new.iter().enumerate() {
             if partner.contains_key(&n) {
                 continue;
             }
-            let taken = |o: &usize| partner.values().any(|p| p == o);
-            let found = (0..old.len()).find(|o| !taken(o) && same(&old[*o], b));
+            let found = key(b).and_then(|k| free.get_mut(&k)?.pop_front());
             if let Some(o) = found {
+                taken[o] = true;
                 partner.insert(n, o);
             }
         }
     }
     let gone = (0..old.len())
-        .filter(|o| !partner.values().any(|p| p == o))
+        .filter(|o| !taken[*o])
         .map(|o| (Some(&old[o]), None));
     let there = new
         .iter()

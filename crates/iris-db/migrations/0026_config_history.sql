@@ -37,28 +37,62 @@ CREATE TABLE config_restore_pending (
 );
 
 -- The same masking as `mask_credentials` in iris-core.
-CREATE FUNCTION pg_temp.mask(t text) RETURNS text LANGUAGE sql AS $$
-    SELECT regexp_replace(
-        regexp_replace(t, '://[^/?#\s''"]*@', '://***@', 'g'),
-        '(://[^?\s''"]*\?)[^\s''"]+', '\1***', 'g')
-$$;
+CREATE FUNCTION pg_temp.mask(url text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    parts text[] := regexp_match(url, '^(.*?://)([^/?#]*)([^?#]*)(.*)$');
+    host text := regexp_replace(parts[2], '^.*@', '');
+    port text := substring(regexp_replace(host, '^.*\]', '') from ':(.*)$');
+BEGIN
+    IF parts IS NULL THEN
+        RETURN url;
+    ELSIF parts[3] LIKE '%://%' OR port ~ '[^0-9]' THEN
+        RETURN parts[1] || '***';
+    END IF;
+    RETURN parts[1] || CASE WHEN parts[2] LIKE '%@%' THEN '***@' ELSE '' END || host || parts[3]
+        || CASE WHEN length(parts[4]) > 1 THEN '?***' ELSE parts[4] END;
+END $$;
 
--- A cluster has its active configuration stored; it becomes the first version.
-WITH first AS (
+-- A cluster has its active configuration stored; it becomes the first version. A
+-- masked address replaces the whole address, wherever it is.
+DO $$
+DECLARE
+    active config_state%ROWTYPE;
+    url text;
+    masked text;
+    entries text;
+    policy text;
+    first bigint;
+BEGIN
+    SELECT * INTO active FROM config_state WHERE id = 1 AND snapshot ? 'global';
+    IF NOT FOUND THEN
+        RETURN;
+    END IF;
+    entries := active.snapshot::text;
+    policy := active.content;
+    FOR url IN
+        SELECT s FROM (
+            SELECT DISTINCT v #>> '{}' AS s
+            FROM jsonb_path_query(active.snapshot, 'strict $.**') v
+            WHERE jsonb_typeof(v) = 'string'
+        ) strings
+        WHERE s LIKE '%://%' ORDER BY length(s) DESC, s
+    LOOP
+        masked := pg_temp.mask(url);
+        entries := replace(entries, to_jsonb(url)::text, to_jsonb(masked)::text);
+        policy := replace(policy, url, masked);
+        -- As it is written in Lua.
+        policy := replace(policy,
+            replace(replace(url, '\', '\\'), '''', '\'''),
+            replace(replace(masked, '\', '\\'), '''', '\'''));
+    END LOOP;
     INSERT INTO config_versions
         (created_at, author, note, revision, init_checksum, snapshot, content,
          policy_format, epoch)
-    SELECT coalesce(applied_at, now()), coalesce(applied_by, 'unknown'), 'Active at upgrade',
-           checksum, init_checksum,
-           snapshot || jsonb_build_object(
-               'global', pg_temp.mask((snapshot->'global')::text)::jsonb,
-               'inbound_routes',
-               pg_temp.mask(coalesce(snapshot->'inbound_routes', '[]')::text)::jsonb),
-           pg_temp.mask(content), policy_format, epoch
-    FROM config_state
-    WHERE id = 1 AND snapshot ? 'global'
-    RETURNING version
-)
-UPDATE config_state SET version = first.version FROM first WHERE id = 1;
+    VALUES (coalesce(active.applied_at, now()), coalesce(active.applied_by, 'unknown'),
+            'Active at upgrade', active.checksum, active.init_checksum, entries::jsonb,
+            policy, active.policy_format, active.epoch)
+    RETURNING version INTO first;
+    UPDATE config_state SET version = first WHERE id = 1;
+END $$;
 
 DROP FUNCTION pg_temp.mask(text);

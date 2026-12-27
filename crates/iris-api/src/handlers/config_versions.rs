@@ -175,7 +175,13 @@ pub async fn restore(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
-    require_leader(svc)?;
+    if let Err(e) = require_leader(svc) {
+        let (action, target) = ("kumo_config.restore", Some(VersionId(id).to_string()));
+        svc.policy
+            .audit_refusal(&u.0.email, action, target, &e.0)
+            .await;
+        return Err(e);
+    }
     let permit = |entities: &BTreeSet<Entity>| -> DomainResult<()> {
         entities.iter().try_for_each(|e| u.require(permission(*e)))
     };

@@ -49,9 +49,9 @@ async fn an_installed_policy_that_is_not_recorded_is_reported() {
     let audited = audit.0.lock().unwrap();
     assert!(
         !audited[0].success
-            && audited[0].detail["summary"]
+            && audited[0].detail["message"]
                 .as_str()
                 .unwrap()
-                .contains("installed")
+                .contains("could not be recorded")
     );
 }

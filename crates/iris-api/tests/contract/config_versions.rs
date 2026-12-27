@@ -345,6 +345,20 @@ async fn only_the_leader_restores() {
         .await;
     assert_eq!(status, 409, "{body}");
     assert!(body["error"]["message"].as_str().unwrap().contains("n1"));
+    assert_eq!(c.post("/apply", json!({})).await.0, 409);
+    let (_, audit) = h
+        .request("GET", "/api/v1/audit", Some(&c.token), None)
+        .await;
+    let refused = |action: &str| {
+        let entries = audit["data"].as_array().unwrap().iter();
+        entries
+            .filter(|e| e["action"] == action && e["success"] == false)
+            .count()
+    };
+    assert_eq!(
+        (refused("kumo_config.restore"), refused("kumo_config.apply")),
+        (1, 1)
+    );
 }
 
 #[tokio::test]
@@ -416,7 +430,7 @@ async fn no_secret_is_in_a_version_or_a_comparison() {
     )
     .await;
     post("inbound-routes", json!({ "domain": "in.example.com", "kind": "webhook", "webhook_sign": true,
-        "webhook_secret": "LEAK-signing", "destination": "https://u:LEAK-basic@hook.example/x?key=LEAK-key" }))
+        "webhook_secret": "LEAK-signing", "destination": "https://u:LEAK'LEAK-basic@hook.example/x?key=LEAK-key" }))
     .await;
     post(
         "listeners",

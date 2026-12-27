@@ -13,6 +13,13 @@
 - History starts with the first version that is applied after the upgrade. A cluster
   also gets its active configuration as the first version.
 - Passwords in the addresses of Redis and webhooks are masked in saved versions.
+- **Security fix.** Text that users enter could become code in the generated policy: with
+  `webhook:write`, a crafted webhook address ran as Lua in KumoMTA after the next Apply.
+  All values are now escaped. Released versions up to 0.4.1 are affected. If people you
+  do not fully trust have had `webhook:write`, `vmta:write`, `routing:write` or
+  `dkim:write`, look through those entries for unexpected quotes.
+- **Bare-metal installations:** remove `IRIS_KUMOMTA_RELOAD_COMMAND` if it is
+  `systemctl reload kumomta`. It never worked, and Apply reports it as an error.
 
 ## Unreleased: live integrations (spec 010)
 

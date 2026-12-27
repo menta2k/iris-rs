@@ -63,8 +63,9 @@ until you review and apply it.
 - It needs `vmta:write`, plus `routing:write`, `dkim:write` or `webhook:write` if it
   changes such entries. In a cluster only the leader restores.
 
-Versions contain no keys and no passwords. Passwords in addresses (Redis, webhooks) are
-replaced by `***` before a version is saved.
+Versions contain no keys and no passwords. User info, query and fragment of addresses
+(Redis, webhooks) are replaced by `***` before a version is saved. A secret in the *path*
+of a webhook address stays visible, as it is in the preview: use a signed webhook instead.
 
 ## Reload vs restart
 

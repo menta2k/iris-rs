@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use iris_core::{
-    mask_credentials, revision_changed, stored_snapshot, ConfigCatalog, ConfigVersion,
-    ConfigVersionInfo, DomainError, DomainResult, ErrorKind, Page, Pagination, RestoreChange,
-    RestoreDecision, Revision, VersionId,
+    revision_changed, stored_snapshot, ConfigCatalog, ConfigVersion, ConfigVersionInfo,
+    DomainError, DomainResult, ErrorKind, Page, Pagination, RestoreChange, RestoreDecision,
+    Revision, VersionId,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -105,6 +105,13 @@ impl RestoreDecision for Decision<'_> {
     }
 }
 
+/// The policy for a snapshot without credentials.
+pub(crate) fn stored_policy(stored: &serde_json::Value) -> DomainResult<String> {
+    let snapshot: iris_core::ConfigSnapshot = serde_json::from_value(stored.clone())
+        .map_err(|e| DomainError::internal(format!("read snapshot: {e}")))?;
+    Ok(crate::render(&snapshot)?.content)
+}
+
 impl PolicyService {
     pub async fn versions(&self, page: Pagination) -> DomainResult<Page<ConfigVersionInfo>> {
         self.state.versions(page).await
@@ -127,11 +134,12 @@ impl PolicyService {
             }
             Side::Pending => {
                 let p = self.pending().await?;
+                let stored = stored_snapshot(&p.snapshot)?;
                 Loaded {
                     name: "not applied".into(),
                     revision: p.revision,
-                    snapshot: stored_snapshot(&p.snapshot)?,
-                    content: mask_credentials(&p.policy.content),
+                    snapshot: stored.clone(),
+                    content: stored_policy(&stored)?,
                 }
             }
         })
@@ -184,21 +192,7 @@ impl PolicyService {
         actor: &str,
         permit: &(dyn Fn(&BTreeSet<Entity>) -> DomainResult<()> + Send + Sync),
     ) -> DomainResult<(Revision, RestorePlan)> {
-        let version = self.state.version(id).await?;
-        let _lock = self.state.lock().await?;
-        let decision = Decision {
-            service: self,
-            version: &version,
-            base_revision,
-            permit,
-            plan: Mutex::new(None),
-        };
-        let result = self.catalog.restore(id, actor, &decision).await;
-        let plan = decision.plan.into_inner().ok().flatten();
-        let result = result.and_then(|revision| {
-            let plan = plan.ok_or_else(|| DomainError::internal("restored without a plan"))?;
-            Ok((revision, plan))
-        });
+        let result = self.try_restore(id, base_revision, actor, permit).await;
         let detail = match &result {
             Ok((revision, plan)) => json!({
                 "revision": revision,
@@ -212,5 +206,27 @@ impl PolicyService {
         self.audit(actor, "kumo_config.restore", target, result.is_ok(), detail)
             .await;
         result
+    }
+
+    async fn try_restore(
+        &self,
+        id: VersionId,
+        base_revision: &str,
+        actor: &str,
+        permit: &(dyn Fn(&BTreeSet<Entity>) -> DomainResult<()> + Send + Sync),
+    ) -> DomainResult<(Revision, RestorePlan)> {
+        let version = self.state.version(id).await?;
+        let _lock = self.state.lock().await?;
+        let decision = Decision {
+            service: self,
+            version: &version,
+            base_revision,
+            permit,
+            plan: Mutex::new(None),
+        };
+        let result = self.catalog.restore(id, actor, &decision).await;
+        let plan = decision.plan.into_inner().ok().flatten();
+        let plan = plan.ok_or_else(|| DomainError::internal("restored without a plan"));
+        Ok((result?, plan?))
     }
 }

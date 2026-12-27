@@ -7,15 +7,16 @@ use std::sync::Arc;
 
 use iris_core::repo::NewAuditEntry;
 use iris_core::{
-    is_valid_domain, mask_credentials, revision_changed, stored_snapshot, AppliedVersion,
-    AuditRepository, ClusterNode, ConfigCatalog, ConfigCatalogRepository, ConfigHistoryRepository,
-    ConfigSnapshot, DomainError, DomainResult, RenderedPolicy, ResolvedGlobalSettings, Revision,
-    SavedVersion, VerpSettings, VersionId, CURRENT_POLICY_FORMAT, MAX_NOTE_CHARS,
+    is_valid_domain, revision_changed, stored_snapshot, AppliedVersion, AuditRepository,
+    ClusterNode, ConfigCatalog, ConfigCatalogRepository, ConfigHistoryRepository, ConfigSnapshot,
+    DomainError, DomainResult, RenderedPolicy, ResolvedGlobalSettings, Revision, SavedVersion,
+    VerpSettings, VersionId, CURRENT_POLICY_FORMAT, MAX_NOTE_CHARS,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
 use crate::checksum::publish_checksum;
 use crate::diff::{diff, summary, Difference};
+use crate::history::stored_policy;
 use crate::node_identity::{node_effects, NodeEffect};
 use crate::render::render;
 use crate::snapshot::assemble;
@@ -318,13 +319,9 @@ impl PolicyService {
             .as_ref()
             .is_some_and(|expected| *expected != pending.revision.0);
         if changed {
-            let summary = "refused: changed since it was reviewed";
-            self.audit_apply(request, &pending, Err(summary)).await;
             return Err(revision_changed(&pending.revision.0));
         }
         if !pending.policy.is_valid() {
-            self.audit_apply(request, &pending, Err("lint failed"))
-                .await;
             return Err(DomainError::conflict(format!(
                 "policy failed lint; not applied ({} issue(s))",
                 pending.policy.lint_issues.len()
@@ -340,6 +337,7 @@ impl PolicyService {
         (checksum, published): (&str, Option<(String, i64)>),
     ) -> DomainResult<SavedVersion> {
         let stored = stored_snapshot(&pending.snapshot)?;
+        let stored_content = stored_policy(&stored)?;
         let changes = match self.state.active_version().await? {
             Some(active) => diff(&active.snapshot, &stored),
             None => vec![],
@@ -355,7 +353,7 @@ impl PolicyService {
                 note: request.note()?,
                 revision: pending.revision.clone(),
                 stored_snapshot: stored,
-                stored_content: mask_credentials(&pending.policy.content),
+                stored_content,
                 summary: summary(&changes),
             })
             .await
@@ -373,6 +371,19 @@ impl PolicyService {
         request: &ApplyRequest,
         epoch: i64,
     ) -> DomainResult<PublishOutcome> {
+        let result = self.try_publish(request, epoch).await;
+        if let Err(e) = &result {
+            self.audit_refusal(&request.actor, "kumo_config.apply", None, e)
+                .await;
+        }
+        result
+    }
+
+    async fn try_publish(
+        &self,
+        request: &ApplyRequest,
+        epoch: i64,
+    ) -> DomainResult<PublishOutcome> {
         request.note()?;
         let _lock = self.state.lock().await?;
         let mut pending = self.reviewed(request).await?;
@@ -384,8 +395,8 @@ impl PolicyService {
         let saved = self
             .save(request, &pending, (&checksum, Some((snapshot, epoch))))
             .await?;
-        let done = Ok((format!("published epoch {epoch}"), saved));
-        self.audit_apply(request, &pending, done).await;
+        let done = format!("published epoch {epoch}");
+        self.audit_apply(request, &pending, &done, saved).await;
         Ok(PublishOutcome {
             epoch,
             checksum,
@@ -397,6 +408,18 @@ impl PolicyService {
     /// Apply the current desired state. Rejects an invalid policy with a
     /// `Conflict` (409) and never writes it.
     pub async fn apply(
+        &self,
+        request: &ApplyRequest,
+    ) -> DomainResult<(ApplyOutcome, SavedVersion)> {
+        let result = self.try_apply(request).await;
+        if let Err(e) = &result {
+            self.audit_refusal(&request.actor, "kumo_config.apply", None, e)
+                .await;
+        }
+        result
+    }
+
+    async fn try_apply(
         &self,
         request: &ApplyRequest,
     ) -> DomainResult<(ApplyOutcome, SavedVersion)> {
@@ -425,8 +448,6 @@ impl PolicyService {
         {
             Ok(saved) => saved,
             Err(mut e) => {
-                let problem = "installed, but not recorded in the history";
-                self.audit_apply(request, &pending, Err(problem)).await;
                 e.message = format!(
                     "KumoMTA uses the new configuration, but it could not be recorded; \
                      apply it again: {}",
@@ -435,8 +456,8 @@ impl PolicyService {
                 return Err(e);
             }
         };
-        let done = Ok((outcome.summary.clone(), saved));
-        self.audit_apply(request, &pending, done).await;
+        self.audit_apply(request, &pending, &outcome.summary, saved)
+            .await;
         Ok((outcome, saved))
     }
 
@@ -473,31 +494,38 @@ impl PolicyService {
         &self,
         request: &ApplyRequest,
         pending: &Pending,
-        result: Result<(String, SavedVersion), &str>,
+        summary: &str,
+        saved: SavedVersion,
     ) {
-        let (summary, saved) = match &result {
-            Ok((summary, saved)) => (summary.as_str(), Some(*saved)),
-            Err(problem) => (*problem, None),
-        };
         let mut detail = serde_json::json!({
             "checksum": pending.policy.checksum,
             "init_checksum": pending.policy.init_checksum,
             "revision": pending.revision,
             "reviewed_revision": request.expected_revision,
-            "version": saved.map(|s| s.version),
+            "version": saved.version,
             "summary": summary,
         });
         if request.expected_revision.is_none() {
             detail["warning"] = "applied without saying which revision was reviewed".into();
         }
-        self.audit(
-            &request.actor,
-            "kumo_config.apply",
-            None,
-            result.is_ok(),
-            detail,
-        )
-        .await;
+        self.audit(&request.actor, "kumo_config.apply", None, true, detail)
+            .await;
+    }
+
+    /// Records that something was not done, and why.
+    pub async fn audit_refusal(
+        &self,
+        actor: &str,
+        action: &str,
+        target: Option<String>,
+        reason: &DomainError,
+    ) {
+        let detail = serde_json::json!({
+            "problem": reason.code,
+            "message": reason.message,
+            "details": reason.details,
+        });
+        self.audit(actor, action, target, false, detail).await;
     }
 
     pub(crate) async fn audit(

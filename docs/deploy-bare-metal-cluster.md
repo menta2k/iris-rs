@@ -157,9 +157,10 @@ and it triggers reloads/restarts. Wire the two together:
 - Choose the policy path iris will write and kumod will read, e.g.
   `/opt/kumomta/etc/policy/iris_generated.lua`. This is `kumomta.config_path`.
 - Point kumod's init at that file so it loads iris's generated policy.
-- Give iris a reload and a restart command (or URL). iris reloads kumod when only
-  policy *content* changed and restarts it when the **listener/init block**
-  changed (the restart-class rollout is done one node at a time, health-checked).
+- Keep the policy below `/opt/kumomta/etc`. kumod watches that directory and picks up
+  changed policy *content* by itself, so no reload command is needed there.
+- Give iris a restart command (or URL). iris restarts kumod when the
+  **listener/init block** changed (the restart-class rollout is done one node at a time, health-checked).
 
 The relevant config knobs (Step 6) are `kumomta.base_url`, `config_path`,
 `reload_command`/`reload_url`, and `restart_command`/`restart_url`. Set
@@ -255,7 +256,9 @@ IRIS_CLUSTER_DATA_DIR=/var/lib/iris/cluster
 # --- kumod wiring (real MTA, not the stub) ---
 IRIS_KUMOMTA_STUB=false
 IRIS_KUMOMTA_CONFIG_PATH=/opt/kumomta/etc/policy/iris_generated.lua
-IRIS_KUMOMTA_RELOAD_COMMAND=/usr/bin/systemctl reload kumomta
+# No reload command: kumod notices a changed policy below /opt/kumomta/etc by itself
+# within about 10 seconds. `systemctl reload kumomta` fails (the unit has no reload),
+# and SIGHUP stops kumod.
 IRIS_KUMOMTA_RESTART_COMMAND=/usr/bin/systemctl restart kumomta
 
 # --- one-time: bootstrap the first owner on an empty DB (see Step 8) ---

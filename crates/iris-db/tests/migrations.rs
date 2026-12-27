@@ -323,11 +323,27 @@ async fn migration_0026_keeps_the_active_configuration() {
         eprintln!("skipping: Postgres not reachable (run docker compose up)");
         return;
     }
-    let url = "redis://:LEAK@h:6379/0?password=LEAK";
-    let content = format!("node = '{url}' }}\n-- http://h/x@y \"http://a@b\" http://h?k=LEAK");
+    let redis = "redis://:LEAK@h:6379/0?password=LEAK";
+    let hooks = [
+        "https://h/?key=LEAK",
+        r#"http://h/?a="LEAK""#,
+        "https://u:LEA'LEAK@h/x",
+        r"https://u:LE\'LEAK@h/x",
+        "https://u:LEAK/LEAK@h/x",
+        "https://h/x#LEAK",
+        "http://[::1]:80/a",
+        "/mail",
+    ];
+    let lua = |s: &str| s.replace('\\', r"\\").replace('\'', r"\'");
+    let policy = |url: &dyn Fn(&str) -> String| {
+        let mut all = vec![format!("node = '{}' }}", lua(&url(redis)))];
+        all.extend(hooks.iter().map(|h| format!("'{}'", lua(&url(h)))));
+        all.join("\n")
+    };
+    let content = policy(&|u| u.to_string());
     let snapshot = serde_json::json!({
-        "global": { "suppression_redis_url": url, "verp": { "enabled": false } },
-        "inbound_routes": [{ "destination": "https://h/?key=LEAK" }],
+        "global": { "suppression_redis_url": redis, "verp": { "enabled": false } },
+        "inbound_routes": hooks.map(|h| serde_json::json!({ "destination": h })),
     });
     for (snapshot, versions) in [(serde_json::json!({}), 0), (snapshot, 1)] {
         let db = TestDb::new().await;
@@ -361,7 +377,7 @@ async fn migration_0026_keeps_the_active_configuration() {
             iris_core::mask_strings(&mut expected);
             assert_eq!(r.get::<serde_json::Value, _>("snapshot"), expected);
             let masked: String = r.get("content");
-            assert_eq!(masked, iris_core::mask_credentials(&content));
+            assert_eq!(masked, policy(&iris_core::mask_credentials));
             assert!(!masked.contains("LEAK") && !expected.to_string().contains("LEAK"));
             let (author, revision): (String, String) = (r.get("author"), r.get("revision"));
             assert_eq!((author.as_str(), revision.as_str()), ("op", "c"));

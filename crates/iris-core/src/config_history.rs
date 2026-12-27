@@ -189,35 +189,28 @@ pub trait ConfigHistoryRepository: ConfigStateRepository {
     async fn active_version(&self) -> DomainResult<Option<ConfigVersion>>;
 }
 
-/// `text` without the credentials in its URLs: user info and query strings.
+/// `url` without its credentials: user info, query and fragment. All of it is masked if
+/// it is not clear where they are. Other text is returned as it is.
 #[must_use]
-pub fn mask_credentials(text: &str) -> String {
-    const END: [char; 2] = ['\'', '"'];
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("://") {
-        let (before, url) = rest.split_at(start + 3);
-        out.push_str(before);
-        let end = url
-            .find(|c: char| c.is_whitespace() || END.contains(&c))
-            .unwrap_or(url.len());
-        let (url, after) = url.split_at(end);
-        let authority_end = url.find(['/', '?', '#']).unwrap_or(url.len());
-        let url = match url[..authority_end].rfind('@') {
-            Some(at) => format!("***{}", &url[at..]),
-            None => url.to_string(),
-        };
-        match url.split_once('?') {
-            Some((path, query)) if !query.is_empty() => {
-                out.push_str(path);
-                out.push_str("?***");
-            }
-            _ => out.push_str(&url),
-        }
-        rest = after;
+pub fn mask_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (address, secret) = rest.split_at(rest.find(['?', '#']).unwrap_or(rest.len()));
+    let (authority, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((_, host)) => ("***@", host),
+        None => ("", authority),
+    };
+    // The start of a password that is not encoded looks like a port.
+    let after_ip = host.rsplit_once(']').map_or(host, |(_, port)| port);
+    let port = after_ip.split_once(':').map_or("", |(_, port)| port);
+    let unclear = path.contains("://") || port.contains(|c: char| !c.is_ascii_digit());
+    if unclear {
+        return format!("{scheme}://***");
     }
-    out.push_str(rest);
-    out
+    let secret = if secret.len() > 1 { "?***" } else { secret };
+    format!("{scheme}://{user}{host}{path}{secret}")
 }
 
 /// `snapshot` as it is kept in the history: without the credentials in the URLs of
@@ -239,7 +232,7 @@ pub fn stored_snapshot(snapshot: &ConfigSnapshot) -> DomainResult<Value> {
 /// Whether [`mask_credentials`] left something out of `url`.
 #[must_use]
 pub fn is_masked(url: &str) -> bool {
-    url.contains("://***@") || url.ends_with("?***")
+    url.contains("://***") || url.ends_with("?***")
 }
 
 /// Masks every string in `value`.
@@ -258,21 +251,26 @@ mod tests {
 
     #[test]
     fn credentials_in_urls_are_masked() {
-        for (text, masked) in [
-            (
-                "node = 'redis://:p@ss@h:6379/0' }",
-                "node = 'redis://***@h:6379/0' }",
-            ),
-            ("https://u:p@h/x?token=s\nb", "https://***@h/x?***\nb"),
-            (
-                "\"http://h/a@b\" http://h?k=v",
-                "\"http://h/a@b\" http://h?***",
-            ),
-            ("http://h/x? a@b.c ://", "http://h/x? a@b.c ://"),
+        for (url, masked) in [
+            ("redis://:p@ss@h:6379/0", "redis://***@h:6379/0"),
+            ("https://u:p@h/x?token=s", "https://***@h/x?***"),
+            // Quotes, spaces and line breaks do not end it.
+            ("https://u:pa'ss@h/x", "https://***@h/x"),
+            ("https://u:pa \"\nss@h/x", "https://***@h/x"),
+            ("https://h/x?token=ab'cd", "https://h/x?***"),
+            ("https://h/x#token", "https://h/x?***"),
+            // Not encoded as it has to be.
+            ("https://u:pa/ss@h/x", "https://***"),
+            ("https://u:pa?ss@h/x", "https://***"),
+            ("https://u:pa#ss@h/x", "https://***"),
+            ("redis://:a@h1/0,redis://:b@h2/0", "redis://***"),
+            ("http://[::1]:80/a", "http://[::1]:80/a"),
+            ("http://h/@a?", "http://h/@a?"),
             ("no url: x@y", "no url: x@y"),
         ] {
-            assert_eq!(mask_credentials(text), masked);
+            assert_eq!(mask_credentials(url), masked, "{url}");
             assert_eq!(mask_credentials(masked), masked, "again");
+            assert_eq!(is_masked(masked), url != masked);
         }
     }
 
