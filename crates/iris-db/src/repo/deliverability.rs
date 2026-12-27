@@ -354,10 +354,18 @@ impl FeedbackRepository for PgFeedbackRepository {
         })
     }
     async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()> {
+        let recipient = report.original_rcpt.as_deref().unwrap_or_default();
+        let domain = recipient
+            .rsplit_once('@')
+            .map_or("", |(_, d)| d.trim_end_matches('>'));
         sqlx::query(
             "INSERT INTO feedback_reports
-                (feedback_type, original_rcpt, user_agent, verified, raw, message_id)
-             VALUES ($1,$2,$3,$4,$5,$6)",
+                (feedback_type, original_rcpt, user_agent, verified, raw, message_id,
+                 provider, egress_source)
+             SELECT $1, $2, $3, $4, $5, $6, coalesce(sent.provider, $7), sent.egress_source
+             FROM (SELECT 1) one LEFT JOIN LATERAL (
+                 SELECT provider, egress_source FROM mail_records
+                 WHERE kumo_id = $6 LIMIT 1) sent ON true",
         )
         .bind(&report.feedback_type)
         .bind(&report.original_rcpt)
@@ -365,6 +373,7 @@ impl FeedbackRepository for PgFeedbackRepository {
         .bind(report.verified)
         .bind(&report.raw)
         .bind(&report.message_id)
+        .bind(iris_core::Provider::of_domain(domain).key())
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

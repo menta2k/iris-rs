@@ -84,7 +84,7 @@ reception, every failed attempt with the answer of the other server, and requeue
   **Apply config**. KumoMTA reloads and does not restart.
 - They are stored in `mail_events`, apart from the results. They do not count as bounces
   and suppress nobody.
-- An event takes about 750 bytes before compression, and a message has 1 to 3 more
+- An event takes about 800 bytes before compression, and a message has 1 to 3 more
   events. The page shows an estimate from the mail of the last week.
 - **In a cluster, update all nodes first.** A node with an earlier version would store
   receptions as results.
@@ -93,6 +93,31 @@ reception, every failed attempt with the answer of the other server, and requeue
 
 API: `GET /messages?recipient=…` and `GET /messages/{id}` with `mail:read`,
 `GET /messages/storage-estimate` with `settings:read`.
+
+## Provider statistics
+
+**Overview → Providers** counts mail per hour, mailbox provider and sending VMTA. One node
+updates the counts every minute.
+
+- The provider comes from the name of the server that KumoMTA connected to, else from the
+  mail servers of the domain, else from the domain itself. So a company domain hosted at
+  Google counts as Google. Servers that Iris does not know count as "Other". The list is in
+  `crates/iris-core/src/provider.rs`.
+- Delivery rate: delivered / (delivered + bounced + expired). Bounce rate: bounced / the
+  same. Deferral rate: failed attempts / all attempts. Complaint rate: complaints /
+  delivered.
+- A rate that cannot be known is shown as such, never as 0. Deferrals need
+  [message details](#message-details). Complaints need feedback loops; not every provider
+  sends them, and Google does not.
+- A complaint counts for the provider and VMTA of its message if the signed return address
+  (VERP) proves which one that is, otherwise for the provider of the recipient's domain.
+- Mail to your own inbound routes counts on the dashboard but for no provider.
+- Counts are kept for 400 days, also after retention has deleted the mail records. Each
+  hour names its 100 largest domains and counts the rest together.
+
+API: `GET /analytics/providers`, `/analytics/sources` and `/analytics/timeline` with
+`dashboard:read`, `/analytics/reasons` with `mail:read`. Parameters: `period` (`24h`, `7d`,
+`30d`, `90d`), `provider`, `source`.
 
 ## Allowed From domains (submission guardrail, spec 007)
 

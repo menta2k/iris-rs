@@ -259,6 +259,7 @@ async fn main() -> anyhow::Result<()> {
     let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));
     let event_processors = Arc::new(PgEventProcessorRepository::new(pool.clone()));
     let retention = Arc::new(PgRetentionRepository::new(pool.clone()));
+    let analytics = Arc::new(iris_db::PgAnalyticsRepository::new(pool.clone()));
     let monitor = Arc::new(PgMonitorRepository::new(pool.clone()));
     let dashboard = Arc::new(PgDashboardRepository::new(pool.clone()));
     let submitter = integrations::submitter(&cfg, outbound.clone());
@@ -348,6 +349,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let services = Services {
         messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
+        analytics: analytics.clone(),
         verp_key: workers::verp_key(&cfg),
         auth,
         users,
@@ -421,6 +423,10 @@ async fn main() -> anyhow::Result<()> {
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
     }
+    supervisor.spawn(Arc::new(LeaderOnly::new(
+        Arc::new(iris_workers::StatisticsJob::new(analytics)),
+        leadership.clone(),
+    )));
     supervisor.spawn(Arc::new(LeaderOnly::new(
         Arc::new(RetentionJob::new(retention.clone())),
         leadership.clone(),

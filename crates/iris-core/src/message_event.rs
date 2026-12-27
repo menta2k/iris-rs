@@ -203,7 +203,7 @@ pub struct MessageTimeline {
 }
 
 /// Size of a stored event with its indexes, measured (spec 012 D8).
-pub const BYTES_PER_EVENT: i64 = 750;
+pub const BYTES_PER_EVENT: i64 = 800;
 
 /// What recording receptions and retries needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

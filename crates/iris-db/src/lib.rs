@@ -14,15 +14,15 @@ pub mod repo;
 pub use epoch::PgEpochStore;
 
 pub use repo::{
-    PgAuditRepository, PgBounceRepository, PgCertificateRepository, PgClassificationRepository,
-    PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository, PgDkimRepository,
-    PgDmarcRepository, PgEventProcessorRepository, PgFeedbackRepository,
-    PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
-    PgMailRepository, PgMessageRepository, PgMonitorRepository, PgMonitoringRepository,
-    PgNodeRegistryRepository, PgNotificationRepository, PgOutboundRepository,
-    PgRetentionRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
-    PgSuppressionSync, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
-    PgWorkerStatusRepository,
+    PgAnalyticsRepository, PgAuditRepository, PgBounceRepository, PgCertificateRepository,
+    PgClassificationRepository, PgConfigCatalogRepository, PgConfigStateRepository,
+    PgDashboardRepository, PgDkimRepository, PgDmarcRepository, PgEventProcessorRepository,
+    PgFeedbackRepository, PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository,
+    PgInjectionRepository, PgMailRepository, PgMessageRepository, PgMonitorRepository,
+    PgMonitoringRepository, PgNodeRegistryRepository, PgNotificationRepository,
+    PgOutboundRepository, PgRetentionRepository, PgRoleRepository, PgRspamdRepository,
+    PgSuppressionRepository, PgSuppressionSync, PgTlsPolicyRepository, PgUserRepository,
+    PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
 
 /// The embedded SQL migrations (applied on startup when configured).

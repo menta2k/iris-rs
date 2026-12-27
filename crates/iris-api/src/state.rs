@@ -27,6 +27,7 @@ pub struct Services {
     pub policy: Arc<PolicyService>,
     pub mail: Arc<dyn MailRecordRepository>,
     pub messages: Arc<dyn MessageRepository>,
+    pub analytics: Arc<dyn iris_core::AnalyticsRepository>,
     /// Finds the message that a complaint is about. `None` without signed addresses.
     pub verp_key: Option<VerpKey>,
     /// Stores an event together with the suppression it causes (spec 009).

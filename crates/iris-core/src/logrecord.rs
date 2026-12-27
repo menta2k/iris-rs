@@ -7,6 +7,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::Value;
 
 use crate::error::{DomainError, DomainResult};
+use crate::provider::Provider;
 use crate::repo::NewMailRecord;
 
 fn str_field(v: &Value, key: &str) -> Option<String> {
@@ -84,6 +85,21 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
         .or_else(|| str_field(v, "kind"))
         .unwrap_or_else(|| "unknown".to_string());
 
+    let domain = str_field(v, "domain").or_else(|| {
+        str_field(v, "recipient").and_then(|r| r.split('@').nth(1).map(str::to_string))
+    });
+    let peer = v
+        .get("peer_address")
+        .and_then(|p| str_field(p, "name"))
+        .map(|name| name.trim_end_matches('.').to_lowercase())
+        .filter(|name| !name.is_empty());
+    // On arrival the other side is the client.
+    let server = peer
+        .as_deref()
+        .filter(|_| !matches!(kind.as_str(), "Reception" | "Rejection"));
+    let site = str_field(v, "site");
+    let provider = Provider::of(server, site.as_deref(), domain.as_deref());
+
     Ok(NewMailRecord {
         kumo_id,
         kind,
@@ -99,9 +115,7 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         }),
-        domain: str_field(v, "domain").or_else(|| {
-            str_field(v, "recipient").and_then(|r| r.split('@').nth(1).map(str::to_string))
-        }),
+        domain,
         mailclass: str_field(v, "mailclass").or_else(|| str_field(v, "queue")),
         classification: str_field(v, "bounce_classification")
             .or_else(|| str_field(v, "classification")),
@@ -124,11 +138,8 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
             .and_then(Value::as_i64)
             .and_then(|n| i32::try_from(n).ok())
             .filter(|&n| n >= 0),
-        peer: v
-            .get("peer_address")
-            .and_then(|p| str_field(p, "name"))
-            .map(|name| name.trim_end_matches('.').to_lowercase())
-            .filter(|name| !name.is_empty()),
+        provider: Some(provider.key().into()),
+        peer,
         queue: str_field(v, "queue"),
         node: str_field(v, "nodeid"),
     })

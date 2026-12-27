@@ -44,8 +44,8 @@ pub(super) async fn insert_event<'e>(
     let done = sqlx::query(
         "INSERT INTO mail_events
             (occurred_at, event_key, kumo_id, type, sender, recipient, domain, egress_source,
-             peer, response, queue, node, attempt, size_bytes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+             peer, response, queue, node, attempt, size_bytes, provider)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT (event_key, occurred_at) DO NOTHING",
     )
     .bind(rec.occurred_at)
@@ -62,6 +62,7 @@ pub(super) async fn insert_event<'e>(
     .bind(&rec.node)
     .bind(rec.attempt.unwrap_or(0))
     .bind(rec.size_bytes)
+    .bind(&rec.provider)
     .execute(db)
     .await
     .map_err(map_sqlx)?;

@@ -34,13 +34,20 @@ function pct(part: number, whole: number): number {
   return whole > 0 ? (part / whole) * 100 : 0
 }
 
-// Delivery-rate headline: delivered / (delivered + bounced + deferred).
+// Delivery-rate headline: delivered / (delivered + bounced + expired), as on Providers.
 const deliveryRate = computed(() => {
   const t = stats.value?.by_type ?? []
   const n = (k: string): number => t.find((x) => x.label === k)?.count ?? 0
   const delivered = n('Delivery')
-  const attempts = delivered + n('Bounce') + n('TransientFailure') + n('Delayed')
-  return attempts > 0 ? Math.round(pct(delivered, attempts)) : null
+  const finished = delivered + n('Bounce') + n('Expiration')
+  return finished > 0 ? Math.round(pct(delivered, finished)) : null
+})
+
+/** Mail logs hold final results only. */
+const LOGGED = ['Delivery', 'Bounce', 'Expiration']
+const logsOf = (type: string): object => ({
+  path: '/operations/mail-logs',
+  query: LOGGED.includes(type) ? { kind: type } : {},
 })
 
 // Largest total across domain+VMTA breakdowns, for a shared bar scale.
@@ -100,7 +107,7 @@ function hourLabel(iso: string): string {
           </header>
           <ul class="legendbars">
             <li v-for="t in stats.by_type" :key="t.label">
-              <router-link :to="{ path: '/operations/mail-logs', query: { kind: t.label } }" class="lb-row">
+              <router-link :to="logsOf(t.label)" class="lb-row">
                 <span class="lb-label">
                   <span class="dot" :class="`k-${t.label}`" aria-hidden="true"></span>
                   {{ t.label }}
@@ -280,7 +287,7 @@ function hourLabel(iso: string): string {
 .ob-row,
 .mbars li {
   display: grid;
-  grid-template-columns: 7.5rem 1fr 3rem;
+  grid-template-columns: 7.5rem minmax(0, 1fr) 4.5rem;
   align-items: center;
   gap: 0.6rem;
   text-decoration: none;
@@ -375,15 +382,12 @@ function hourLabel(iso: string): string {
 .k-Bounce {
   background: var(--c-bounced);
 }
-.k-TransientFailure,
-.k-Delayed {
+.k-Expiration,
+.k-TransientFailure {
   background: var(--c-warning);
 }
-.k-Reception {
-  background: var(--c-primary);
-}
-.k-Feedback {
-  background: var(--c-info);
+.k-Other {
+  background: var(--c-other);
 }
 .dot {
   width: 0.6rem;

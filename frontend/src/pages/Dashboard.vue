@@ -4,6 +4,7 @@ import { apiFetch, ApiError } from '../services/http'
 import { useAuthStore } from '../stores/auth'
 import PageHeader from '../components/PageHeader.vue'
 import DashboardStats from '../components/DashboardStats.vue'
+import TopProviders from '../components/TopProviders.vue'
 
 interface Summary {
   total_messages: number
@@ -146,6 +147,7 @@ const shortcuts = computed(() =>
     <p v-else-if="!error" class="loading">Loading summary…</p>
 
     <h3 class="section-title">Statistics</h3>
+    <TopProviders />
     <DashboardStats />
 
     <template v-if="cluster">
@@ -235,7 +237,8 @@ const shortcuts = computed(() =>
   font-weight: 500;
 }
 .value {
-  font-size: 1.75rem;
+  /* Millions still fit beside the icon. */
+  font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.1;

@@ -2,6 +2,7 @@
 //! vocabulary, value types, repository traits, and the `ConfigSnapshot`.
 //! Transport- and storage-agnostic by design (constitution Principle VI).
 
+pub mod analytics;
 pub mod bounce_fault;
 pub mod certificate;
 pub mod config_history;
@@ -18,11 +19,16 @@ pub mod notification;
 pub mod notify;
 pub mod permission;
 pub mod probe;
+pub mod provider;
 pub mod repo;
 pub mod retention;
 pub mod snapshot;
 pub mod worker_status;
 
+pub use analytics::{
+    AnalyticsRepository, Counts, Dimension, Period, Rates, Reason, StatKind, StatsFilter,
+    StatsTable, TimelinePoint,
+};
 pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
 pub use certificate::{
     certificate_paths, AcmeAccount, Certificate, CertificateRepository, ClaimRule,
@@ -64,6 +70,7 @@ pub use notification::{NewNotificationChannel, NotificationChannel, Notification
 pub use notify::{Destination, Notification, Notifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
 pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
+pub use provider::Provider;
 pub use repo::{
     AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository, ClassificationRepository,
     ConfigStateRepository, DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,

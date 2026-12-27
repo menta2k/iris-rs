@@ -47,7 +47,10 @@ const allGroups: NavGroup[] = [
   {
     title: 'Overview',
     icon: 'overview',
-    items: [{ label: 'Dashboard', to: '/', permission: 'dashboard:read' }],
+    items: [
+      { label: 'Dashboard', to: '/', permission: 'dashboard:read' },
+      { label: 'Providers', to: '/providers', permission: 'dashboard:read' },
+    ],
   },
   {
     title: 'Sending',

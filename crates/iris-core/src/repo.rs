@@ -381,6 +381,8 @@ pub struct NewMailRecord {
     pub queue: Option<String>,
     /// KumoMTA's id of the node.
     pub node: Option<String>,
+    /// Key of the [`crate::Provider`] it was sent to.
+    pub provider: Option<String>,
 }
 
 /// Filters for the Mail Logs query.

@@ -16,6 +16,7 @@ pub mod monitoring;
 pub mod retention;
 pub mod rspamd;
 pub mod settings;
+pub mod statistics;
 pub mod status;
 pub mod stream_loop;
 pub mod supervisor;
@@ -39,6 +40,7 @@ pub use monitoring::{ProbeJob, ProbeServices};
 pub use retention::RetentionJob;
 pub use rspamd::{RspamdIngestor, RspamdWorker};
 pub use settings::SettingsProvider;
+pub use statistics::StatisticsJob;
 pub use status::StatusPublisher;
 pub use stream_loop::StreamSource;
 pub use supervisor::{

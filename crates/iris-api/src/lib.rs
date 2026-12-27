@@ -147,6 +147,10 @@ pub fn build_router(state: AppState) -> Router {
             "/mail-records/:id/next-attempt",
             get(handlers::observe::next_attempt),
         )
+        .route("/analytics/providers", get(handlers::analytics::providers))
+        .route("/analytics/sources", get(handlers::analytics::sources))
+        .route("/analytics/timeline", get(handlers::analytics::timeline))
+        .route("/analytics/reasons", get(handlers::analytics::reasons))
         .route("/messages", get(handlers::messages::search))
         .route(
             "/messages/storage-estimate",

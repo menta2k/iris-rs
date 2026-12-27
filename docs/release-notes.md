@@ -1,5 +1,21 @@
 # Release notes
 
+## Unreleased: provider analytics (spec 013)
+
+- **Overview → Providers** shows delivery, bounce, deferral and complaint rates per
+  mailbox provider and sending VMTA for up to 90 days, their course, and the most
+  frequent answers. Company domains count for the provider that hosts them. See
+  [kumomta-config.md](./kumomta-config.md#provider-statistics).
+- **The bounce total on the dashboard was always 0.** It counted a table that nothing
+  fills. It now counts bounced messages.
+- **Dashboard totals now cover 400 days** instead of all mail that is still in the
+  database, and stay when retention deletes mail records. They update once a minute.
+- The delivery rate on the dashboard is now delivered / (delivered + bounced + expired).
+  Failed attempts that are retried no longer lower it.
+- After the upgrade, Iris counts existing mail in the background, newest first. Mail
+  recorded before has no provider, so it is assigned by domain: company domains hosted at
+  Google or Microsoft count as "Other". 20 million records took 2.5 minutes.
+
 ## Unreleased: message timeline (spec 012)
 
 - **Monitoring → Message Search** finds a message by recipient, sender or id and shows

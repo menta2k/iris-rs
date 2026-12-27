@@ -1,11 +1,13 @@
 //! sqlx implementations of the `iris-core` repository traits.
 
+mod analytics;
 mod audit;
 mod certificates;
 mod cluster;
 mod config_catalog;
 mod config_restore;
 mod config_versions;
+mod dashboard;
 mod deliverability;
 mod inbound;
 mod ingest;
@@ -24,11 +26,13 @@ mod user;
 mod worker_error;
 mod worker_status;
 
+pub use analytics::PgAnalyticsRepository;
 pub use audit::PgAuditRepository;
 pub use certificates::PgCertificateRepository;
 pub use cluster::PgNodeRegistryRepository;
 pub use config_catalog::PgConfigCatalogRepository;
 pub use config_versions::PgConfigStateRepository;
+pub use dashboard::PgDashboardRepository;
 pub use deliverability::{
     PgBounceRepository, PgDkimRepository, PgDmarcRepository, PgFeedbackRepository,
     PgTlsPolicyRepository,
@@ -41,8 +45,8 @@ pub use messages::PgMessageRepository;
 pub use monitoring::PgMonitoringRepository;
 pub use notifications::PgNotificationRepository;
 pub use operations::{
-    PgClassificationRepository, PgDashboardRepository, PgEventProcessorRepository,
-    PgGlobalSettingsRepository, PgMonitorRepository,
+    PgClassificationRepository, PgEventProcessorRepository, PgGlobalSettingsRepository,
+    PgMonitorRepository,
 };
 pub use outbound::PgOutboundRepository;
 pub use retention::PgRetentionRepository;

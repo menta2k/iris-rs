@@ -4,6 +4,8 @@
 
 mod support;
 
+#[path = "contract/analytics.rs"]
+mod analytics;
 #[path = "contract/auth.rs"]
 mod auth;
 #[path = "contract/certificates.rs"]

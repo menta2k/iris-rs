@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/auth'
 const routes: RouteRecordRaw[] = [
   { path: '/login', component: () => import('../pages/auth/Login.vue'), meta: { public: true } },
   { path: '/', component: () => import('../pages/Dashboard.vue') },
+  { path: '/providers', component: () => import('../pages/Providers.vue') },
   { path: '/security/users', component: () => import('../pages/security/Users.vue') },
   { path: '/security/mfa', component: () => import('../pages/security/Mfa.vue') },
   { path: '/security/audit', component: () => import('../pages/security/Audit.vue') },
