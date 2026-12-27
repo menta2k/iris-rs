@@ -6,13 +6,13 @@
 use async_trait::async_trait;
 use iris_core::DomainResult;
 
-pub mod imap;
-pub mod pop3;
+mod imap;
+mod pop3;
+mod protocol;
 pub mod stub;
 pub mod tls;
 
-pub use imap::ImapFetcher;
-pub use pop3::Pop3Fetcher;
+pub use protocol::ProtocolFetcher;
 pub use stub::StubFetcher;
 
 /// Where a probe message landed in the monitored mailbox.
@@ -21,6 +21,17 @@ pub enum Placement {
     Inbox,
     Spam,
     Missing,
+    /// It arrived, but the protocol does not say in which folder.
+    Unknown,
+}
+
+/// A probe that arrived.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arrival {
+    pub token: String,
+    pub placement: Placement,
+    /// The message as received.
+    pub raw: String,
 }
 
 impl Placement {
@@ -30,6 +41,7 @@ impl Placement {
             Placement::Inbox => "inbox",
             Placement::Spam => "spam",
             Placement::Missing => "missing",
+            Placement::Unknown => "unknown",
         }
     }
 }
@@ -37,6 +49,8 @@ impl Placement {
 /// In-memory credentials for a single connect. Dropped after use.
 #[derive(Clone)]
 pub struct MailboxCredentials {
+    /// `imap` or `pop3`, both over TLS.
+    pub protocol: String,
     pub host: String,
     pub port: u16,
     pub username: String,
@@ -54,16 +68,16 @@ impl std::fmt::Debug for MailboxCredentials {
     }
 }
 
-/// Fetch a probe's placement by searching the mailbox for its unique token.
+/// Looks for probes in a mailbox. Errors say what is wrong with the mailbox.
 #[async_trait]
 pub trait MailboxFetcher: Send + Sync {
     /// Connect + authenticate only (used by account "verify").
     async fn verify(&self, creds: &MailboxCredentials) -> DomainResult<()>;
-    /// Locate the message carrying `token`; determine inbox vs spam vs missing,
-    /// returning the placement and the raw message (when found).
-    async fn fetch_placement(
+    /// The probes among `tokens` that have arrived. A probe has its token in the
+    /// subject.
+    async fn find(
         &self,
         creds: &MailboxCredentials,
-        token: &str,
-    ) -> DomainResult<(Placement, Option<String>)>;
+        tokens: &[String],
+    ) -> DomainResult<Vec<Arrival>>;
 }

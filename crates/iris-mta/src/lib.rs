@@ -12,9 +12,11 @@ use async_trait::async_trait;
 use iris_core::{DomainResult, RenderedPolicy};
 
 mod admin;
+mod compose;
 mod live;
 mod metrics;
 mod submit;
+pub use compose::{text_message, TextMessage};
 pub use live::{Hook, LiveKumoMta};
 pub use submit::{
     choose_listener, sender_from_header, Destination, Receipt, Rejection, SmtpSubmitter,

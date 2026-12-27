@@ -708,8 +708,6 @@ pub trait RspamdRepository: Send + Sync {
 
 // ---- US6: monitoring repositories ----
 
-use crate::entity::{MonitoringAccount, MonitoringProbe, ProbeEvent};
-
 /// A new monitored mailbox account (password already encrypted).
 #[derive(Debug, Clone)]
 pub struct NewMonitoringAccount {
@@ -720,41 +718,6 @@ pub struct NewMonitoringAccount {
     pub username: String,
     pub password_enc: String,
     pub enabled: bool,
-}
-
-/// Monitoring persistence: accounts, probes, and events.
-#[async_trait]
-pub trait MonitoringRepository: Send + Sync {
-    async fn list_accounts(&self) -> DomainResult<Vec<MonitoringAccount>>;
-    async fn create_account(&self, new: NewMonitoringAccount) -> DomainResult<MonitoringAccount>;
-    async fn set_password(&self, id: Uuid, password_enc: &str) -> DomainResult<()>;
-    async fn delete_account(&self, id: Uuid) -> DomainResult<()>;
-    /// The encrypted credentials for a connect/verify (never leaves the server).
-    async fn account_credentials(&self, id: Uuid) -> DomainResult<(MonitoringAccount, String)>;
-
-    async fn create_probe(
-        &self,
-        account_id: Uuid,
-        subject: &str,
-        token: &str,
-    ) -> DomainResult<MonitoringProbe>;
-    async fn list_probes(
-        &self,
-        account_id: Option<Uuid>,
-        page: Pagination,
-    ) -> DomainResult<Page<MonitoringProbe>>;
-    async fn get_probe(&self, id: Uuid) -> DomainResult<MonitoringProbe>;
-    async fn probe_raw(&self, id: Uuid) -> DomainResult<Option<String>>;
-    async fn set_probe_placement(
-        &self,
-        id: Uuid,
-        placement: &str,
-        raw: Option<&str>,
-    ) -> DomainResult<MonitoringProbe>;
-    async fn record_event(&self, probe_id: Uuid, event: &str, detail: Value) -> DomainResult<()>;
-    async fn list_events(&self, probe_id: Uuid) -> DomainResult<Vec<ProbeEvent>>;
-    /// Probes still awaiting a fetch (status = 'sent').
-    async fn pending_probes(&self) -> DomainResult<Vec<MonitoringProbe>>;
 }
 
 // ---- US7: operations repositories ----

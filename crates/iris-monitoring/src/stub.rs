@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use iris_core::DomainResult;
 
-use crate::{MailboxCredentials, MailboxFetcher, Placement};
+use crate::{Arrival, MailboxCredentials, MailboxFetcher, Placement};
 
 /// A fetcher that fabricates deterministic placements from the probe token.
 #[derive(Debug, Default, Clone)]
@@ -38,20 +38,23 @@ impl MailboxFetcher for StubFetcher {
         Ok(())
     }
 
-    async fn fetch_placement(
+    async fn find(
         &self,
         _creds: &MailboxCredentials,
-        token: &str,
-    ) -> DomainResult<(Placement, Option<String>)> {
-        let placement = Self::placement_for(token);
-        let raw = match placement {
-            Placement::Missing => None,
-            _ => Some(format!(
-                "Subject: iris probe {token}\r\nX-Iris-Placement: {}\r\n\r\nprobe body\r\n",
-                placement.as_str()
-            )),
+        tokens: &[String],
+    ) -> DomainResult<Vec<Arrival>> {
+        let arrival = |token: &String| {
+            let placement = Self::placement_for(token);
+            (placement != Placement::Missing).then(|| Arrival {
+                token: token.clone(),
+                placement,
+                raw: format!(
+                    "Subject: iris probe {token}\r\nX-Iris-Placement: {}\r\n\r\nprobe body\r\n",
+                    placement.as_str()
+                ),
+            })
         };
-        Ok((placement, raw))
+        Ok(tokens.iter().filter_map(arrival).collect())
     }
 }
 
@@ -70,19 +73,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_returns_raw_except_when_missing() {
-        let f = StubFetcher::new();
-        let c = MailboxCredentials {
+    async fn everything_arrives_except_missing() {
+        let creds = MailboxCredentials {
+            protocol: "imap".into(),
             host: "h".into(),
             port: 993,
             username: "u".into(),
             password: "p".into(),
         };
-        let (p, raw) = f.fetch_placement(&c, "tok-spam").await.unwrap();
-        assert_eq!(p, Placement::Spam);
-        assert!(raw.unwrap().contains("X-Iris-Placement: spam"));
-        let (p, raw) = f.fetch_placement(&c, "tok-missing").await.unwrap();
-        assert_eq!(p, Placement::Missing);
-        assert!(raw.is_none());
+        let tokens = ["tok-spam".to_string(), "tok-missing".to_string()];
+        let found = StubFetcher::new().find(&creds, &tokens).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].placement, Placement::Spam);
+        assert!(found[0].raw.contains("X-Iris-Placement: spam"));
     }
 }

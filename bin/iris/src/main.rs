@@ -44,6 +44,9 @@ const CONFIG_RECONCILE_INTERVAL_SECS: u64 = 5;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Two TLS implementations are compiled in, so libraries cannot pick one themselves.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     let config_path = parse_config_arg();
     let cfg = Config::load(config_path.as_deref())?;
 
@@ -130,7 +133,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(PgInjectionRepository::new(pool.clone()));
     let rspamd = Arc::new(PgRspamdRepository::new(pool.clone()));
     let monitoring = Arc::new(PgMonitoringRepository::new(pool.clone()));
-    let mailbox_fetcher = Arc::new(iris_monitoring::StubFetcher::new());
+    let mailbox_fetcher = integrations::mailboxes(&cfg)?;
     let cipher = build_cipher(&cfg)?;
 
     // Auth service.
@@ -329,6 +332,16 @@ async fn main() -> anyhow::Result<()> {
 
     // API.
     let worker_settings = Arc::new(SettingsProvider::new(global_settings.clone()));
+    let probe_services = iris_workers::ProbeServices {
+        repo: monitoring.clone(),
+        fetcher: mailbox_fetcher.clone(),
+        submitter: submitter.clone(),
+        dkim: dkim.clone(),
+        cipher: build_cipher(&cfg)?,
+        sender: cfg.integrations.probe_sender.clone(),
+        simulated: cfg.integration_settings().mailbox_status().mode
+            == iris_core::IntegrationMode::Simulated,
+    };
     let services = Services {
         auth,
         users,
@@ -397,6 +410,9 @@ async fn main() -> anyhow::Result<()> {
     );
     workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
+    if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
+        workers::spawn_probes(&supervisor, probe_services, leadership.clone());
+    }
     let publisher = status_publisher.clone();
     let publishing = tokio::spawn(async move { publisher.run().await });
 

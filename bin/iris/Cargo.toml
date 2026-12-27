@@ -24,6 +24,7 @@ iris-redis = { workspace = true }
 iris-secrets = { workspace = true }
 iris-workers = { workspace = true }
 iris-monitoring = { workspace = true }
+rustls = { workspace = true }
 iris-acme = { workspace = true }
 iris-doctor = { workspace = true }
 axum = { workspace = true }

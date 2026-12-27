@@ -3,14 +3,14 @@
 name: iris-integrations
 
 services:
-  # IMAP/POP3 mailboxes with a "Junk" folder. Users: probe / probe-pass.
+  # IMAP/POP3 mailboxes with a "Junk" folder. User: probe@example.test / probe-pass.
   greenmail:
     image: greenmail/standalone:2.1.4
     environment:
       GREENMAIL_OPTS: >-
         -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0
         -Dgreenmail.users=probe:probe-pass@example.test
-        -Dgreenmail.users.login=local_part
+        -Dgreenmail.users.login=email
         -Dgreenmail.tls.keystore.file=/certs/greenmail.p12
         -Dgreenmail.tls.keystore.password=changeit
     volumes: ["./certs:/certs:ro"]

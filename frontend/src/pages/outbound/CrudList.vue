@@ -9,7 +9,14 @@ import {
   updateResource,
   upsertResource,
 } from '../../services/outbound'
-import { RESOURCES, type FieldSpec, type ResourceSpec, type SelectOption } from './resources'
+import { loadOptions } from './optionSources'
+import {
+  RESOURCES,
+  type FieldSpec,
+  type OptionsSource,
+  type ResourceSpec,
+  type SelectOption,
+} from './resources'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError, apiFetch } from '../../services/http'
 import IntegrationBadge from '../../components/IntegrationBadge.vue'
@@ -94,33 +101,25 @@ function isVisible(f: FieldSpec): boolean {
 
 const visibleFields = computed<FieldSpec[]>(() => spec.value.fields.filter(isVisible))
 
-/** Cluster node ids, for `optionsSource: 'cluster-nodes'` selects (spec 008). */
-const nodeOptions = ref<SelectOption[]>([])
+/** Loaded choices of `optionsSource` selects, by source. */
+const loadedOptions = ref<Partial<Record<OptionsSource, SelectOption[]>>>({})
 
-async function loadNodeOptions(): Promise<void> {
-  // Only clustered deployments expose this; a non-cluster node returns 409, in
-  // which case the scope/owner selects show only their "none" choice.
-  if (!spec.value.fields.some((f) => f.optionsSource === 'cluster-nodes')) {
-    nodeOptions.value = []
-    return
-  }
-  try {
-    const reply = await apiFetch<{ data: Array<{ node_id: string }> }>('/cluster/nodes')
-    nodeOptions.value = reply.data.map((n) => ({ label: n.node_id, value: n.node_id }))
-  } catch {
-    nodeOptions.value = []
-  }
+async function loadFieldOptions(): Promise<void> {
+  const sources = new Set(spec.value.fields.flatMap((f) => f.optionsSource ?? []))
+  const loaded = await Promise.all([...sources].map(async (s) => [s, await loadOptions(s)]))
+  loadedOptions.value = Object.fromEntries(loaded)
 }
 
 /** Resolve a select field's choices, expanding a dynamic `optionsSource`. */
 function optionsFor(f: FieldSpec): SelectOption[] {
-  if (f.optionsSource === 'cluster-nodes') {
-    // Keep a stored node selectable even if the node list could not be loaded.
+  if (f.optionsSource) {
+    // Keep a stored value selectable even if the list could not be loaded.
     const current = String(form[f.key] ?? '')
-    const known = !current || nodeOptions.value.some((o) => o.value === current)
+    const loaded = loadedOptions.value[f.optionsSource] ?? []
+    const known = !current || loaded.some((o) => o.value === current)
     return [
       { label: f.noneLabel ?? '— none —', value: '' },
-      ...nodeOptions.value,
+      ...loaded,
       ...(known ? [] : [{ label: current, value: current }]),
     ]
   }
@@ -203,7 +202,7 @@ const filteredRows = computed<Row[]>(() => {
   const q = query.value.trim().toLowerCase()
   if (!q) return rows.value
   return rows.value.filter((row) =>
-    spec.value.columns.some((c) => display(row[c]).toLowerCase().includes(q)),
+    spec.value.columns.some((c) => display(row[c], c).toLowerCase().includes(q)),
   )
 })
 
@@ -257,7 +256,7 @@ function resetForm(): void {
 async function removeRow(row: Row): Promise<void> {
   const rid = String(row.id ?? '')
   if (!rid) return
-  const label = String(row.address ?? row.name ?? row.domain ?? rid)
+  const label = String(row.address ?? row.name ?? row.domain ?? row.username ?? rid)
   if (!window.confirm(`Delete ${singular.value} “${label}”? This cannot be undone.`)) return
   error.value = ''
   try {
@@ -271,13 +270,17 @@ async function removeRow(row: Row): Promise<void> {
 async function runRowAction(row: Row): Promise<void> {
   const action = spec.value.rowAction
   const rid = String(row.id ?? '')
-  if (!action || !rid || !window.confirm(action.confirm)) return
+  if (!action || !rid || (action.confirm && !window.confirm(action.confirm))) return
   error.value = ''
+  actionNote.value = ''
   try {
-    await apiFetch(`${spec.value.path}/${encodeURIComponent(rid)}/${action.suffix}`, {
+    const reply = await apiFetch<{ data?: Row } | undefined>(`${spec.value.path}/${encodeURIComponent(rid)}/${action.suffix}`, {
       method: 'POST',
     })
     await refresh()
+    const note = action.note?.(reply?.data ?? {})
+    if (note?.ok) actionNote.value = note.text
+    else if (note) error.value = note.text
   } catch (e: unknown) {
     error.value = messageOf(e)
   }
@@ -364,7 +367,9 @@ function buildBody(): Row {
   return body
 }
 
-function display(value: unknown): string {
+function display(value: unknown, column?: string): string {
+  const label = column && spec.value.valueLabels?.[column]?.[String(value)]
+  if (label) return label
   if (value === null || value === undefined) return '—'
   if (typeof value === 'boolean') return value ? 'yes' : 'no'
   return String(value)
@@ -374,7 +379,7 @@ onMounted(() => {
   spec.value = resolveSpec()
   resetForm()
   void refresh()
-  void loadNodeOptions()
+  void loadFieldOptions()
 })
 
 // Re-initialize when navigating between resource routes that share this component.
@@ -388,7 +393,7 @@ watch(
     editingId.value = null
     actionNote.value = ''
     void refresh()
-    void loadNodeOptions()
+    void loadFieldOptions()
   },
 )
 </script>
@@ -536,7 +541,7 @@ watch(
         </thead>
         <tbody>
           <tr v-for="(row, i) in filteredRows" :key="i">
-            <td v-for="c in spec.columns" :key="c">{{ display(row[c]) }}</td>
+            <td v-for="c in spec.columns" :key="c">{{ display(row[c], c) }}</td>
             <td v-if="canAct" class="actions-cell">
               <button
                 v-if="canEdit"
@@ -547,7 +552,7 @@ watch(
                 Edit
               </button>
               <button
-                v-if="canRunRowAction && !row[spec.rowAction!.doneKey]"
+                v-if="canRunRowAction && !(spec.rowAction!.doneKey && row[spec.rowAction!.doneKey])"
                 type="button"
                 class="btn-ghost small"
                 @click="runRowAction(row)"

@@ -17,6 +17,15 @@ export interface SelectOption {
   value: string
 }
 
+/** Where a `select` gets its choices when the page opens. */
+export type OptionsSource = 'cluster-nodes' | 'monitoring-accounts'
+
+/** What a row action achieved, in words. */
+export interface ActionNote {
+  ok: boolean
+  text: string
+}
+
 export interface FieldSpec {
   key: string
   label: string
@@ -31,7 +40,7 @@ export interface FieldSpec {
    * fetch yields no nodes, so only the "none" choice shows and behavior is
    * unchanged. See spec 008 (per-node scope).
    */
-  optionsSource?: 'cluster-nodes'
+  optionsSource?: OptionsSource
   /** For `optionsSource` selects: label of the empty/"none" choice. */
   noneLabel?: string
   /** Hint text (e.g. for `list` textareas). */
@@ -51,6 +60,8 @@ export interface ResourceSpec {
   columns: string[]
   /** Fields in the create form. */
   fields: FieldSpec[]
+  /** Texts to show for values of a column. */
+  valueLabels?: Record<string, Record<string, string>>
   /** Integration behind this page: shows whether it is live, simulated or off. */
   integration?: IntegrationName
   /** Permission required to create (hides the form if absent). */
@@ -98,9 +109,11 @@ export interface ResourceSpec {
     suffix: string
     permission: string
     /** Boolean column that says the action is already done. */
-    doneKey: string
+    doneKey?: string
     /** Question to confirm first. */
-    confirm: string
+    confirm?: string
+    /** Describes the answer (its `data`). */
+    note?: (data: Record<string, unknown>) => ActionNote
   }
 }
 
@@ -578,21 +591,49 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         ],
       },
       { key: 'host', label: 'Host', type: 'text' },
-      { key: 'port', label: 'Port', type: 'number', default: 993 },
-      { key: 'username', label: 'Username', type: 'text' },
+      { key: 'port', label: 'Port (TLS; POP3 uses 995)', type: 'number', default: 993 },
+      { key: 'username', label: 'Email address (also the user name)', type: 'text' },
       { key: 'password', label: 'Password', type: 'password' },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],
     writePermission: 'monitoring:write',
+    deletable: true,
+    rowAction: {
+      label: 'Verify',
+      suffix: 'verify',
+      permission: 'monitoring:write',
+      note: ({ verified, reason, simulated }) => {
+        if (!verified) return { ok: false, text: `Cannot sign in: ${reason ?? 'unknown reason'}` }
+        return {
+          ok: true,
+          text: simulated ? 'Not checked: mailboxes are simulated.' : 'Signed in successfully.',
+        }
+      },
+    },
   },
   monitoringProbes: {
     title: 'Inbox Probes',
     description: 'Probe messages sent to seed inboxes, with their inbox-vs-spam placement.',
     path: '/monitoring/probes',
     integration: 'mailbox',
-    columns: ['subject', 'status', 'placement', 'sent_at'],
+    columns: ['subject', 'status', 'placement', 'reason', 'sent_at'],
+    valueLabels: {
+      placement: {
+        inbox: 'Inbox',
+        spam: 'Spam',
+        missing: 'Missing: did not arrive within 24 hours',
+        unknown: 'Arrived; POP3 cannot tell inbox from spam',
+      },
+    },
     fields: [
-      { key: 'account_id', label: 'Account ID', type: 'text' },
+      {
+        key: 'account_id',
+        label: 'Account',
+        type: 'select',
+        optionsSource: 'monitoring-accounts',
+        noneLabel: 'Choose an account',
+        required: true,
+      },
       { key: 'subject', label: 'Subject (optional)', type: 'text' },
     ],
     writePermission: 'monitoring:write',

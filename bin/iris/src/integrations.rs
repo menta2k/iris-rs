@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use iris_config::Config;
 use iris_core::repo::OutboundRepository;
-use iris_core::IntegrationStatus;
+use iris_core::{IntegrationMode, IntegrationStatus};
+use iris_monitoring::{MailboxFetcher, ProtocolFetcher, StubFetcher};
 use iris_mta::{Destination, SmtpSubmitter, StubSubmitter, Submitter, Target};
 
 /// How injected messages and probes reach the mail server.
@@ -41,6 +43,28 @@ fn fixed_target(cfg: &Config) -> Option<Target> {
         authenticate: cfg.injection.smtp_auth,
         verify_certificate: !local && !cfg.injection.tls_insecure,
     })
+}
+
+/// Additional authorities to trust, as PEM.
+fn extra_ca(cfg: &Config) -> anyhow::Result<Option<Vec<u8>>> {
+    let path = cfg.integrations.ca_file.trim();
+    if path.is_empty() {
+        return Ok(None);
+    }
+    std::fs::read(path)
+        .map(Some)
+        .with_context(|| format!("integrations.ca_file {path}"))
+}
+
+/// How monitored mailboxes are read.
+pub fn mailboxes(cfg: &Config) -> anyhow::Result<Arc<dyn MailboxFetcher>> {
+    let status = cfg.integration_settings().mailbox_status();
+    if status.mode == IntegrationMode::Live {
+        let ca = extra_ca(cfg)?;
+        Ok(Arc::new(ProtocolFetcher::new(ca.as_deref())?))
+    } else {
+        Ok(Arc::new(StubFetcher::new()))
+    }
 }
 
 /// Say at startup what is real, so that a simulation is never a surprise.

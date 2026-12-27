@@ -15,6 +15,7 @@ pub mod model;
 pub mod notification;
 pub mod notify;
 pub mod permission;
+pub mod probe;
 pub mod repo;
 pub mod snapshot;
 pub mod worker_status;
@@ -35,7 +36,7 @@ pub use entity::{
     AutomationRule, BounceRule, ClusterNode, DeliveryBlueprint, DkimDomain, DmarcRecord,
     DmarcReport, DsnMessage, EventProcessor, FeedbackLoop, FeedbackReport, GlobalSettings,
     InboundRoute, InjectionCredential, Listener, MailRecord, MonitorSettings, MonitoringAccount,
-    MonitoringProbe, NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult,
+    NodeRegistration, ProbeEvent, RetentionPolicy, RoutingRule, RspamdResult,
     SubjectClassification, SuppressionEntry, TlsPolicy, Vmta, VmtaGroup, VmtaGroupMember,
     WarmupSchedule, WorkerError,
 };
@@ -48,19 +49,19 @@ pub use model::{Email, Page, Pagination};
 pub use notification::{NewNotificationChannel, NotificationChannel, NotificationRepository};
 pub use notify::{Notifier, StubNotifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
+pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
 pub use repo::{
     AppliedConfig, AuditRecord, AuditRepository, BounceRuleRepository, ClassificationRepository,
     ConfigStateRepository, DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,
     EventProcessorRepository, FeedbackRepository, GlobalSettingsRepository, InboundRepository,
     IngestEffect, IngestOutcome, IngestRepository, InjectionRepository, MailRecordFilter,
-    MailRecordRepository, MonitorRepository, MonitoringRepository, NewAuditEntry,
-    NewAutomationRule, NewBlueprint, NewDkimDomain, NewDsn, NewInboundRoute,
-    NewInjectionCredential, NewListener, NewMailRecord, NewMonitoringAccount, NewRoutingRule,
-    NewSuppression, NewUser, NewVmta, NewVmtaGroup, NewWarmupSchedule, NodeRegistryRepository,
-    OutboundRepository, PublishedConfig, RetentionRepository, RoleRecord, RoleRepository,
-    RspamdRepository, SuppressionProjection, SuppressionRepository, TlsPolicyRepository,
-    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
-    SUPPRESSION_SOURCE_MANUAL,
+    MailRecordRepository, MonitorRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
+    NewDkimDomain, NewDsn, NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord,
+    NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup,
+    NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, PublishedConfig,
+    RetentionRepository, RoleRecord, RoleRepository, RspamdRepository, SuppressionProjection,
+    SuppressionRepository, TlsPolicyRepository, UserCredentials, UserRecord, UserRepository,
+    UserUpdate, WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
 };
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,

@@ -341,19 +341,6 @@ pub struct MonitoringAccount {
     pub enabled: bool,
 }
 
-/// A placement probe sent to a monitored mailbox.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MonitoringProbe {
-    pub id: Uuid,
-    pub account_id: Uuid,
-    pub subject: String,
-    pub token: String,
-    pub status: String,            // sent | fetched | expired
-    pub placement: Option<String>, // inbox | spam | missing
-    pub sent_at: chrono::DateTime<chrono::Utc>,
-    pub fetched_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
 /// A per-probe lifecycle event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProbeEvent {

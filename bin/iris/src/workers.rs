@@ -7,8 +7,8 @@ use iris_core::IngestRepository;
 use iris_db::PgSuppressionSync;
 use iris_redis::SuppressionCache;
 use iris_workers::{
-    DsnIngestor, DsnWorker, LogIngestor, LogStreamWorker, MailEventSink, SettingsProvider,
-    StreamSource, Supervisor, SuppressionSyncWorker,
+    DsnIngestor, DsnWorker, LeaderOnly, LogIngestor, LogStreamWorker, MailEventSink, ProbeJob,
+    ProbeServices, SettingsProvider, StreamSource, Supervisor, SuppressionSyncWorker,
 };
 
 use crate::redis::{self, DSN_STREAM, MAIL_STREAM, STREAM_GROUP};
@@ -109,6 +109,16 @@ pub fn spawn_suppression_sync(
 ) {
     let sync = PgSuppressionSync::new(pool, cache);
     supervisor.spawn(Arc::new(SuppressionSyncWorker::new(Arc::new(sync))));
+}
+
+/// Mail inbox probes and look for them (spec 010 US2). One node does it.
+pub fn spawn_probes(
+    supervisor: &Supervisor,
+    services: ProbeServices,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) {
+    let job = Arc::new(ProbeJob::new(services));
+    supervisor.spawn(Arc::new(LeaderOnly::new(job, leadership)));
 }
 
 #[cfg(test)]

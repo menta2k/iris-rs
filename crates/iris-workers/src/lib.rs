@@ -31,7 +31,7 @@ pub use fbl::{FblIngestor, FblOutcome};
 pub use iris_core::SecretMaterializer;
 pub use leader_only::{Job, LeaderOnly};
 pub use log_stream::{LogIngestor, LogStreamWorker, MailEventSink};
-pub use monitoring::{MonitoringReconciler, MonitoringWorker};
+pub use monitoring::{ProbeJob, ProbeServices};
 pub use periodic::{PeriodicWorker, RetentionRunner};
 pub use rspamd::{RspamdIngestor, RspamdWorker};
 pub use settings::SettingsProvider;

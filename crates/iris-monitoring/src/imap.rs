@@ -1,97 +1,123 @@
-//! Real IMAP-over-TLS fetcher (US6). Connects, authenticates, then searches
-//! INBOX and the Junk/Spam folder for the probe token to determine placement.
+//! IMAP: looks in INBOX and the spam folder. Messages stay unread.
 
-use async_imap::Client;
-use async_trait::async_trait;
-use futures::StreamExt;
+use std::sync::Arc;
+
+use async_imap::types::NameAttribute;
+use async_imap::{Client, Session};
+use futures::{StreamExt, TryStreamExt};
 use iris_core::{DomainError, DomainResult};
+use rustls::ClientConfig;
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
 
-use crate::{tls, MailboxCredentials, MailboxFetcher, Placement};
+use crate::{tls, Arrival, MailboxCredentials, Placement};
 
-/// Folders commonly used for spam across providers; searched in order.
-const SPAM_FOLDERS: &[&str] = &["Junk", "Spam", "[Gmail]/Spam", "Junk E-mail"];
+type ImapSession = Session<TlsStream<TcpStream>>;
 
-#[derive(Debug, Default, Clone)]
-pub struct ImapFetcher;
+/// Spam folders of servers that do not mark theirs as such.
+const SPAM_FOLDERS: [&str; 7] = [
+    "junk",
+    "spam",
+    "junk e-mail",
+    "junk email",
+    "junk mail",
+    "bulk",
+    "bulk mail",
+];
 
-impl ImapFetcher {
-    #[must_use]
-    pub fn new() -> Self {
-        Self
-    }
+fn failed(e: impl std::fmt::Display) -> DomainError {
+    DomainError::upstream(format!("IMAP: {e}"))
 }
 
-fn imap_err(e: impl std::fmt::Display) -> DomainError {
-    DomainError::internal(format!("imap error: {e}"))
-}
-
-#[async_trait]
-impl MailboxFetcher for ImapFetcher {
-    async fn verify(&self, creds: &MailboxCredentials) -> DomainResult<()> {
-        let stream = tls::connect(&creds.host, creds.port).await?;
-        let client = Client::new(stream);
-        let mut session = client
-            .login(&creds.username, &creds.password)
-            .await
-            .map_err(|(e, _)| imap_err(e))?;
-        session.logout().await.map_err(imap_err)?;
-        Ok(())
-    }
-
-    async fn fetch_placement(
-        &self,
-        creds: &MailboxCredentials,
-        token: &str,
-    ) -> DomainResult<(Placement, Option<String>)> {
-        let stream = tls::connect(&creds.host, creds.port).await?;
-        let client = Client::new(stream);
-        let mut session = client
-            .login(&creds.username, &creds.password)
-            .await
-            .map_err(|(e, _)| imap_err(e))?;
-
-        // Search INBOX first, then known spam folders.
-        let query = format!("SUBJECT \"{token}\"");
-        let mut found: Option<(Placement, Option<String>)> = None;
-
-        for (folder, placement) in std::iter::once(("INBOX", Placement::Inbox))
-            .chain(SPAM_FOLDERS.iter().map(|f| (*f, Placement::Spam)))
-        {
-            if session.select(folder).await.is_err() {
-                continue; // folder may not exist on this provider
-            }
-            let ids = match session.search(&query).await {
-                Ok(ids) => ids,
-                Err(_) => continue,
-            };
-            if let Some(&uid) = ids.iter().next() {
-                let raw = fetch_raw(&mut session, uid).await.ok().flatten();
-                found = Some((placement, raw));
-                break;
-            }
-        }
-
-        session.logout().await.map_err(imap_err)?;
-        Ok(found.unwrap_or((Placement::Missing, None)))
-    }
-}
-
-async fn fetch_raw<T>(
-    session: &mut async_imap::Session<T>,
-    uid: u32,
-) -> DomainResult<Option<String>>
-where
-    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + std::fmt::Debug,
-{
-    let mut stream = session
-        .fetch(uid.to_string(), "RFC822")
+async fn login(tls: Arc<ClientConfig>, creds: &MailboxCredentials) -> DomainResult<ImapSession> {
+    let stream = tls::connect(tls, &creds.host, creds.port).await?;
+    let mut client = Client::new(stream);
+    client
+        .read_response()
         .await
-        .map_err(imap_err)?;
-    if let Some(item) = stream.next().await {
-        let fetch = item.map_err(imap_err)?;
-        if let Some(body) = fetch.body() {
-            return Ok(Some(String::from_utf8_lossy(body).into_owned()));
+        .ok_or_else(|| failed("the server closed the connection"))?
+        .map_err(failed)?;
+    client
+        .login(&creds.username, &creds.password)
+        .await
+        .map_err(|(e, _)| match e {
+            async_imap::error::Error::No(text) => DomainError::upstream(format!(
+                "the mailbox refused the user name or password: {text}"
+            )),
+            other => failed(other),
+        })
+}
+
+pub(crate) async fn verify(tls: Arc<ClientConfig>, creds: &MailboxCredentials) -> DomainResult<()> {
+    let mut session = login(tls, creds).await?;
+    // The answer to logging out does not matter.
+    let _ = session.logout().await;
+    Ok(())
+}
+
+pub(crate) async fn find(
+    tls: Arc<ClientConfig>,
+    creds: &MailboxCredentials,
+    tokens: &[String],
+) -> DomainResult<Vec<Arrival>> {
+    let mut session = login(tls, creds).await?;
+    let mut found: Vec<Arrival> = Vec::new();
+    let mut folders = vec![("INBOX".to_string(), Placement::Inbox)];
+    let spam = spam_folders(&mut session).await?;
+    folders.extend(spam.into_iter().map(|name| (name, Placement::Spam)));
+
+    for (folder, placement) in folders {
+        session.examine(&folder).await.map_err(failed)?;
+        for token in tokens {
+            if found.iter().any(|f| f.token == *token) {
+                continue;
+            }
+            let query = format!("SUBJECT \"{token}\"");
+            let ids = session.search(&query).await.map_err(failed)?;
+            if let Some(id) = ids.into_iter().next() {
+                found.push(Arrival {
+                    token: token.clone(),
+                    placement,
+                    raw: message(&mut session, id).await?,
+                });
+            }
         }
     }
-    Ok(None)
+    let _ = session.logout().await;
+    Ok(found)
+}
+
+async fn spam_folders(session: &mut ImapSession) -> DomainResult<Vec<String>> {
+    let folders: Vec<_> = session
+        .list(None, Some("*"))
+        .await
+        .map_err(failed)?
+        .try_collect()
+        .await
+        .map_err(failed)?;
+    Ok(folders
+        .iter()
+        .filter(|f| {
+            let last = f.delimiter().and_then(|d| f.name().rsplit(d).next());
+            let known = last.unwrap_or(f.name()).to_lowercase();
+            !f.attributes().contains(&NameAttribute::NoSelect)
+                && (f.attributes().contains(&NameAttribute::Junk)
+                    || SPAM_FOLDERS.contains(&known.as_str()))
+        })
+        .map(|f| f.name().to_string())
+        .collect())
+}
+
+async fn message(session: &mut ImapSession, id: u32) -> DomainResult<String> {
+    let mut stream = session
+        .fetch(id.to_string(), "BODY.PEEK[]")
+        .await
+        .map_err(failed)?;
+    let mut raw = String::new();
+    while let Some(item) = stream.next().await {
+        if let Some(body) = item.map_err(failed)?.body() {
+            raw = String::from_utf8_lossy(body).into_owned();
+        }
+    }
+    Ok(raw)
 }

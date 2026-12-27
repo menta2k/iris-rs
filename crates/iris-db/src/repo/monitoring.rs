@@ -1,10 +1,10 @@
 //! Monitoring persistence (US6): accounts (encrypted password), probes, events.
 
 use async_trait::async_trait;
-use iris_core::entity::{MonitoringAccount, MonitoringProbe, ProbeEvent};
+use iris_core::entity::{MonitoringAccount, ProbeEvent};
 use iris_core::model::{Page, Pagination};
-use iris_core::repo::{MonitoringRepository, NewMonitoringAccount};
-use iris_core::{DomainError, DomainResult};
+use iris_core::repo::NewMonitoringAccount;
+use iris_core::{DomainError, DomainResult, MonitoringProbe, MonitoringRepository, ProbeStep};
 use serde_json::Value;
 use sqlx::{PgPool, Row};
 use uuid::Uuid;
@@ -21,6 +21,12 @@ impl PgMonitoringRepository {
         Self { pool }
     }
 }
+
+/// With the error, if that is the last thing that happened.
+const LIST_PROBES: &str = "SELECT p.*, (
+        SELECT e.detail->>'error' FROM monitoring_probe_events e
+        WHERE e.probe_id = p.id ORDER BY e.occurred_at DESC LIMIT 1
+    ) AS reason FROM monitoring_probes p";
 
 fn row_to_account(r: &sqlx::postgres::PgRow) -> MonitoringAccount {
     MonitoringAccount {
@@ -43,6 +49,8 @@ fn row_to_probe(r: &sqlx::postgres::PgRow) -> MonitoringProbe {
         placement: r.get("placement"),
         sent_at: r.get("sent_at"),
         fetched_at: r.get("fetched_at"),
+        // Only selected for lists.
+        reason: r.try_get("reason").unwrap_or_default(),
     }
 }
 
@@ -127,10 +135,15 @@ impl MonitoringRepository for PgMonitoringRepository {
                     .await
                     .map_err(map_sqlx)?
                     .get("n");
-            let rows = sqlx::query(
-                "SELECT * FROM monitoring_probes WHERE account_id=$1 ORDER BY sent_at DESC LIMIT $2 OFFSET $3",
-            ).bind(aid).bind(p.limit() as i64).bind(p.offset() as i64)
-            .fetch_all(&self.pool).await.map_err(map_sqlx)?;
+            let rows = sqlx::query(&format!(
+                "{LIST_PROBES} WHERE account_id=$1 ORDER BY sent_at DESC LIMIT $2 OFFSET $3"
+            ))
+            .bind(aid)
+            .bind(p.limit() as i64)
+            .bind(p.offset() as i64)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
             (total, rows)
         } else {
             let total: i64 = sqlx::query("SELECT count(*) AS n FROM monitoring_probes")
@@ -138,9 +151,9 @@ impl MonitoringRepository for PgMonitoringRepository {
                 .await
                 .map_err(map_sqlx)?
                 .get("n");
-            let rows = sqlx::query(
-                "SELECT * FROM monitoring_probes ORDER BY sent_at DESC LIMIT $1 OFFSET $2",
-            )
+            let rows = sqlx::query(&format!(
+                "{LIST_PROBES} ORDER BY sent_at DESC LIMIT $1 OFFSET $2"
+            ))
             .bind(p.limit() as i64)
             .bind(p.offset() as i64)
             .fetch_all(&self.pool)
@@ -173,20 +186,40 @@ impl MonitoringRepository for PgMonitoringRepository {
             .ok_or_else(|| DomainError::not_found("probe not found"))?;
         Ok(r.get("raw_message"))
     }
-    async fn set_probe_placement(
-        &self,
-        id: Uuid,
-        placement: &str,
-        raw: Option<&str>,
-    ) -> DomainResult<MonitoringProbe> {
-        let r = sqlx::query(
-            "UPDATE monitoring_probes SET placement=$2, raw_message=$3, status='fetched', fetched_at=now()
-             WHERE id=$1 RETURNING *",
+    async fn open_probes(&self) -> DomainResult<Vec<MonitoringProbe>> {
+        let rows = sqlx::query(
+            "SELECT * FROM monitoring_probes WHERE status IN ('queued', 'sent') ORDER BY sent_at",
         )
-        .bind(id).bind(placement).bind(raw)
-        .fetch_optional(&self.pool).await.map_err(map_sqlx)?
-        .ok_or_else(|| DomainError::not_found("probe not found"))?;
-        Ok(row_to_probe(&r))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(rows.iter().map(row_to_probe).collect())
+    }
+    async fn advance_probe(&self, id: Uuid, step: ProbeStep) -> DomainResult<bool> {
+        let (from, to, placement, raw) = match &step {
+            ProbeStep::Sent => ("queued", "sent", None, None),
+            ProbeStep::Failed => ("queued", "failed", None, None),
+            ProbeStep::Fetched { placement, raw } => {
+                ("sent", "fetched", Some(*placement), Some(raw.as_str()))
+            }
+            ProbeStep::Expired => ("sent", "expired", Some("missing"), None),
+        };
+        let done = sqlx::query(
+            "UPDATE monitoring_probes SET status=$3, placement=$4, raw_message=$5,
+                 sent_at = CASE WHEN $3 = 'sent' THEN now() ELSE sent_at END,
+                 fetched_at = CASE WHEN $3 = 'fetched' THEN now() END
+             WHERE id=$1 AND status=$2",
+        )
+        .bind(id)
+        .bind(from)
+        .bind(to)
+        .bind(placement)
+        // Postgres text cannot hold NUL.
+        .bind(raw.map(|r| r.replace('\0', "")))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(done.rows_affected() == 1)
     }
     async fn record_event(&self, probe_id: Uuid, event: &str, detail: Value) -> DomainResult<()> {
         sqlx::query(
@@ -218,13 +251,5 @@ impl MonitoringRepository for PgMonitoringRepository {
                 occurred_at: r.get("occurred_at"),
             })
             .collect())
-    }
-    async fn pending_probes(&self) -> DomainResult<Vec<MonitoringProbe>> {
-        let rows =
-            sqlx::query("SELECT * FROM monitoring_probes WHERE status='sent' ORDER BY sent_at")
-                .fetch_all(&self.pool)
-                .await
-                .map_err(map_sqlx)?;
-        Ok(rows.iter().map(row_to_probe).collect())
     }
 }

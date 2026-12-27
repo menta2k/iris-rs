@@ -1,132 +1,136 @@
-//! Minimal POP3-over-TLS fetcher (US6). POP3 exposes a single maildrop (no
-//! folders), so placement is inbox-or-missing: a probe retrieved from the
-//! maildrop is treated as inbox; absence is missing.
+//! POP3. It has no folders, so where a message arrived is not known.
 
-use async_trait::async_trait;
+use std::sync::Arc;
+
 use iris_core::{DomainError, DomainResult};
+use rustls::ClientConfig;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 
-use crate::{tls, MailboxCredentials, MailboxFetcher, Placement};
+use crate::{tls, Arrival, MailboxCredentials, Placement};
 
-#[derive(Debug, Default, Clone)]
-pub struct Pop3Fetcher;
+/// How many of the newest messages are looked at.
+const NEWEST: u32 = 200;
 
-impl Pop3Fetcher {
-    #[must_use]
-    pub fn new() -> Self {
-        Self
-    }
+fn failed(e: impl std::fmt::Display) -> DomainError {
+    DomainError::upstream(format!("POP3: {e}"))
 }
 
-fn pop_err(e: impl std::fmt::Display) -> DomainError {
-    DomainError::internal(format!("pop3 error: {e}"))
+struct Connection {
+    stream: BufReader<TlsStream<TcpStream>>,
 }
 
-struct Pop3Conn {
-    reader: BufReader<TlsStream<TcpStream>>,
-}
-
-impl Pop3Conn {
-    async fn connect(creds: &MailboxCredentials) -> DomainResult<Self> {
-        let stream = tls::connect(&creds.host, creds.port).await?;
-        let mut conn = Self {
-            reader: BufReader::new(stream),
+impl Connection {
+    async fn login(tls: Arc<ClientConfig>, creds: &MailboxCredentials) -> DomainResult<Self> {
+        if [&creds.username, &creds.password]
+            .iter()
+            .any(|s| s.contains(['\r', '\n']))
+        {
+            return Err(DomainError::validation(
+                "a mailbox user name or password cannot have line breaks",
+            ));
+        }
+        let stream = tls::connect(tls, &creds.host, creds.port).await?;
+        let mut connection = Self {
+            stream: BufReader::new(stream),
         };
-        conn.read_status().await?; // greeting
-        conn.command(&format!("USER {}", creds.username)).await?;
-        conn.command(&format!("PASS {}", creds.password)).await?;
-        Ok(conn)
-    }
-
-    /// Send a command and require a `+OK` status line.
-    async fn command(&mut self, line: &str) -> DomainResult<String> {
-        self.reader
-            .get_mut()
-            .write_all(format!("{line}\r\n").as_bytes())
+        connection.status().await?;
+        let refused = |e: DomainError| {
+            let text = format!("the mailbox refused the user name or password: {e}");
+            DomainError::upstream(text)
+        };
+        connection
+            .command(&format!("USER {}", creds.username))
             .await
-            .map_err(pop_err)?;
-        self.read_status().await
+            .map_err(refused)?;
+        connection
+            .command(&format!("PASS {}", creds.password))
+            .await
+            .map_err(refused)?;
+        Ok(connection)
     }
 
-    async fn read_status(&mut self) -> DomainResult<String> {
-        let mut line = String::new();
-        self.reader.read_line(&mut line).await.map_err(pop_err)?;
+    async fn line(&mut self) -> DomainResult<String> {
+        // Servers send any character set.
+        let mut line = Vec::new();
+        let read = self.stream.read_until(b'\n', &mut line).await;
+        if read.map_err(failed)? == 0 {
+            return Err(failed("the server closed the connection"));
+        }
+        let text = String::from_utf8_lossy(&line);
+        Ok(text.trim_end_matches(['\r', '\n']).to_string())
+    }
+
+    async fn status(&mut self) -> DomainResult<String> {
+        let line = self.line().await?;
         if line.starts_with("+OK") {
             Ok(line)
         } else {
-            Err(DomainError::internal(format!(
-                "pop3 rejected: {}",
-                line.trim()
-            )))
+            Err(failed(line))
         }
     }
 
-    /// Read a dot-terminated multiline response body (status already consumed).
-    async fn read_multiline(&mut self) -> DomainResult<String> {
-        let mut body = String::new();
+    async fn command(&mut self, command: &str) -> DomainResult<String> {
+        self.stream
+            .get_mut()
+            .write_all(format!("{command}\r\n").as_bytes())
+            .await
+            .map_err(failed)?;
+        self.status().await
+    }
+
+    /// A command that is answered with text up to a line with a dot.
+    async fn text(&mut self, command: &str) -> DomainResult<String> {
+        self.command(command).await?;
+        let mut text = String::new();
         loop {
-            let mut line = String::new();
-            if self.reader.read_line(&mut line).await.map_err(pop_err)? == 0 {
-                break;
+            let line = self.line().await?;
+            if line == "." {
+                return Ok(text);
             }
-            if line == ".\r\n" || line == ".\n" {
-                break;
-            }
-            body.push_str(line.trim_end_matches(['\r', '\n']));
-            body.push('\n');
+            // The server doubles a leading dot.
+            text.push_str(line.strip_prefix('.').unwrap_or(&line));
+            text.push('\n');
         }
-        Ok(body)
     }
 
-    async fn message_count(&mut self) -> DomainResult<u32> {
+    async fn count(&mut self) -> DomainResult<u32> {
         let status = self.command("STAT").await?;
-        // "+OK <count> <size>"
-        let count = status
-            .split_whitespace()
-            .nth(1)
-            .and_then(|n| n.parse::<u32>().ok())
-            .unwrap_or(0);
-        Ok(count)
-    }
-
-    async fn retrieve(&mut self, index: u32) -> DomainResult<String> {
-        self.command(&format!("RETR {index}")).await?;
-        self.read_multiline().await
-    }
-
-    async fn quit(&mut self) -> DomainResult<()> {
-        let _ = self.command("QUIT").await;
-        Ok(())
+        let count = status.split_whitespace().nth(1);
+        count
+            .and_then(|n| n.parse().ok())
+            .ok_or_else(|| failed(format!("unexpected answer {status:?}")))
     }
 }
 
-#[async_trait]
-impl MailboxFetcher for Pop3Fetcher {
-    async fn verify(&self, creds: &MailboxCredentials) -> DomainResult<()> {
-        let mut conn = Pop3Conn::connect(creds).await?;
-        conn.quit().await
-    }
+pub(crate) async fn verify(tls: Arc<ClientConfig>, creds: &MailboxCredentials) -> DomainResult<()> {
+    let mut connection = Connection::login(tls, creds).await?;
+    let _ = connection.command("QUIT").await;
+    Ok(())
+}
 
-    async fn fetch_placement(
-        &self,
-        creds: &MailboxCredentials,
-        token: &str,
-    ) -> DomainResult<(Placement, Option<String>)> {
-        let mut conn = Pop3Conn::connect(creds).await?;
-        let count = conn.message_count().await?;
-        // Scan newest-first (higher indices are more recent).
-        let mut result = (Placement::Missing, None);
-        for index in (1..=count).rev() {
-            if let Ok(body) = conn.retrieve(index).await {
-                if body.contains(token) {
-                    result = (Placement::Inbox, Some(body));
-                    break;
-                }
-            }
+pub(crate) async fn find(
+    tls: Arc<ClientConfig>,
+    creds: &MailboxCredentials,
+    tokens: &[String],
+) -> DomainResult<Vec<Arrival>> {
+    let mut connection = Connection::login(tls, creds).await?;
+    let count = connection.count().await?;
+    let mut found: Vec<Arrival> = Vec::new();
+    for number in (1..=count).rev().take(NEWEST as usize) {
+        if found.len() == tokens.len() {
+            break;
         }
-        conn.quit().await?;
-        Ok(result)
+        let headers = connection.text(&format!("TOP {number} 0")).await?;
+        if let Some(token) = tokens.iter().find(|t| headers.contains(t.as_str())) {
+            found.push(Arrival {
+                token: token.clone(),
+                placement: Placement::Unknown,
+                raw: connection.text(&format!("RETR {number}")).await?,
+            });
+        }
     }
+    let _ = connection.command("QUIT").await;
+    Ok(found)
 }

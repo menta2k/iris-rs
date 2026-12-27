@@ -46,11 +46,11 @@ description: "Task list for 010-live-integrations"
 
 **Goal**: real probes. **Independent test**: quickstart step 5. Needs T011.
 
-- [ ] T018 [P] [US2] Failing tests in `crates/iris-monitoring/tests/live.rs` against GreenMail: verify, wrong password, inbox, spam, missing, POP3 unknown, timeout
-- [ ] T019 [P] [US2] Failing tests in `crates/iris-workers/tests/monitoring.rs` for data-model.md `MonitoringProbe.status` transitions, 24-hour expiry and one failing account not blocking others
-- [ ] T020 [US2] Implement protocol choice and clear errors in `crates/iris-monitoring/src/protocol.rs`, returning data-model.md `MonitoringProbe.placement` (FR-008)
-- [ ] T021 [US2] Send probes, move data-model.md `MonitoringProbe.status` through its transitions and expire old probes in `crates/iris-workers/src/monitoring.rs`; start it as a leader-only worker (FR-009)
-- [ ] T022 [US2] Return the failure reason from `crates/iris-api/src/handlers/monitoring.rs` and show it and `unknown` placement in the frontend
+- [X] T018 [P] [US2] Failing tests in `crates/iris-monitoring/tests/live.rs` against GreenMail: verify, wrong password, inbox, spam, missing, POP3 unknown, timeout
+- [X] T019 [P] [US2] Failing tests in `crates/iris-workers/tests/monitoring.rs` for data-model.md `MonitoringProbe.status` transitions, 24-hour expiry and one failing account not blocking others
+- [X] T020 [US2] Implement protocol choice and clear errors in `crates/iris-monitoring/src/protocol.rs`, returning data-model.md `MonitoringProbe.placement` (FR-008)
+- [X] T021 [US2] Send probes, move data-model.md `MonitoringProbe.status` through its transitions and expire old probes in `crates/iris-workers/src/monitoring.rs`; start it as a leader-only worker (FR-009)
+- [X] T022 [US2] Return the failure reason from `crates/iris-api/src/handlers/monitoring.rs` and show it and `unknown` placement in the frontend
 
 ## Phase 5: User Story 3 - Certificates (P2)
 
