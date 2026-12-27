@@ -42,7 +42,7 @@ impl PgQueueRepository {
         &self,
         node_id: &str,
         queues: &[NodeQueue],
-        total: i64,
+        total: Option<i64>,
     ) -> sqlx::Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
@@ -124,7 +124,12 @@ impl PgQueueRepository {
 
 #[async_trait]
 impl NodeQueueRepository for PgQueueRepository {
-    async fn report(&self, node_id: &str, queues: &[NodeQueue], messages: i64) -> DomainResult<()> {
+    async fn report(
+        &self,
+        node_id: &str,
+        queues: &[NodeQueue],
+        messages: Option<i64>,
+    ) -> DomainResult<()> {
         self.store_report(node_id, queues, messages)
             .await
             .map_err(map_sqlx)

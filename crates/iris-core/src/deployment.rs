@@ -50,7 +50,8 @@ text_enum!(DeploymentState {
 });
 
 text_enum!(
-    /// `Waiting` → `Installing` → `Checking` → `Done`; or `Failed`, `Skipped`.
+    /// `Waiting` → `Installing` → `Checking` → `Done`; or `Failed`. `Skipped`: was off, takes
+    /// it when it is back. `Excluded`: failed and was left out, keeps what it has.
     TurnState {
         Waiting = "waiting",
         Installing = "installing",
@@ -58,6 +59,7 @@ text_enum!(
         Done = "done",
         Failed = "failed",
         Skipped = "skipped",
+        Excluded = "excluded",
     }
 );
 
@@ -65,7 +67,7 @@ impl TurnState {
     /// Whether the node must keep the configuration it has.
     #[must_use]
     pub fn holds(self) -> bool {
-        matches!(self, Self::Waiting | Self::Failed)
+        matches!(self, Self::Waiting | Self::Failed | Self::Excluded)
     }
 }
 
@@ -115,8 +117,16 @@ pub enum Step {
     Wait,
     Start(String),
     Finish(String),
-    Skip { node: String, note: String },
-    Stop { node: String, reason: String },
+    Skip {
+        node: String,
+        note: String,
+    },
+    /// `from`: the state of the node that this was decided from.
+    Stop {
+        node: String,
+        from: TurnState,
+        reason: String,
+    },
     Done,
 }
 
@@ -157,6 +167,8 @@ pub struct Maintenance {
     pub since: DateTime<Utc>,
     pub by: String,
     pub reason: String,
+    /// Since when the node has a policy that refuses mail, as reported by itself.
+    pub refuses_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +207,7 @@ mod tests {
             "done",
             "failed",
             "skipped",
+            "excluded",
         ] {
             let state = TurnState::parse(name).unwrap();
             assert_eq!(state.as_str(), name);

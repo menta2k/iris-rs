@@ -3,6 +3,7 @@
 //! the init-block checksum against the last applied one, writes via the
 //! `MtaAdapter`, records `config_state`, and audits the outcome.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use iris_core::repo::NewAuditEntry;
@@ -298,8 +299,13 @@ impl PolicyService {
     }
 
     /// What applying the saved configuration would do. Does not touch the MTA. `nodes`
-    /// are those of the cluster, if there is one.
-    pub async fn preview(&self, nodes: &[ClusterNode]) -> DomainResult<Preview> {
+    /// are those of the cluster, if there is one; `own` has the snapshots of those that do
+    /// not use the active configuration.
+    pub async fn preview(
+        &self,
+        nodes: &[ClusterNode],
+        own: &BTreeMap<String, String>,
+    ) -> DomainResult<Preview> {
         let pending = self.pending().await?;
         let applied = self.state.get().await?;
         let active = self.state.active_version().await?;
@@ -309,7 +315,21 @@ impl PolicyService {
             }
             _ => vec![],
         };
-        let effects = node_effects(&applied.snapshot, &pending.snapshot, nodes)?;
+        let mut effects = node_effects(&applied.snapshot, &pending.snapshot, nodes)?;
+        for (node, snapshot) in own {
+            let of_own = match node_effects(snapshot, &pending.snapshot, nodes) {
+                Ok(effects) => effects,
+                Err(e) => {
+                    tracing::warn!(node, error = %e, "what the node uses cannot be compared");
+                    continue;
+                }
+            };
+            effects = effects
+                .into_iter()
+                .zip(of_own)
+                .map(|(active, own)| if own.node_id == *node { own } else { active })
+                .collect();
+        }
         Ok(Preview {
             restart_required: applied.init_checksum != pending.policy.init_checksum,
             revision: pending.revision,
@@ -515,6 +535,12 @@ impl PolicyService {
             "version": saved.version,
             "summary": summary,
         });
+        if let Some(rollout) = &request.rollout {
+            detail["deployment_id"] = saved.deployment.into();
+            detail["one_by_one"] = serde_json::json!({
+                "order": rollout.order, "soak_secs": rollout.soak_secs,
+            });
+        }
         if request.expected_revision.is_none() {
             detail["warning"] = "applied without saying which revision was reviewed".into();
         }

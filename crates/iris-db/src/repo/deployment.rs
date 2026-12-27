@@ -239,12 +239,12 @@ impl DeploymentRepository for PgDeploymentRepository {
                 "UPDATE deployment_nodes SET state = 'skipped', finished_at = now(), error = $3
                  WHERE deployment_id = $1 AND node_id = $2 AND state = 'waiting'",
             ),
-            Step::Stop { node, reason } => (
+            Step::Stop { node, reason, .. } => (
                 node,
                 Some(reason),
                 "WITH failed AS (
                      UPDATE deployment_nodes SET state = 'failed', error = coalesce(error, $3)
-                     WHERE deployment_id = $1 AND node_id = $2 RETURNING 1)
+                     WHERE deployment_id = $1 AND node_id = $2 AND state = $4 RETURNING 1)
                  UPDATE deployments SET state = 'stopped', reason = $3
                  WHERE id = $1 AND EXISTS (SELECT 1 FROM failed)",
             ),
@@ -256,13 +256,11 @@ impl DeploymentRepository for PgDeploymentRepository {
             ),
         };
         let text: Option<String> = text.map(|t| t.chars().take(MAX_ERROR_CHARS).collect());
-        let done = sqlx::query(sql)
-            .bind(id)
-            .bind(node)
-            .bind(text)
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
+        let mut query = sqlx::query(sql).bind(id).bind(node).bind(text);
+        if let Step::Stop { from, .. } = step {
+            query = query.bind(from.as_str());
+        }
+        let done = query.execute(&mut *tx).await.map_err(map_sqlx)?;
         tx.commit().await.map_err(map_sqlx)?;
         Ok(done.rows_affected() > 0)
     }
@@ -279,7 +277,7 @@ impl DeploymentRepository for PgDeploymentRepository {
             Resolution::Skip => (
                 &["stopped"][..],
                 "state = 'running', reason = NULL",
-                "state = 'skipped', finished_at = now() WHERE state = 'failed'",
+                "state = 'excluded', finished_at = now() WHERE state = 'failed'",
             ),
             // A node that already has it keeps it.
             Resolution::Cancel => (
@@ -324,9 +322,22 @@ impl DeploymentRepository for PgDeploymentRepository {
     }
 
     async fn installed(&self, id: i64, node_id: &str) -> DomainResult<()> {
-        let set = "state = 'checking', installed_at = now()";
-        self.set_turn((id, node_id), &["installing"], set, None)
-            .await
+        let set = "state = 'checking', installed_at = now(), healthy_since = NULL,
+                   checked_at = NULL";
+        self.set_turn((id, node_id), &["installing", "checking"], set, None)
+            .await?;
+        // It was cancelled while the node installed it.
+        sqlx::query(
+            "UPDATE deployment_nodes SET state = 'done', installed_at = now(), finished_at = now()
+             WHERE deployment_id = $1 AND node_id = $2 AND state = 'waiting'
+               AND EXISTS (SELECT 1 FROM deployments WHERE id = $1 AND state = 'cancelled')",
+        )
+        .bind(id)
+        .bind(node_id)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(())
     }
 
     async fn healthy(&self, id: i64, node_id: &str) -> DomainResult<()> {

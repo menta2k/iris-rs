@@ -34,3 +34,21 @@
 - Live, three nodes with KumoMTA 2026.12.14: new mail is refused 3 to 6 seconds after maintenance starts and accepted 3 seconds after it ends, without a restart of KumoMTA. After switching on, off and on within 10 seconds it took 35 seconds, because KumoMTA compares its policy only every 10 seconds; a node therefore counts as empty after 60 seconds at the earliest. 12 of 12 waiting messages were delivered during maintenance.
 - A deployment on three healthy nodes took 129 seconds with the default waiting time. With KumoMTA stopped on the first node, it stopped and no other node got the configuration. It went on after the leader was switched off.
 - KumoMTA must watch its policy (below `/opt/kumomta/etc`, no reload command), as the installation guide says. With a reload command that sends SIGHUP, KumoMTA stops and maintenance causes a restart.
+
+## Review
+
+An independent review found 5 serious and 5 medium problems. All are fixed, with tests:
+
+- After a finished deployment, all KumoMTA could restart at once, for example after an update of Iris. Only a node whose turn it is skips the limit now.
+- A node that was left out took the configuration anyway. It is `excluded` now and keeps what it has.
+- A node counted as empty although it had not begun to refuse mail. It must say so first (`accepting` until then).
+- A node that waits needed the present secrets to render again, so a deleted key kept it from refusing mail.
+- `/health/traffic` hung with the database. It answers within 1.5 seconds with the last known state.
+- After a failed install the new policy stayed on disk; the earlier one is written back.
+- A node that restarted while it was checked counted as failed or as healthy too early.
+- An install that could not be recorded is repeated.
+- Nodes without the active configuration are named on KumoMTA Config, and the preview compares with what they use.
+- A pause of the database stopped a healthy deployment. Silence counts only after 40 seconds of looking.
+- Smaller: node by node needs `cluster:write`, order and deployment are in the audit log, errors of actions stay visible, the queue report works without `message_count`.
+
+Measured: KumoMTA 2026.12.14 answers `/api/check-liveness/v1` with 500 when it cannot load its policy, and for up to 70 seconds after it got a good one. The first answer may therefore take 120 seconds. Live on three nodes: a policy that does not load stopped the deployment after 12 seconds and reached no other node.

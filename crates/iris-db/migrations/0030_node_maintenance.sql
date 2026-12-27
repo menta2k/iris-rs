@@ -5,6 +5,7 @@ ALTER TABLE cluster_nodes
     ADD COLUMN maintenance_since timestamptz,         -- set: in maintenance
     ADD COLUMN maintenance_by text,
     ADD COLUMN maintenance_reason text CHECK (length(maintenance_reason) <= 200),
+    ADD COLUMN maintenance_refuses_since timestamptz, -- set by the node: its policy refuses mail
     -- What the node uses, as in config_state. A node that must wait with a new
     -- configuration keeps rendering this one.
     ADD COLUMN adopted_snapshot jsonb,
@@ -36,7 +37,7 @@ CREATE TABLE deployment_nodes (
     position      integer NOT NULL,
     state         text NOT NULL DEFAULT 'waiting'
                       CHECK (state IN ('waiting', 'installing', 'checking', 'done', 'failed',
-                                       'skipped')),
+                                       'skipped', 'excluded')),
     started_at    timestamptz,
     installed_at  timestamptz,
     healthy_since timestamptz,                         -- KumoMTA's first answer after that

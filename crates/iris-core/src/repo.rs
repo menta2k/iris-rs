@@ -328,12 +328,13 @@ pub trait NodeRegistryRepository: Send + Sync {
     async fn list(&self) -> DomainResult<Vec<crate::entity::ClusterNode>>;
     /// One node by id, if present.
     async fn get(&self, node_id: &str) -> DomainResult<Option<crate::entity::ClusterNode>>;
-    /// Record what a node uses now, with its status.
+    /// Record what a node uses now, with its status, and whether it refuses mail.
     async fn set_adopted(
         &self,
         node_id: &str,
         config: &AppliedConfig,
         status: &str,
+        refuses_mail: bool,
     ) -> DomainResult<()>;
     /// What the node uses: snapshot, epoch, checksum and policy format. `None` if it was
     /// not recorded yet.

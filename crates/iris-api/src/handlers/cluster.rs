@@ -457,7 +457,7 @@ pub async fn register_node(
 /// Derive a node's cluster-config state for the health view (003 T041, FR-024):
 /// `conflict` (egress-IP clash) > `incompatible` (binary too old to render the
 /// published format) > `in_sync` (has what is published) > `catching_up`.
-fn derive_config_state(n: &ClusterNode, published: &AppliedConfig) -> &'static str {
+pub(super) fn derive_config_state(n: &ClusterNode, published: &AppliedConfig) -> &'static str {
     if n.status == "conflict" {
         "conflict"
     } else if n.policy_format_supported < published.policy_format {

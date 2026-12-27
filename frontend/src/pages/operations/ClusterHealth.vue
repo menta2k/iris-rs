@@ -65,6 +65,8 @@ interface BufferBacklog {
 const status = ref<ClusterStatus | null>(null)
 const buffer = ref<BufferBacklog | null>(null)
 const error = ref('')
+// Of an action. Looking again does not remove it.
+const actionError = ref('')
 const auth = useAuthStore()
 
 // Inline kumo-proxy endpoint editing (spec 008). The proxy endpoint is the only
@@ -91,7 +93,7 @@ function cancelEditProxy(): void {
 
 async function saveProxy(nodeId: string): Promise<void> {
   proxySaving.value = true
-  error.value = ''
+  actionError.value = ''
   try {
     await apiFetch(`/cluster/nodes/${encodeURIComponent(nodeId)}/proxy`, {
       method: 'PUT',
@@ -101,7 +103,7 @@ async function saveProxy(nodeId: string): Promise<void> {
     proxyDraft.value = ''
     await load()
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    actionError.value = messageOf(e)
   } finally {
     proxySaving.value = false
   }
@@ -120,13 +122,14 @@ function serviceState(n: ConfigNode): [string, string] {
   if (m.state === 'empty') return ['Empty, can be switched off', 'badge-ok']
   if (m.state === 'unknown') return ['Maintenance, does not report', 'badge-off']
   const count = m.messages ?? 0
+  if (m.state === 'accepting') return ['Still accepts mail', 'badge-warn']
   if (count === 0) return ['Maintenance begins', 'badge-warn']
   return [`${count.toLocaleString()} ${count === 1 ? 'message' : 'messages'} left`, 'badge-warn']
 }
 
 async function changeMaintenance(nodeId: string, enabled: boolean, last = false): Promise<void> {
   changing.value = true
-  error.value = ''
+  actionError.value = ''
   try {
     const why = enabled ? { reason: reason.value.trim(), confirm_last: last } : {}
     await setMaintenance(nodeId, { enabled, ...why })
@@ -136,7 +139,7 @@ async function changeMaintenance(nodeId: string, enabled: boolean, last = false)
   } catch (e: unknown) {
     const isLast = e instanceof ApiError && e.code === 'LAST_NODE'
     if (!isLast) {
-      error.value = messageOf(e)
+      actionError.value = messageOf(e)
     } else if (window.confirm(`${nodeId} is the last node that accepts mail. Stop it anyway?`)) {
       await changeMaintenance(nodeId, enabled, true)
     }
@@ -174,6 +177,7 @@ onMounted(load)
       description="Leadership, quorum and the event-sync backlog across the cluster. In single-node mode this node is its own permanent leader."
     />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
 
     <template v-if="status">
       <p v-if="!status.enabled" class="banner banner-ok">

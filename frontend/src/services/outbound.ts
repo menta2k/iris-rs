@@ -64,6 +64,8 @@ export interface KumoStatus {
   applied_checksum: string
   current_checksum: string
   valid: boolean
+  /** Nodes that do not use the active configuration. */
+  behind: string[]
 }
 
 export interface ApplyReply {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   applyConfig,
   configStatus,
@@ -17,6 +17,7 @@ import ConfigDiff from '../../components/ConfigDiff.vue'
 import DeploymentPanel from '../../components/DeploymentPanel.vue'
 
 const DEFAULT_SOAK_SECS = 30
+const REFRESH_MS = 3000
 
 const auth = useAuthStore()
 const preview = ref<KumoPreview | null>(null)
@@ -41,6 +42,23 @@ function rollout(): OneByOne | undefined {
   const rest = nodeIds.value.filter((id) => id !== first.value)
   return { mode: 'one_by_one', soak_secs: soakSecs.value, order: [...start, ...rest] }
 }
+const behind = computed(() => status.value?.behind ?? [])
+
+// The nodes take a configuration a few seconds after Apply.
+let looking = false
+const timer = setInterval(async () => {
+  if (!behind.value.length || looking) return
+  looking = true
+  try {
+    status.value = (await configStatus()).data
+  } catch {
+    // The last answer stays, and the next look is soon.
+  } finally {
+    looking = false
+  }
+}, REFRESH_MS)
+onBeforeUnmount(() => clearInterval(timer))
+
 const svcBusy = ref<'' | 'reload' | 'restart'>('')
 const svcNote = ref('')
 
@@ -135,7 +153,16 @@ onMounted(refresh)
         <template v-else>These will be applied by a hot <strong>reload</strong>.</template>
       </span>
     </div>
-    <div v-else-if="status" class="banner banner-ok"><span>✓</span><span>Applied config is up to date.</span></div>
+    <div v-else-if="status && !behind.length" class="banner banner-ok">
+      <span>✓</span><span>Applied config is up to date.</span>
+    </div>
+    <div v-if="behind.length && !deploying" class="banner banner-warn" role="status">
+      <span>⚠️</span>
+      <span>
+        Not on every node: <strong>{{ behind.join(', ') }}</strong> still
+        {{ behind.length === 1 ? 'uses' : 'use' }} an earlier configuration. If this stays, apply again.
+      </span>
+    </div>
 
     <DeploymentPanel
       v-if="isCluster && auth.can('cluster:read')"
@@ -201,7 +228,10 @@ onMounted(refresh)
         Note (optional)
         <input v-model="note" type="text" maxlength="500" placeholder="Why this change is made" />
       </label>
-      <fieldset v-if="isCluster && auth.can('vmta:write')" class="rollout">
+      <fieldset
+        v-if="isCluster && auth.can('vmta:write') && auth.can('cluster:write')"
+        class="rollout"
+      >
         <legend>Install on</legend>
         <label><input v-model="oneByOne" type="radio" :value="false" /> All nodes at once</label>
         <label>

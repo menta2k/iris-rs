@@ -48,6 +48,7 @@ fn row_to_node(r: &sqlx::postgres::PgRow) -> DomainResult<ClusterNode> {
                 reason: r
                     .get::<Option<_>, _>("maintenance_reason")
                     .unwrap_or_default(),
+                refuses_since: r.get("maintenance_refuses_since"),
             }),
     })
 }
@@ -56,7 +57,7 @@ const SELECT_COLS: &str = "node_id, status, listeners::text AS listeners, hostna
     spool_paths->>'data' AS spool_data_path, spool_paths->>'meta' AS spool_meta_path,
     owned_egress_ips::text AS owned_egress_ips, proxy_endpoint,
     adopted_epoch, adopted_checksum, policy_format_supported, last_seen,
-    maintenance_since, maintenance_by, maintenance_reason";
+    maintenance_since, maintenance_by, maintenance_reason, maintenance_refuses_since";
 
 #[async_trait]
 impl NodeRegistryRepository for PgNodeRegistryRepository {
@@ -134,11 +135,14 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         node_id: &str,
         config: &AppliedConfig,
         status: &str,
+        refuses_mail: bool,
     ) -> DomainResult<()> {
         sqlx::query(
             "UPDATE cluster_nodes
              SET adopted_epoch = $2, adopted_checksum = $3, status = $4, last_seen = now(),
-                 adopted_snapshot = $5::jsonb, adopted_format = $6
+                 adopted_snapshot = $5::jsonb, adopted_format = $6,
+                 maintenance_refuses_since =
+                     CASE WHEN $7 THEN coalesce(maintenance_refuses_since, now()) END
              WHERE node_id = $1",
         )
         .bind(node_id)
@@ -147,6 +151,7 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         .bind(status)
         .bind(&config.snapshot)
         .bind(config.policy_format)
+        .bind(refuses_mail)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

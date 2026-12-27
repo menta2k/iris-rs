@@ -415,9 +415,12 @@ scenarios in `tests/e2e-cluster/`):
   one-node-at-a-time restart** for listener/init changes, halting the rollout if a
   node fails to come back healthy. You don't push to each node by hand.
 - **Node by node.** On **KumoMTA Config**, choose *One node after the other* before you
-  apply. A node has 5 minutes to install the configuration, then its KumoMTA must answer
+  apply (this needs `cluster:write` too). A node has 5 minutes to install the configuration, then its KumoMTA must answer
   for the chosen time (30 seconds by default) before the next one starts. At the first
   problem it stops, and you decide: try the node again, continue without it, or cancel.
+  A node that failed to install it gets its earlier policy back, and one you left out
+  keeps what it has until the next Apply. The page names the nodes that do not use the
+  active configuration.
   After *Cancel* the nodes keep what they have until the next Apply; to go back, restore
   the earlier version under **Config History** and apply it. During a deployment no other
   Apply is possible. A node that is switched off must be in maintenance; it is skipped
@@ -425,7 +428,8 @@ scenarios in `tests/e2e-cluster/`):
 - **Maintenance.** Before you switch a node off, start maintenance on **Cluster Health**
   (or `PUT /api/v1/cluster/nodes/{id}/maintenance`). KumoMTA then refuses new mail with
   `421 4.3.2` within about 15 seconds, without a restart, and sends what it has. When the
-  page says *Empty*, switch it off. Mail that other servers refuse for now stays until it
+  page says *Empty*, switch it off; *Still accepts mail* means that the node has not
+  taken this up yet. Mail that other servers refuse for now stays until it
   is delivered or expires; it is not moved to other nodes. Maintenance lasts until you end
   it, also across restarts. Mail given to KumoMTA's own HTTP API is not refused.
 - **Adding/replacing a node.** Install the package + kumod + Valkey, add it to

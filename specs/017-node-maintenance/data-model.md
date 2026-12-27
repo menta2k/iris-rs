@@ -2,7 +2,7 @@
 
 ## cluster_nodes (changed)
 
-`maintenance_since timestamptz` (optional; set means in maintenance), `maintenance_by text`, `maintenance_reason text` (at most 200 characters).
+`maintenance_since timestamptz` (optional; set means in maintenance), `maintenance_by text`, `maintenance_reason text` (at most 200 characters), `maintenance_refuses_since timestamptz` (set by the node once its policy refuses mail; without it a node never counts as empty).
 
 `adopted_snapshot jsonb`, `adopted_format integer`: what the node uses, so that a node that waits for its turn can still render again (maintenance, a peer's proxy, a restart).
 
@@ -32,7 +32,7 @@
 |---|---|---|
 | deployment_id, node_id | | primary key |
 | position | integer | required; order |
-| state | text | `waiting` → `installing` → `checking` → `done`; or `failed`, `skipped` |
+| state | text | `waiting` → `installing` → `checking` → `done`; or `failed`, `skipped` (was off, takes it later), `excluded` (failed and was left out, keeps what it has) |
 | started_at, installed_at, finished_at | timestamptz | optional |
 | healthy_since, checked_at | timestamptz | optional; KumoMTA's first and last answer after the installation |
 | error | text | at most 500 characters |

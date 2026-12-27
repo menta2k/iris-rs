@@ -87,6 +87,7 @@ mod tests {
             _: &str,
             _: &iris_core::AppliedConfig,
             _: &str,
+            _: bool,
         ) -> DomainResult<()> {
             Ok(())
         }

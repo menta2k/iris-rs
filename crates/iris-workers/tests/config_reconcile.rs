@@ -43,12 +43,14 @@ impl ConfigStateRepository for FakeConfigState {
 struct FakeRegistry {
     nodes: Mutex<Vec<ClusterNode>>,
     adopted: Mutex<Option<AppliedConfig>>,
+    loses_records: std::sync::atomic::AtomicBool,
 }
 impl FakeRegistry {
     fn with_node(node: ClusterNode) -> Self {
         Self {
             nodes: Mutex::new(vec![node]),
             adopted: Mutex::default(),
+            loses_records: Default::default(),
         }
     }
     fn adopted_of(&self, id: &str) -> (i64, String) {
@@ -79,7 +81,14 @@ impl NodeRegistryRepository for FakeRegistry {
         id: &str,
         config: &AppliedConfig,
         status: &str,
+        _: bool,
     ) -> DomainResult<()> {
+        if self
+            .loses_records
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(DomainError::dependency("no database"));
+        }
         let mut g = self.nodes.lock().unwrap();
         if let Some(n) = g.iter_mut().find(|n| n.node_id == id) {
             n.adopted_epoch = config.epoch;
@@ -648,4 +657,21 @@ async fn peer_proxy_change_rerenders_without_a_new_publish() {
         2,
         "re-renders exactly once"
     );
+}
+
+#[tokio::test]
+async fn an_install_that_could_not_be_recorded_is_repeated() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let cs = Arc::new(FakeConfigState::default());
+    let reg = Arc::new(FakeRegistry::with_node(node("iris-1")));
+    let mta = Arc::new(RecordingMta::default());
+    cs.publish_epoch(&ConfigSnapshot::default(), 1, 1);
+    let mut r = reconciler(cs, reg.clone(), mta.clone());
+    reg.loses_records.store(true, Relaxed);
+    assert!(r.reconcile_once().await.is_err());
+    reg.loses_records.store(false, Relaxed);
+    r.reconcile_once().await.unwrap();
+    assert_eq!(reg.adopted_of("iris-1"), (1, "active".into()));
+    r.reconcile_once().await.unwrap();
+    assert_eq!(mta.installs.lock().unwrap().len(), 2, "then all is well");
 }

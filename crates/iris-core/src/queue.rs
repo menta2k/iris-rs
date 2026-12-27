@@ -200,8 +200,13 @@ pub struct QueueError {
 #[async_trait]
 pub trait NodeQueueRepository: Send + Sync {
     /// Replaces what the node reported before. `messages`: all, also those that are being
-    /// sent right now.
-    async fn report(&self, node_id: &str, queues: &[NodeQueue], messages: i64) -> DomainResult<()>;
+    /// sent right now; `None` if KumoMTA does not tell.
+    async fn report(
+        &self,
+        node_id: &str,
+        queues: &[NodeQueue],
+        messages: Option<i64>,
+    ) -> DomainResult<()>;
     /// KumoMTA could not be asked; the last numbers stay.
     async fn report_error(&self, node_id: &str, error: &str) -> DomainResult<()>;
     /// What should be suspended on the node now, at most one per queue.

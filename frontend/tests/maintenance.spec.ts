@@ -97,7 +97,7 @@ beforeEach(() => {
       changes: [],
       nodes: ['n1', 'n2', 'n3'].map((node_id) => ({ node_id, changed: true, restart_required: false })),
     },
-    '/kumo-config/status': { data: { drift: true } },
+    '/kumo-config/status': { data: { drift: true, behind: [] } },
     '/kumo-config/apply': { status: 'published', version: 5, version_created: true, deployment_id: 9 },
   }
   api.mockImplementation((path: string) => Promise.resolve(replies[path]) as never)
@@ -138,6 +138,29 @@ describe('maintenance', () => {
     ])
     await click('End maintenance')
     expect(sent('PUT')[2]).toEqual(['/cluster/nodes/n2/maintenance', { enabled: false }])
+  })
+
+  it('does not call a node empty that still accepts mail', async () => {
+    cluster(node('n1', { state: 'accepting', messages: 0 }), node('n2'))
+    await open(ClusterHealth)
+    expect(page.text()).toContain('Still accepts mail')
+  })
+
+  it('keeps the error of an action when it looks again', async () => {
+    vi.useFakeTimers()
+    try {
+      cluster(node('n1', { state: 'draining', messages: 3 }), node('n2'))
+      await open(ClusterHealth)
+      const answer = api.getMockImplementation()!
+      api.mockImplementation((path, o) =>
+        o?.method === 'PUT' ? Promise.reject(new Error('no leader')) : answer(path, o),
+      )
+      await click('End maintenance')
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(page.get('[role="alert"]').text()).toBe('no leader')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('is not offered with one node or without the permission', async () => {
@@ -188,6 +211,28 @@ describe('node by node', () => {
       ['retry', 'skip', 'cancel'].map((a) => `/cluster/deployments/9/${a}`),
     )
     expect(push).toHaveBeenCalledWith('/operations/config-history')
+  })
+
+  it('says which nodes do not use the active configuration until they do', async () => {
+    vi.useFakeTimers()
+    try {
+      replies['/kumo-config/status'] = { data: { drift: false, behind: ['n1'] } }
+      await open(KumoConfig)
+      expect(page.text()).toContain('Not on every node: n1 still uses an earlier configuration')
+      expect(page.text()).not.toContain('up to date')
+      replies['/kumo-config/status'] = { data: { drift: false, behind: [] } }
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(page.text()).toContain('Applied config is up to date.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers node by node only to those who can end it', async () => {
+    useAuthStore().user = { id: 'u', email: 'a@b.c', roles: [], permissions: ['vmta:read', 'vmta:write'] }
+    await open(KumoConfig)
+    expect(button('Apply configuration')).toBeDefined()
+    expect(page.find('input[type="radio"]').exists()).toBe(false)
   })
 
   it('does not show an old one on the page for applying', async () => {

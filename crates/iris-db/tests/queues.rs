@@ -68,10 +68,13 @@ impl Env {
 async fn nodes_are_added_up_and_old_numbers_marked() {
     let Some(e) = Env::new().await else { return };
     e.repo
-        .report("n1", &[queue("a", 3), queue("b", 1)], 0)
+        .report("n1", &[queue("a", 3), queue("b", 1)], Some(0))
         .await
         .unwrap();
-    e.repo.report("n2", &[queue("a", 4)], 0).await.unwrap();
+    e.repo
+        .report("n2", &[queue("a", 4)], Some(0))
+        .await
+        .unwrap();
     let rows = e.rows(None).await;
     assert_eq!(
         (rows[0].name.as_str(), rows[0].messages, rows[0].nodes.len()),
@@ -81,7 +84,7 @@ async fn nodes_are_added_up_and_old_numbers_marked() {
     let filtered = &e.rows(Some("n2")).await[0];
     assert_eq!((filtered.messages, filtered.nodes.len()), (4, 2));
     // A report replaces the one before.
-    e.repo.report("n1", &[], 0).await.unwrap();
+    e.repo.report("n1", &[], Some(0)).await.unwrap();
     assert_eq!(e.rows(None).await.len(), 1);
     e.repo.report_error("n2", "refused").await.unwrap();
     e.exec(
@@ -98,7 +101,7 @@ async fn nodes_are_added_up_and_old_numbers_marked() {
 async fn growth_needs_a_report_an_hour_ago() {
     let Some(e) = Env::new().await else { return };
     e.repo
-        .report("n1", &[queue("a", 10), queue("new", 2)], 0)
+        .report("n1", &[queue("a", 10), queue("new", 2)], Some(0))
         .await
         .unwrap();
     assert_eq!(e.rows(None).await[0].growth_1h, None);
@@ -108,7 +111,10 @@ async fn growth_needs_a_report_an_hour_ago() {
         .await;
     let rows = e.rows(None).await;
     assert_eq!((rows[0].growth_1h, rows[1].growth_1h), (Some(6), Some(2)));
-    e.repo.report("n2", &[queue("a", 1)], 0).await.unwrap();
+    e.repo
+        .report("n2", &[queue("a", 1)], Some(0))
+        .await
+        .unwrap();
     assert_eq!(
         e.rows(None).await[0].growth_1h,
         None,
@@ -121,7 +127,7 @@ async fn growth_needs_a_report_an_hour_ago() {
 async fn a_suspension_can_be_for_all_nodes_or_one() {
     let Some(e) = Env::new().await else { return };
     for node in ["n1", "n2"] {
-        e.repo.report(node, &[], 0).await.unwrap();
+        e.repo.report(node, &[], Some(0)).await.unwrap();
     }
     e.suspend(None, None).await;
     let rows = e.rows(None).await;
@@ -157,7 +163,7 @@ async fn a_suspension_can_be_for_all_nodes_or_one() {
 async fn resuming_one_node_does_not_resume_another() {
     let Some(e) = Env::new().await else { return };
     for node in ["n1", "n2"] {
-        e.repo.report(node, &[], 0).await.unwrap();
+        e.repo.report(node, &[], Some(0)).await.unwrap();
     }
     e.suspend(None, None).await;
     e.suspend(Some("n2"), Some(-1)).await; // was short, and is over
@@ -171,18 +177,27 @@ async fn resuming_one_node_does_not_resume_another() {
 #[tokio::test]
 async fn a_queue_that_drained_on_a_node_counts_for_growth() {
     let Some(e) = Env::new().await else { return };
-    e.repo.report("n1", &[queue("a", 100)], 0).await.unwrap();
-    e.repo.report("n2", &[queue("a", 10)], 0).await.unwrap();
+    e.repo
+        .report("n1", &[queue("a", 100)], Some(0))
+        .await
+        .unwrap();
+    e.repo
+        .report("n2", &[queue("a", 10)], Some(0))
+        .await
+        .unwrap();
     e.exec("UPDATE node_queue_history SET at = at - interval '1 hour'")
         .await;
-    e.repo.report("n1", &[], 0).await.unwrap();
+    e.repo.report("n1", &[], Some(0)).await.unwrap();
     assert_eq!(e.rows(None).await[0].growth_1h, Some(-100));
 }
 
 #[tokio::test]
 async fn only_a_silent_node_is_forgotten() {
     let Some(e) = Env::new().await else { return };
-    e.repo.report("old", &[queue("a", 1)], 0).await.unwrap();
+    e.repo
+        .report("old", &[queue("a", 1)], Some(0))
+        .await
+        .unwrap();
     assert!(!e.repo.forget_node("old").await.unwrap());
     e.exec("UPDATE node_queue_state SET tried_at = now() - interval '2 minutes'")
         .await;

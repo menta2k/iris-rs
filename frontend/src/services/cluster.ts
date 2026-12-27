@@ -6,14 +6,15 @@ export interface Maintenance {
   since: string
   by: string
   reason: string
-  state: 'draining' | 'empty' | 'unknown'
+  /** `accepting`: the node has not said yet that it refuses mail. */
+  state: 'accepting' | 'draining' | 'empty' | 'unknown'
   /** Null if the node does not report. */
   messages: number | null
 }
 
 export interface Turn {
   node_id: string
-  state: 'waiting' | 'installing' | 'checking' | 'done' | 'failed' | 'skipped'
+  state: 'waiting' | 'installing' | 'checking' | 'done' | 'failed' | 'skipped' | 'excluded'
   started_at: string | null
   installed_at: string | null
   healthy_since: string | null

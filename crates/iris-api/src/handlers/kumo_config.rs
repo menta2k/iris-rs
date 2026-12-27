@@ -2,6 +2,8 @@
 //! status; plus `/service-control`. Apply is gated by `vmta:write`; service
 //! control by `service:control`. Both are audited (apply via `PolicyService`).
 
+use std::collections::BTreeMap;
+
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::Json;
@@ -15,6 +17,7 @@ use uuid::Uuid;
 use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
+use crate::handlers::cluster::derive_config_state;
 use crate::handlers::integrations::mark_simulated;
 use crate::state::{AppState, Services};
 
@@ -24,6 +27,36 @@ pub(super) async fn cluster_nodes(svc: &Services) -> Result<Vec<ClusterNode>, Ap
         Some(registry) if svc.cluster_enabled => Ok(registry.list().await?),
         _ => Ok(vec![]),
     }
+}
+
+/// The nodes that do not use the active configuration.
+async fn behind(svc: &Services, nodes: &[ClusterNode]) -> Result<Vec<String>, ApiError> {
+    let active = svc.policy.applied().await?;
+    if nodes.is_empty() || active.checksum.is_empty() {
+        return Ok(vec![]);
+    }
+    let behind = |n: &&ClusterNode| derive_config_state(n, &active) != "in_sync";
+    Ok(nodes
+        .iter()
+        .filter(behind)
+        .map(|n| n.node_id.clone())
+        .collect())
+}
+
+/// What those nodes use, by node.
+async fn own_snapshots(
+    svc: &Services,
+    nodes: &[ClusterNode],
+) -> Result<BTreeMap<String, String>, ApiError> {
+    let mut own = BTreeMap::new();
+    if let Some(registry) = &svc.node_registry {
+        for node in behind(svc, nodes).await? {
+            if let Some(config) = registry.adopted(&node).await? {
+                own.insert(node, config.snapshot);
+            }
+        }
+    }
+    Ok(own)
 }
 
 /// The policy of the saved configuration, and what applying it would change.
@@ -38,7 +71,9 @@ pub(super) async fn cluster_nodes(svc: &Services) -> Result<Vec<ClusterNode>, Ap
 pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaRead)?;
     let svc = s.services()?;
-    let p = svc.policy.preview(&cluster_nodes(svc).await?).await?;
+    let nodes = cluster_nodes(svc).await?;
+    let own = own_snapshots(svc, &nodes).await?;
+    let p = svc.policy.preview(&nodes, &own).await?;
     let mut body = json!({
         "content": p.policy.content,
         "checksum": p.policy.checksum,
@@ -77,7 +112,8 @@ pub struct ApplyBody {
         (status = 200, description = "Applied or published, with `version` and `version_created` \
             (false if this configuration was active already), and \
             `deployment_id` if it goes node by node"),
-        (status = 403, description = "`vmta:write` is missing"),
+        (status = 403, description = "`vmta:write` is missing, or `cluster:write` for \
+            `one_by_one`"),
         (status = 409, description = "`REVISION_CHANGED` with `details.current_revision`: not \
             what was reviewed, nothing was done. `DEPLOYMENT_ACTIVE`: another one still goes \
             node by node. `CONFLICT`: not the leader, a node is off, or the policy is invalid"),
@@ -96,6 +132,10 @@ pub async fn apply(
     };
     let svc = s.services()?;
     let rollout = super::maintenance::rollout(svc, body.rollout).await?;
+    if rollout.is_some() {
+        // Whoever starts one must be able to end it, because it blocks every other Apply.
+        u.require(Permission::ClusterWrite)?;
+    }
     let request = ApplyRequest {
         actor: u.0.email.clone(),
         expected_revision: body.expected_revision,
@@ -225,12 +265,14 @@ pub async fn status(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value
     u.require(Permission::VmtaRead)?;
     let svc = s.services()?;
     let st = svc.policy.status(svc.cluster_enabled).await?;
+    let behind = behind(svc, &cluster_nodes(svc).await?).await?;
     Ok(Json(json!({ "data": {
         "drift": st.drift,
         "restart_required": st.restart_required,
         "applied_checksum": st.applied_checksum,
         "current_checksum": st.current_checksum,
         "valid": st.valid,
+        "behind": behind,
     } })))
 }
 

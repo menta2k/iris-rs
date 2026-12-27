@@ -36,7 +36,11 @@ fn setup() -> Setup {
 
 impl Setup {
     async fn reviewed(&self) -> ApplyRequest {
-        let preview = self.service.preview(&[]).await.unwrap();
+        let preview = self
+            .service
+            .preview(&[], &Default::default())
+            .await
+            .unwrap();
         ApplyRequest {
             expected_revision: Some(preview.revision.0),
             ..ApplyRequest::by("op@example.com")
@@ -134,15 +138,15 @@ async fn too_long_notes_are_refused_before_anything_happens() {
 #[tokio::test]
 async fn the_preview_says_what_would_change() {
     let s = setup();
-    let first = s.service.preview(&[]).await.unwrap();
+    let first = s.service.preview(&[], &Default::default()).await.unwrap();
     assert!(first.active_version.is_none() && first.changes.is_empty() && first.restart_required);
     s.service.apply(&s.reviewed().await).await.unwrap();
-    let applied = s.service.preview(&[]).await.unwrap();
+    let applied = s.service.preview(&[], &Default::default()).await.unwrap();
     assert!(applied.changes.is_empty() && !applied.restart_required);
 
     s.catalog
         .change(|c| c.vmtas[0].ip_address = "10.0.0.2".into());
-    let changed = s.service.preview(&[]).await.unwrap();
+    let changed = s.service.preview(&[], &Default::default()).await.unwrap();
     assert_eq!(changed.changes.len(), 1);
     assert_eq!(changed.changes[0].fields[0].field, "ip_address");
     assert!(!changed.restart_required, "a reload is enough");

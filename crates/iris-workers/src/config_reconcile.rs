@@ -209,6 +209,22 @@ pub struct ConfigReconciler {
     /// What the last adopt used from the registry.
     adopted_surroundings: Option<Surroundings>,
     deployments: Option<Arc<dyn DeploymentRepository>>,
+    /// What KumoMTA has may differ from what is recorded: an install or the recording of it
+    /// failed.
+    unsure: bool,
+}
+
+/// Why a node looks at a configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// It is published for all.
+    Published,
+    /// It is this node's turn in a deployment, which lets only one restart at a time.
+    Turn,
+    /// The same, after it was installed: the deployment watches how KumoMTA does.
+    Watched,
+    /// The node has it already, and must not take the published one.
+    Kept,
 }
 
 /// What a node's policy depends on besides the published snapshot. It lives in the
@@ -241,6 +257,7 @@ impl ConfigReconciler {
             last_init_checksum: None,
             adopted_surroundings: None,
             deployments: None,
+            unsure: false,
         }
     }
 
@@ -274,19 +291,29 @@ impl ConfigReconciler {
         let published = self.config_state.get().await?;
         let deployment = self.deployments.clone().zip(published.deployment);
         let Some((deployments, id)) = deployment else {
-            return self.adopt(&published, false).await;
+            return self.adopt(&published, Why::Published).await;
         };
         let Some(turn) = deployments.turn(id, &self.node_id).await? else {
-            return self.adopt(&published, false).await; // a node that was added since
+            return self.adopt(&published, Why::Published).await; // a node that was added since
         };
         if turn.state.holds() {
             // It can still have to render again, for example for maintenance.
             return match self.registry.adopted(&self.node_id).await? {
-                Some(own) => self.adopt(&own, false).await,
-                None => Ok(ReconcileDecision::UpToDate),
+                Some(own) => self.adopt(&own, Why::Kept).await,
+                None => {
+                    tracing::debug!(node_id = %self.node_id,
+                        "config: not this node's turn, and it has none yet");
+                    Ok(ReconcileDecision::UpToDate)
+                }
             };
         }
-        let result = self.adopt(&published, true).await;
+        // Later it is a node like any other, for example after a restart of Iris.
+        let why = match turn.state {
+            TurnState::Installing => Why::Turn,
+            TurnState::Checking => Why::Watched,
+            _ => Why::Published,
+        };
+        let result = self.adopt(&published, why).await;
         self.report_turn(&*deployments, id, &turn, &published, &result)
             .await?;
         result
@@ -311,6 +338,12 @@ impl ConfigReconciler {
             (TurnState::Installing, Ok(_)) if self.has(published) => {
                 deployments.installed(id, node).await
             }
+            // Installed once more, for example after a restart of this machine.
+            (TurnState::Checking, Ok(ReconcileDecision::Adopt)) => {
+                deployments.installed(id, node).await
+            }
+            // An old KumoMTA that answers proves nothing. The leader notices the silence.
+            (TurnState::Checking, _) if result.is_err() || !self.has(published) => Ok(()),
             (TurnState::Checking, _) => match self.mta.check().await {
                 Ok(()) => deployments.healthy(id, node).await,
                 // After a restart KumoMTA needs a moment.
@@ -327,11 +360,10 @@ impl ConfigReconciler {
     }
 
     /// Takes `published` if the node does not have it or its surroundings changed.
-    /// `in_turn`: a deployment already lets only one node restart at a time.
     async fn adopt(
         &mut self,
         published: &AppliedConfig,
-        in_turn: bool,
+        why: Why,
     ) -> DomainResult<ReconcileDecision> {
         let decision = reconcile_decision(
             published.epoch,
@@ -356,6 +388,9 @@ impl ConfigReconciler {
             ReconcileDecision::UpToDate if changed => {
                 tracing::info!(node_id = %self.node_id,
                     "config: maintenance or a peer's proxy endpoint changed; re-rendering");
+            }
+            ReconcileDecision::UpToDate if self.unsure => {
+                tracing::info!(node_id = %self.node_id, "config: installing it once more");
             }
             ReconcileDecision::UpToDate => return Ok(decision),
             ReconcileDecision::Incompatible => {
@@ -382,7 +417,9 @@ impl ConfigReconciler {
         // the policy references key paths that must exist on this node before the
         // referencing signer activates. A failure here aborts the adopt — the node
         // keeps its previous policy rather than installing one with missing keys.
-        for materializer in &self.materializers {
+        // What the node keeps has its files already, and the database may have others by now.
+        let materializers = self.materializers.iter().filter(|_| why != Why::Kept);
+        for materializer in materializers {
             if let Err(e) = materializer.materialize(&snapshot).await {
                 tracing::error!(node_id = %self.node_id, error = %e,
                     "config: secret materialization failed; keeping current policy");
@@ -407,7 +444,12 @@ impl ConfigReconciler {
         // serialize across the cluster — at most one node restarting at a time,
         // halting if a peer is down. Reload-only installs skip the gate (no intake
         // gap), so they never serialize.
-        if restart && in_turn {
+        // A node in maintenance gets no mail anyway, and one that repairs itself is the peer
+        // that others wait for.
+        let ungated = matches!(why, Why::Turn | Why::Watched)
+            || surroundings.maintenance
+            || (why == Why::Kept && self.unsure);
+        if restart && ungated {
             self.registry
                 .set_status(&self.node_id, "restarting")
                 .await?;
@@ -445,19 +487,23 @@ impl ConfigReconciler {
 
         // Install. A failed restart marks this node `down` so peers halt (FR-023).
         if let Err(e) = self.mta.apply_config(&rendered, restart).await {
+            self.unsure = true;
             if restart {
+                self.last_init_checksum = None;
                 let _ = self.registry.set_status(&self.node_id, "down").await;
             }
             return Err(e);
         }
 
         self.last_init_checksum = Some(rendered.init_checksum.clone());
+        self.unsure = true;
+        self.registry
+            .set_adopted(&self.node_id, published, "active", surroundings.maintenance)
+            .await?;
+        self.unsure = false;
         self.adopted_epoch = published.epoch;
         self.adopted_checksum = Some(published.checksum.clone());
         self.adopted_surroundings = Some(surroundings);
-        self.registry
-            .set_adopted(&self.node_id, published, "active")
-            .await?;
         tracing::info!(
             target: iris_cluster::CONFIG_PROPAGATION_TARGET,
             node_id = %self.node_id,

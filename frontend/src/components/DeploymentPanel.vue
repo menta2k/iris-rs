@@ -38,6 +38,7 @@ const STATES: Record<Turn['state'], [string, string]> = {
   done: ['Done', 'badge-ok'],
   failed: ['Failed', 'badge-bad'],
   skipped: ['Skipped', 'badge-off'],
+  excluded: ['Left out', 'badge-bad'],
 }
 
 const HEADLINES: Record<Deployment['state'], string> = {
@@ -103,7 +104,7 @@ defineExpose({ load })
         <li v-for="n in shown.nodes" :key="n.node_id">
           <span class="mono">{{ n.node_id }}</span>
           <span :class="['badge', STATES[n.state][1]]">{{ STATES[n.state][0] }}</span>
-          <span v-if="n.error && n.state === 'skipped'" class="soft">{{ n.error }}</span>
+          <span v-if="n.error && ['skipped', 'excluded'].includes(n.state)" class="soft">{{ n.error }}</span>
         </li>
       </ol>
       <div v-if="unfinished && auth.can('cluster:write')" class="actions">

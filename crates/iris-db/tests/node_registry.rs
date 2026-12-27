@@ -85,7 +85,9 @@ async fn upsert_get_list_and_adopted_roundtrip() {
         policy_format: 1,
         ..AppliedConfig::default()
     };
-    repo.set_adopted("iris-1", &config, "active").await.unwrap();
+    repo.set_adopted("iris-1", &config, "active", false)
+        .await
+        .unwrap();
     let own = repo.adopted("iris-1").await.unwrap().unwrap();
     assert_eq!((own.snapshot, own.epoch), (config.snapshot, 7));
     let got = repo.get("iris-1").await.unwrap().unwrap();

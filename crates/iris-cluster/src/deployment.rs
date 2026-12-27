@@ -6,13 +6,17 @@ use iris_core::deployment::{Deployment, NodePresence, Step, Turn, TurnState};
 
 /// For a node to have the configuration.
 const INSTALL_MINUTES: i64 = 5;
-/// For KumoMTA to answer after that, and between two answers.
+/// For KumoMTA to answer after that. If it could not load the policy before, it says so for
+/// up to 70 seconds after it got a good one.
+const FIRST_ANSWER_SECS: i64 = 120;
+/// Between two answers.
 const ANSWER_SECS: i64 = 60;
 
 #[must_use]
 pub fn next_step(d: &Deployment, nodes: &[NodePresence], now: DateTime<Utc>) -> Step {
     let stop = |turn: &Turn, reason: &str| Step::Stop {
         node: turn.node_id.clone(),
+        from: turn.state,
         reason: format!("{}: {reason}", turn.node_id),
     };
     let find = |state| d.nodes.iter().find(|t| t.state == state);
@@ -52,8 +56,11 @@ fn checking(turn: &Turn, soak_secs: i32, now: DateTime<Utc>) -> Option<Step> {
             return Some(Step::Finish(turn.node_id.clone()));
         }
     }
-    let last = turn.checked_at.or(turn.installed_at).unwrap_or(now);
-    (now - last <= Duration::seconds(ANSWER_SECS)).then_some(Step::Wait)
+    let (last, limit) = match turn.checked_at {
+        Some(last) => (last, ANSWER_SECS),
+        None => (turn.installed_at.unwrap_or(now), FIRST_ANSWER_SECS),
+    };
+    (now - last <= Duration::seconds(limit)).then_some(Step::Wait)
 }
 
 #[cfg(test)]
@@ -112,7 +119,7 @@ mod tests {
 
     #[test]
     fn nodes_take_turns() {
-        use TurnState::{Checking, Done, Installing, Skipped, Waiting};
+        use TurnState::{Checking, Done, Excluded, Installing, Skipped, Waiting};
         assert_eq!(
             step(turn("a", Waiting), Waiting, FINE),
             Step::Start("a".into())
@@ -134,7 +141,7 @@ mod tests {
             step(checking(ago(31), ago(1)), Waiting, FINE),
             Step::Finish("a".into())
         );
-        for state in [Done, Skipped] {
+        for state in [Done, Skipped, Excluded] {
             assert_eq!(
                 step(turn("a", state), Waiting, FINE),
                 Step::Start("b".into())
@@ -156,7 +163,7 @@ mod tests {
             ..turn("a", Installing)
         };
         assert!(reason(step(late, Waiting, FINE)).contains("5 minutes"));
-        for (installed, last) in [(ago(61), None), (ago(90), ago(61))] {
+        for (installed, last) in [(ago(121), None), (ago(90), ago(61))] {
             let silent = Turn {
                 installed_at: installed,
                 healthy_since: last,

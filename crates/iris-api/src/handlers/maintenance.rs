@@ -7,14 +7,15 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use iris_core::deployment::{
-    MaintenanceChange, Resolution, Rollout, DEFAULT_SOAK_SECS, MAX_SOAK_SECS, MIN_SOAK_SECS,
+    MaintenanceChange, NodePresence, Resolution, Rollout, DEFAULT_SOAK_SECS, MAX_SOAK_SECS,
+    MIN_SOAK_SECS,
 };
 use iris_core::queue::QueueNode;
-use iris_core::{ClusterNode, DomainError, ErrorKind, Permission};
+use iris_core::{ClusterNode, DomainError, DomainResult, ErrorKind, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
-use tokio::time::Instant;
+use tokio::time::{timeout, Instant};
 
 use crate::audit::record_action;
 use crate::auth::AuthUser;
@@ -23,11 +24,13 @@ use crate::state::{AppState, Services};
 
 const MAX_REASON_CHARS: usize = 200;
 const LISTED_DEPLOYMENTS: i64 = 50;
-/// A node that just began maintenance still accepts mail until KumoMTA uses the policy.
-/// That takes up to 15 seconds, or 40 if maintenance ended a moment before.
+/// How long KumoMTA may take to use a policy that refuses mail: up to 10 seconds, or 35 if
+/// maintenance ended a moment before.
 const TAKES_EFFECT_SECS: i64 = 60;
 /// Load balancers ask often, and without a login.
 const TRAFFIC_CACHED: Duration = Duration::from_secs(2);
+/// HAProxy waits 2 seconds for an answer by default.
+const TRAFFIC_WAITS: Duration = Duration::from_millis(1_500);
 
 /// How far the maintenance of a node is; null if it is in service. `queues`: what the
 /// nodes reported.
@@ -39,10 +42,13 @@ pub(super) fn maintenance_json(node: &ClusterNode, queues: &[QueueNode]) -> Valu
         .iter()
         .find(|q| q.node_id == node.node_id && !q.stale);
     let messages = report.and_then(|r| r.messages);
-    let refuses_since = m.since + chrono::Duration::seconds(TAKES_EFFECT_SECS);
-    let settled = report.and_then(|r| r.seen_at) > Some(refuses_since);
+    let refuses = m
+        .refuses_since
+        .map(|t| t + chrono::Duration::seconds(TAKES_EFFECT_SECS));
+    let settled = refuses.is_some_and(|t| report.and_then(|r| r.seen_at) > Some(t));
     let state = match messages {
         None => "unknown",
+        Some(_) if refuses.is_none() => "accepting",
         Some(0) if settled => "empty",
         Some(_) => "draining",
     };
@@ -72,8 +78,8 @@ pub struct MaintenanceBody {
     params(("node_id" = String, Path, description = "The node")),
     request_body = MaintenanceBody, responses(
     (status = 200, description = "`node_id` and `maintenance`: `since`, `by`, `reason`, \
-        `messages` still to be sent and `state` (`draining`, `empty`, or `unknown` if the node \
-        does not report); null if it is in service"),
+        `messages` still to be sent and `state` (`accepting` until the node says that it \
+        refuses mail, `draining`, `empty`, or `unknown` if the node does not report); null if it is in service"),
     (status = 403, description = "`cluster:write` is missing"),
     (status = 404, description = "No such node"),
     (status = 409, description = "`LAST_NODE`: no other node would accept mail. `CONFLICT`: \
@@ -147,24 +153,39 @@ impl TrafficCheck {
         if checked.until.is_some_and(|until| until > Instant::now()) {
             return checked.status;
         }
+        let (maintenance, mta) = tokio::join!(
+            timeout(TRAFFIC_WAITS, in_maintenance(svc)),
+            timeout(TRAFFIC_WAITS, svc.mta.check()),
+        );
         // Without the database the node goes on as it is.
-        if let Some(registry) = &svc.node_registry {
-            let me = svc.leadership.state().node_id;
-            if let Ok(node) = registry.get(me.as_str()).await {
-                checked.maintenance = node.is_some_and(|n| n.maintenance.is_some());
-            }
+        if let Ok(Ok(maintenance)) = maintenance {
+            checked.maintenance = maintenance;
         }
-        checked.status = if checked.maintenance {
-            "maintenance"
-        } else if let Err(e) = svc.mta.check().await {
-            tracing::warn!(error = %e, "not available for mail");
-            "mta_unavailable"
-        } else {
-            "ok"
+        checked.status = match mta {
+            _ if checked.maintenance => "maintenance",
+            Ok(Ok(())) => "ok",
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "not available for mail");
+                "mta_unavailable"
+            }
+            Err(_) => {
+                tracing::warn!("not available for mail: KumoMTA does not answer in time");
+                "mta_unavailable"
+            }
         };
         checked.until = Some(Instant::now() + TRAFFIC_CACHED);
         checked.status
     }
+}
+
+async fn in_maintenance(svc: &Services) -> DomainResult<bool> {
+    let Some(registry) = &svc.node_registry else {
+        return Ok(false);
+    };
+    let node = registry
+        .get(svc.leadership.state().node_id.as_str())
+        .await?;
+    Ok(node.is_some_and(|n| n.maintenance.is_some()))
 }
 
 /// For load balancers: whether this node takes mail. No login.
@@ -193,6 +214,27 @@ pub struct RolloutBody {
     pub mode: String,
     pub soak_secs: Option<i32>,
     pub order: Option<Vec<String>>,
+}
+
+/// Until its turn a node keeps what it has. It has to know that, also after a restart.
+async fn refuse_unrecorded(svc: &Services, nodes: &[NodePresence]) -> Result<(), ApiError> {
+    let Some(registry) = &svc.node_registry else {
+        return Ok(());
+    };
+    if svc.policy.applied().await?.checksum.is_empty() {
+        return Ok(());
+    }
+    for node in nodes.iter().filter(|n| n.answers) {
+        if registry.adopted(&node.node_id).await?.is_none() {
+            return Err(DomainError::conflict(format!(
+                "{} has not taken the active configuration yet; try again in a moment, or look \
+                 at the log of Iris there",
+                node.node_id
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// `None`: all nodes at once.
@@ -237,6 +279,7 @@ pub(super) async fn rollout(
         ))
         .into());
     }
+    refuse_unrecorded(svc, &nodes).await?;
     let mut known: Vec<String> = nodes.into_iter().map(|n| n.node_id).collect();
     let order = body.order.unwrap_or_else(|| known.clone());
     let mut sorted = order.clone();
@@ -250,8 +293,8 @@ pub(super) async fn rollout(
 
 #[utoipa::path(get, path = "/api/v1/cluster/deployments/current", responses(
     (status = 200, description = "The deployment that is `running` or `stopped`, or null. \
-        `nodes`, in order: `state` is `waiting`, `installing`, `checking`, `done`, `failed` or \
-        `skipped`, with times and `error`"),
+        `nodes`, in order: `state` is `waiting`, `installing`, `checking`, `done`, `failed`, \
+        `skipped` (was off) or `excluded` (failed and was left out), with times and `error`"),
     (status = 403, description = "`cluster:read` is missing"),
 ))]
 pub async fn current_deployment(
