@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
 import BlocklistCheck from '../../components/BlocklistCheck.vue'
+import MessageEventsCost from '../../components/MessageEventsCost.vue'
 import PageHeader from '../../components/PageHeader.vue'
 
 interface GlobalSettings {
@@ -11,6 +12,7 @@ interface GlobalSettings {
   auto_suppress_hard_bounces: boolean
   soft_bounce_threshold: number
   fbl_require_verification: boolean
+  record_message_events: boolean
 }
 /** When a saved setting is followed: by itself, or only after Apply config. */
 type Applies = 'live' | 'apply'
@@ -101,10 +103,11 @@ const settings = reactive<GlobalSettings>({
   auto_suppress_hard_bounces: true,
   soft_bounce_threshold: 5,
   fbl_require_verification: true,
+  record_message_events: false,
 })
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
-/** The bounce domain as stored, to tell whether saving changed it. */
-const savedBounceDomain = ref('')
+/** The settings as stored that need Apply config, to tell whether saving changed them. */
+const saved = ref({ bounce_domain: '', record_message_events: false })
 const queueName = ref('default')
 const diagnoseSender = ref('')
 const message = ref('')
@@ -134,7 +137,8 @@ onMounted(async () => {
 function assignSettings(reply: SettingsReply): void {
   Object.assign(settings, reply.data)
   applies.value = reply.applies
-  savedBounceDomain.value = reply.data.bounce_domain
+  const { bounce_domain, record_message_events } = reply.data
+  saved.value = { bounce_domain, record_message_events }
 }
 function appliesText(name: keyof GlobalSettings): string {
   const when = applies.value[name]
@@ -144,13 +148,16 @@ function appliesText(name: keyof GlobalSettings): string {
 
 function saveSettings(): Promise<void> {
   return run(async () => {
-    const before = savedBounceDomain.value
+    const before = saved.value
     assignSettings(
       await apiFetch<SettingsReply>('/global-settings', { method: 'PUT', body: { ...settings } }),
     )
-    return savedBounceDomain.value === before
+    if (saved.value.bounce_domain !== before.bounce_domain) {
+      return 'Global settings saved. Use Apply config to start using the new bounce domain. Later bounces to the previous one are then refused, unless the configuration file names it.'
+    }
+    return saved.value.record_message_events === before.record_message_events
       ? 'Global settings saved'
-      : 'Global settings saved. Use Apply config to start using the new bounce domain. Later bounces to the previous one are then refused, unless the configuration file names it.'
+      : `Global settings saved. Use Apply config to ${saved.value.record_message_events ? 'start' : 'stop'} recording message details.`
   })
 }
 function queueAction(action: string): Promise<void> {
@@ -230,6 +237,14 @@ function diagnose(): Promise<void> {
           <p class="hint">
             Complaints suppress only if they come from a verified feedback loop.
             {{ appliesText('fbl_require_verification') }}
+          </p>
+        </div>
+        <div data-setting="record_message_events">
+          <label class="check"><input v-model="settings.record_message_events" type="checkbox" /> Record message details</label>
+          <p class="hint">
+            Also records when a message arrived and every failed attempt, shown in Message Search.
+            <MessageEventsCost /> In a cluster, first update all nodes.
+            {{ appliesText('record_message_events') }}
           </p>
         </div>
         <div class="row"><button type="button" @click="saveSettings">Save settings</button></div>

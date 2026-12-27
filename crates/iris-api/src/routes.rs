@@ -56,6 +56,9 @@ pub async fn health() -> &'static str {
         crate::handlers::certificates::create_dns_provider,
         crate::handlers::certificates::delete_dns_provider,
         crate::handlers::certificates::test_dns_provider,
+        crate::handlers::messages::search,
+        crate::handlers::messages::timeline,
+        crate::handlers::messages::storage_estimate,
         crate::handlers::operations::get_global_settings,
         crate::handlers::operations::update_global_settings,
     )

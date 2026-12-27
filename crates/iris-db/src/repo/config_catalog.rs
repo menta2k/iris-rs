@@ -98,11 +98,12 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
     )
     .await?;
     let nodes = rows(tx, "SELECT node_id FROM cluster_nodes ORDER BY node_id").await?;
-    let bounce_domain =
-        sqlx::query_scalar("SELECT bounce_domain FROM global_settings WHERE id = 1")
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(map_sqlx)?;
+    let global = sqlx::query(
+        "SELECT bounce_domain, record_message_events FROM global_settings WHERE id = 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(map_sqlx)?;
     Ok(ConfigCatalog {
         listeners: listeners.iter().map(row_to_listener).collect(),
         vmtas: vmtas.iter().map(row_to_vmta).collect(),
@@ -131,7 +132,10 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
                 enabled: r.get("enabled"),
             })
             .collect(),
-        bounce_domain: bounce_domain.unwrap_or_default(),
+        bounce_domain: global
+            .as_ref()
+            .map_or_else(String::new, |r| r.get("bounce_domain")),
+        record_message_events: global.is_some_and(|r| r.get("record_message_events")),
         nodes: nodes.iter().map(|r| r.get("node_id")).collect(),
     })
 }

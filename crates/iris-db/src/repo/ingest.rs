@@ -11,6 +11,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
 use super::mail::insert_mail;
 use super::map_sqlx;
+use super::messages::insert_event;
 use super::suppression::store;
 use super::suppression_sync::sync_now;
 
@@ -93,8 +94,8 @@ async fn count_soft_bounce(
 
 async fn insert_dsn<'e>(db: impl sqlx::PgExecutor<'e>, dsn: &NewDsn) -> DomainResult<bool> {
     let done = sqlx::query(
-        "INSERT INTO dsn_messages (stream_id, verp, recipient, classification, diagnostic, raw)
-         SELECT $1,$2,$3,$4,$5,$5
+        "INSERT INTO dsn_messages (stream_id, verp, recipient, classification, diagnostic, raw, message_id)
+         SELECT $1,$2,$3,$4,$5,$5,$6
          WHERE dsn_message_is_new($1)",
     )
     .bind(&dsn.stream_id)
@@ -102,6 +103,7 @@ async fn insert_dsn<'e>(db: impl sqlx::PgExecutor<'e>, dsn: &NewDsn) -> DomainRe
     .bind(&dsn.recipient)
     .bind(&dsn.classification)
     .bind(&dsn.raw)
+    .bind(&dsn.message_id)
     .execute(db)
     .await
     .map_err(map_sqlx)?;
@@ -134,6 +136,10 @@ impl IngestRepository for PgIngestRepository {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
         let inserted = insert_mail(&mut *tx, &record, None).await?;
         self.finish(tx, inserted, record.occurred_at, effect).await
+    }
+
+    async fn ingest_event(&self, record: NewMailRecord, key: &str) -> DomainResult<bool> {
+        insert_event(&self.pool, &record, key).await
     }
 
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome> {

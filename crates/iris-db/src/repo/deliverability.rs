@@ -9,7 +9,7 @@ use iris_core::entity::{
 use iris_core::model::{Page, Pagination};
 use iris_core::repo::{
     BounceRuleRepository, DkimRepository, DmarcRepository, FeedbackRepository, NewDkimDomain,
-    TlsPolicyRepository,
+    NewFeedbackReport, TlsPolicyRepository,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -353,23 +353,18 @@ impl FeedbackRepository for PgFeedbackRepository {
             page_size: p.page_size,
         })
     }
-    async fn record_report(
-        &self,
-        feedback_type: Option<&str>,
-        original_rcpt: Option<&str>,
-        user_agent: Option<&str>,
-        verified: bool,
-        raw: &str,
-    ) -> DomainResult<()> {
+    async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()> {
         sqlx::query(
-            "INSERT INTO feedback_reports (feedback_type, original_rcpt, user_agent, verified, raw)
-             VALUES ($1,$2,$3,$4,$5)",
+            "INSERT INTO feedback_reports
+                (feedback_type, original_rcpt, user_agent, verified, raw, message_id)
+             VALUES ($1,$2,$3,$4,$5,$6)",
         )
-        .bind(feedback_type)
-        .bind(original_rcpt)
-        .bind(user_agent)
-        .bind(verified)
-        .bind(raw)
+        .bind(&report.feedback_type)
+        .bind(&report.original_rcpt)
+        .bind(&report.user_agent)
+        .bind(report.verified)
+        .bind(&report.raw)
+        .bind(&report.message_id)
         .execute(&self.pool)
         .await
         .map_err(map_sqlx)?;

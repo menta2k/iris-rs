@@ -356,7 +356,7 @@ pub trait NodeRegistryRepository: Send + Sync {
 use crate::entity::{MailRecord, WorkerError};
 
 /// Input for persisting a parsed KumoMTA log record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NewMailRecord {
     pub kumo_id: String,
     pub kind: String,
@@ -374,6 +374,13 @@ pub struct NewMailRecord {
     /// Message size in bytes, as reported by KumoMTA (`size`). `None` when the
     /// record carries no size.
     pub size_bytes: Option<i64>,
+    /// Attempts before this one.
+    pub attempt: Option<i32>,
+    /// Name of the other server.
+    pub peer: Option<String>,
+    pub queue: Option<String>,
+    /// KumoMTA's id of the node.
+    pub node: Option<String>,
 }
 
 /// Filters for the Mail Logs query.
@@ -447,6 +454,20 @@ pub struct NewDsn {
     pub recipient: Option<String>,
     pub classification: String,
     pub raw: String,
+    /// The message it is about, if its signed return address proves that.
+    pub message_id: Option<String>,
+}
+
+/// A complaint to store.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewFeedbackReport {
+    pub feedback_type: Option<String>,
+    pub original_rcpt: Option<String>,
+    pub user_agent: Option<String>,
+    pub verified: bool,
+    pub raw: String,
+    /// The message it is about, if its signed return address proves that.
+    pub message_id: Option<String>,
 }
 
 /// What an event means for its recipient, if it is new.
@@ -483,6 +504,9 @@ pub trait IngestRepository: Send + Sync {
         record: NewMailRecord,
         effect: IngestEffect,
     ) -> DomainResult<IngestOutcome>;
+    /// Store something that is not the result of its message, once per `key` (spec
+    /// 012). True if it is new.
+    async fn ingest_event(&self, record: NewMailRecord, key: &str) -> DomainResult<bool>;
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome>;
     /// Whom the message was sent to, if Mail Logs (still) know it.
     async fn message_recipient(&self, message_id: &str) -> DomainResult<Option<String>>;
@@ -553,14 +577,7 @@ pub trait FeedbackRepository: Send + Sync {
     ) -> DomainResult<FeedbackLoop>;
     async fn verify_loop(&self, id: Uuid) -> DomainResult<FeedbackLoop>;
     async fn list_reports(&self, page: Pagination) -> DomainResult<Page<FeedbackReport>>;
-    async fn record_report(
-        &self,
-        feedback_type: Option<&str>,
-        original_rcpt: Option<&str>,
-        user_agent: Option<&str>,
-        verified: bool,
-        raw: &str,
-    ) -> DomainResult<()>;
+    async fn record_report(&self, report: NewFeedbackReport) -> DomainResult<()>;
 }
 
 /// DMARC aggregate-report persistence.

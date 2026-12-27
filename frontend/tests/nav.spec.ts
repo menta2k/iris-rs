@@ -46,6 +46,7 @@ describe('NavSidebar permission gating', () => {
     expect(text).not.toContain('Audit Log') // audit:read missing → hidden
     expect(text).not.toContain('Self Test') // tools:read missing → Tools hidden
     expect(text).not.toContain('Config History') // vmta:read missing
+    expect(text).not.toContain('Message Search') // mail:read missing
   })
 
   it('shows everything for an owner (wildcard)', () => {
@@ -63,5 +64,6 @@ describe('NavSidebar permission gating', () => {
     expect(text).toContain('Audit Log')
     expect(text).toContain('Self Test') // Tools section visible to owner
     expect(text).toContain('Config History')
+    expect(text).toContain('Message Search')
   })
 })

@@ -73,6 +73,27 @@ The init block holds listeners + process-level setup that kumod only re-reads on
 restart. Everything else (queues, egress, DKIM signing, TLS policy) is
 reload-safe. The dual checksum distinguishes the two automatically.
 
+## Message details
+
+**Monitoring → Message Search** finds a message by recipient, sender or id and shows what
+happened to it. By default only results are recorded: delivered, bounced, expired or
+refused. **Operations Console → Global Settings → Record message details** adds the
+reception, every failed attempt with the answer of the other server, and requeueing.
+
+- The policy then stops leaving out these log records, so the setting takes effect after
+  **Apply config**. KumoMTA reloads and does not restart.
+- They are stored in `mail_events`, apart from the results. They do not count as bounces
+  and suppress nobody.
+- An event takes about 750 bytes before compression, and a message has 1 to 3 more
+  events. The page shows an estimate from the mail of the last week.
+- **In a cluster, update all nodes first.** A node with an earlier version would store
+  receptions as results.
+- Bounce messages and complaints are shown only if the signed return address (VERP)
+  proves which message they are about.
+
+API: `GET /messages?recipient=…` and `GET /messages/{id}` with `mail:read`,
+`GET /messages/storage-estimate` with `settings:read`.
+
 ## Allowed From domains (submission guardrail, spec 007)
 
 A submission listener MAY carry an optional `allowed_from_domains` list. When it is

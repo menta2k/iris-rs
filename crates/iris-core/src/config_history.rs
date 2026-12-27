@@ -56,6 +56,7 @@ pub struct ConfigCatalog {
     pub inbound_routes: Vec<CatalogInbound>,
     pub credentials: Vec<CatalogCredential>,
     pub bounce_domain: String,
+    pub record_message_events: bool,
     /// Registered cluster nodes. Empty without a cluster.
     pub nodes: Vec<String>,
 }

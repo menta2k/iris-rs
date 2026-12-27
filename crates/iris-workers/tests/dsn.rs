@@ -27,6 +27,9 @@ impl IngestRepository for FakeRepo {
     async fn ingest_mail(&self, _: NewMailRecord, _: IngestEffect) -> DomainResult<IngestOutcome> {
         Err(DomainError::internal("not used"))
     }
+    async fn ingest_event(&self, _: NewMailRecord, _: &str) -> DomainResult<bool> {
+        Err(DomainError::internal("not used"))
+    }
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome> {
         let suppressed = matches!(effect, IngestEffect::Suppress(_));
         self.stored.lock().unwrap().push((dsn, effect));
@@ -49,6 +52,23 @@ fn dsn(status: &str, diagnostic: &str) -> String {
     format!(
         "Final-Recipient: rfc822; victim@dest.example\r\nStatus: {status}\r\nDiagnostic-Code: smtp; {diagnostic}\r\n"
     )
+}
+
+/// Spec 012: the timeline of a message shows its bounce messages.
+#[tokio::test]
+async fn a_signed_bounce_is_linked_to_its_message() {
+    let repo = Arc::new(FakeRepo::default());
+    let ing = DsnIngestor::new(repo.clone(), settings(GlobalSettings::default()))
+        .with_verp_secret(SECRET, LEN);
+    let raw = dsn("5.1.1", "550 5.1.1 user unknown");
+    for secret in [SECRET, "another"] {
+        let path =
+            iris_core::encode_verp_return_path(SENT.0, secret.as_bytes(), "bounce.test", LEN);
+        ing.ingest(Some(&path), &raw, None).await.unwrap();
+    }
+    let stored = repo.stored.lock().unwrap();
+    assert_eq!(stored[0].0.message_id.as_deref(), Some(SENT.0));
+    assert_eq!(stored[1].0.message_id, None, "forged");
 }
 
 #[tokio::test]

@@ -15,6 +15,11 @@ vi.mock('vue-router', async (importOriginal) => ({
   useRoute: () => ({ path: '/operations/mail-logs', query: {} }),
 }))
 
+vi.mock('../src/services/messages', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/services/messages')>()),
+  getTimeline: vi.fn(() => new Promise(() => undefined)),
+}))
+
 import MailLogs from '../src/pages/operations/MailLogs.vue'
 import { listMail, streamEvents } from '../src/services/observe'
 import type { MailRecord } from '../src/services/observe'

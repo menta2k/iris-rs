@@ -123,6 +123,16 @@ impl DsnIngestor {
         }
     }
 
+    /// The message that the return address belongs to, if it is genuine.
+    fn message_id(&self, verp: Option<&str>) -> Option<String> {
+        match &self.proof {
+            Proof::Signature { secret, hmac_len } => {
+                verify_verp_return_path(verp?, secret.as_bytes(), *hmac_len)
+            }
+            Proof::None | Proof::Caller => None,
+        }
+    }
+
     async fn subject(&self, verp: Option<&str>, raw: &str) -> DomainResult<Subject> {
         let claimed = || parse_final_recipient(raw).or_else(|| verp.and_then(decode_verp));
         match &self.proof {
@@ -130,10 +140,8 @@ impl DsnIngestor {
                 .and_then(decode_verp)
                 .map_or(Subject::Claimed(None), Subject::Proven)),
             Proof::None => Ok(Subject::Claimed(claimed())),
-            Proof::Signature { secret, hmac_len } => {
-                let message_id = verp
-                    .and_then(|path| verify_verp_return_path(path, secret.as_bytes(), *hmac_len));
-                let Some(message_id) = message_id else {
+            Proof::Signature { .. } => {
+                let Some(message_id) = self.message_id(verp) else {
                     return Ok(Subject::Claimed(claimed()));
                 };
                 let recipient = self.repo.message_recipient(&message_id).await?;
@@ -189,6 +197,7 @@ impl DsnIngestor {
             recipient: recipient.clone(),
             classification: classification.clone(),
             raw: raw.to_string(),
+            message_id: self.message_id(verp),
         };
         let outcome = self.repo.ingest_dsn(dsn, effect).await?;
         Ok(DsnOutcome {

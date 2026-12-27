@@ -10,8 +10,9 @@ use crate::{DomainError, DomainResult};
 
 /// Tables that a policy can be for. Their names become part of SQL, so nothing
 /// else may be used.
-pub const RETENTION_TABLES: [&str; 4] = [
+pub const RETENTION_TABLES: [&str; 5] = [
     "mail_records",
+    "mail_events",
     "audit_entries",
     "worker_error_logs",
     "rspamd_filter_results",

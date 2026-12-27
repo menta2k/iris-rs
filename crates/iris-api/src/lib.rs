@@ -147,6 +147,12 @@ pub fn build_router(state: AppState) -> Router {
             "/mail-records/:id/next-attempt",
             get(handlers::observe::next_attempt),
         )
+        .route("/messages", get(handlers::messages::search))
+        .route(
+            "/messages/storage-estimate",
+            get(handlers::messages::storage_estimate),
+        )
+        .route("/messages/:id", get(handlers::messages::timeline))
         .route("/workers", get(handlers::workers::list))
         .route("/worker-errors", get(handlers::observe::list_worker_errors))
         // ---- Deliverability (US4) ----

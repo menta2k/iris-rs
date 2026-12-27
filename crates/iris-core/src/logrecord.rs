@@ -53,8 +53,13 @@ fn enhanced_code(v: &Value) -> Option<String> {
     ))
 }
 
-/// Parse a timestamp given as RFC3339 string or a unix-seconds number.
+/// `event_time` is precise; `timestamp` only has seconds, in which several things can
+/// happen to a message.
 fn parse_timestamp(v: &Value) -> Option<DateTime<Utc>> {
+    let precise = str_field(v, "event_time").and_then(|s| DateTime::parse_from_rfc3339(&s).ok());
+    if let Some(at) = precise {
+        return Some(at.with_timezone(&Utc));
+    }
     match v.get("timestamp").or_else(|| v.get("occurred_at")) {
         Some(Value::String(s)) => DateTime::parse_from_rfc3339(s)
             .ok()
@@ -83,7 +88,11 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
         kumo_id,
         kind,
         recipient: str_field(v, "recipient"),
-        sender: str_field(v, "sender"),
+        // With signed return addresses the policy records the sender as it was.
+        sender: v
+            .get("meta")
+            .and_then(|m| str_field(m, "iris_sender"))
+            .or_else(|| str_field(v, "sender")),
         from_header: str_field(v, "from_header").or_else(|| {
             v.get("headers")
                 .and_then(|h| h.get("From"))
@@ -110,6 +119,18 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
             .or_else(|| v.get("size_bytes"))
             .and_then(Value::as_i64)
             .filter(|&n| n >= 0),
+        attempt: v
+            .get("num_attempts")
+            .and_then(Value::as_i64)
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|&n| n >= 0),
+        peer: v
+            .get("peer_address")
+            .and_then(|p| str_field(p, "name"))
+            .map(|name| name.trim_end_matches('.').to_lowercase())
+            .filter(|name| !name.is_empty()),
+        queue: str_field(v, "queue"),
+        node: str_field(v, "nodeid"),
     })
 }
 

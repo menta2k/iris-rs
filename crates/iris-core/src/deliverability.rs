@@ -55,6 +55,8 @@ pub struct ArfReport {
     pub feedback_type: Option<String>,
     pub original_rcpt: Option<String>,
     pub user_agent: Option<String>,
+    /// The return address of the message, which names it if it is signed.
+    pub original_mail_from: Option<String>,
 }
 
 /// Parse the `message/feedback-report` fields out of an ARF body (header-style
@@ -68,6 +70,9 @@ pub fn parse_arf(raw: &str) -> ArfReport {
             match key.trim().to_ascii_lowercase().as_str() {
                 "feedback-type" => report.feedback_type = Some(value),
                 "original-rcpt-to" | "original-rcpt" => report.original_rcpt = Some(value),
+                "original-mail-from" => {
+                    report.original_mail_from = Some(value.trim_matches(['<', '>']).to_string());
+                }
                 "user-agent" => report.user_agent = Some(value),
                 _ => {}
             }
@@ -228,6 +233,35 @@ pub fn encode_verp_return_path(
     let full = verp_hmac_hex(secret, msgid);
     let auth = &full[..n.min(full.len())];
     format!("{VERP_PREFIX}{auth}.{msgid}@{bounce_domain}")
+}
+
+/// Recognises return addresses that Iris signed.
+#[derive(Clone)]
+pub struct VerpKey {
+    secret: String,
+    hmac_len: usize,
+}
+
+impl std::fmt::Debug for VerpKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerpKey").finish_non_exhaustive()
+    }
+}
+
+impl VerpKey {
+    #[must_use]
+    pub fn new(secret: impl Into<String>, hmac_len: usize) -> Self {
+        Self {
+            secret: secret.into(),
+            hmac_len,
+        }
+    }
+
+    /// The message a return address belongs to. `None` unless the signature is right.
+    #[must_use]
+    pub fn message_id(&self, return_path: &str) -> Option<String> {
+        verify_verp_return_path(return_path, self.secret.as_bytes(), self.hmac_len)
+    }
 }
 
 /// Verify a received VERP return-path and recover the originating message id

@@ -347,6 +347,8 @@ async fn main() -> anyhow::Result<()> {
             == iris_core::IntegrationMode::Simulated,
     };
     let services = Services {
+        messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
+        verp_key: workers::verp_key(&cfg),
         auth,
         users,
         roles,

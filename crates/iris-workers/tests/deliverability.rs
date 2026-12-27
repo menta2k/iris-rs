@@ -9,8 +9,8 @@ use base64::Engine as _;
 use iris_core::entity::{DmarcReport, FeedbackLoop, FeedbackReport, SuppressionEntry};
 use iris_core::model::{Page, Pagination};
 use iris_core::{
-    DmarcRepository, DomainError, DomainResult, FeedbackRepository, NewSuppression,
-    SuppressionRepository,
+    DmarcRepository, DomainError, DomainResult, FeedbackRepository, NewFeedbackReport,
+    NewSuppression, SuppressionRepository, VerpKey,
 };
 use iris_workers::{DmarcIngestor, FblIngestor, SettingsProvider};
 use uuid::Uuid;
@@ -48,6 +48,7 @@ impl SuppressionRepository for FakeSuppressions {
 struct FakeFeedback {
     loops: Vec<FeedbackLoop>,
     reports: Mutex<Vec<(Option<String>, bool)>>, // (rcpt, verified)
+    message_ids: Mutex<Vec<Option<String>>>,
 }
 #[async_trait]
 impl FeedbackRepository for FakeFeedback {
@@ -63,18 +64,12 @@ impl FeedbackRepository for FakeFeedback {
     async fn list_reports(&self, _: Pagination) -> DomainResult<Page<FeedbackReport>> {
         Err(DomainError::internal("x"))
     }
-    async fn record_report(
-        &self,
-        _ft: Option<&str>,
-        rcpt: Option<&str>,
-        _ua: Option<&str>,
-        verified: bool,
-        _raw: &str,
-    ) -> DomainResult<()> {
+    async fn record_report(&self, r: NewFeedbackReport) -> DomainResult<()> {
+        self.message_ids.lock().unwrap().push(r.message_id);
         self.reports
             .lock()
             .unwrap()
-            .push((rcpt.map(str::to_string), verified));
+            .push((r.original_rcpt, r.verified));
         Ok(())
     }
 }
@@ -132,6 +127,7 @@ async fn unknown_complaint_sources_follow_the_global_setting() {
         let fb = Arc::new(FakeFeedback {
             loops: vec![],
             reports: Mutex::new(vec![]),
+            message_ids: Mutex::default(),
         });
         let sup = Arc::new(FakeSuppressions::default());
         let out = FblIngestor::new(fb.clone(), sup, settings(required))
@@ -156,6 +152,7 @@ async fn fbl_suppresses_only_when_verified() {
             verified: true,
         }],
         reports: Mutex::new(vec![]),
+        message_ids: Mutex::default(),
     });
     let sup = Arc::new(FakeSuppressions::default());
     let ing = FblIngestor::new(fb.clone(), sup.clone(), settings(true));
@@ -176,6 +173,7 @@ async fn fbl_suppresses_only_when_verified() {
             verified: false,
         }],
         reports: Mutex::new(vec![]),
+        message_ids: Mutex::default(),
     });
     let sup2 = Arc::new(FakeSuppressions::default());
     let ing2 = FblIngestor::new(fb2.clone(), sup2.clone(), settings(true));
@@ -188,4 +186,30 @@ async fn fbl_suppresses_only_when_verified() {
     assert!(sup2.entries.lock().unwrap().is_empty());
     // but the report is still captured (unverified)
     assert!(!fb2.reports.lock().unwrap()[0].1);
+}
+
+/// Only a signed return address tells which message a complaint is about.
+#[tokio::test]
+async fn a_complaint_is_linked_to_its_message_by_signature() {
+    let fb = Arc::new(FakeFeedback {
+        loops: vec![],
+        reports: Mutex::default(),
+        message_ids: Mutex::default(),
+    });
+    let ingestor = FblIngestor::new(
+        fb.clone(),
+        Arc::new(FakeSuppressions::default()),
+        settings(true),
+    )
+    .with_verp_key(Some(VerpKey::new("secret", 16)));
+    let genuine = iris_core::encode_verp_return_path("m-1", b"secret", "bounce.test", 16);
+    let forged = iris_core::encode_verp_return_path("m-1", b"other", "bounce.test", 16);
+    for from in [&genuine, &forged] {
+        let raw = format!("Feedback-Type: abuse\nOriginal-Mail-From: <{from}>\n");
+        ingestor.ingest(&raw).await.unwrap();
+    }
+    assert_eq!(
+        *fb.message_ids.lock().unwrap(),
+        [Some("m-1".to_string()), None]
+    );
 }

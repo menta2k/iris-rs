@@ -11,6 +11,7 @@ pub mod inbound;
 pub mod injection;
 pub mod integrations;
 pub mod kumo_config;
+pub mod messages;
 pub mod monitoring;
 pub mod notifications;
 pub mod observe;

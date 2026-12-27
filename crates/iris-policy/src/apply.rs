@@ -253,13 +253,14 @@ impl PolicyService {
         verp
     }
 
-    fn global(&self, bounce_domain: &str) -> ResolvedGlobalSettings {
+    fn global(&self, catalog: &ConfigCatalog) -> ResolvedGlobalSettings {
         ResolvedGlobalSettings {
             log_hook_url: self.log_hook_url.clone(),
             rspamd_url: self.rspamd_url.clone(),
             suppression_redis_url: self.suppression_redis_url.clone(),
             suppression_redis_cluster: self.suppression_redis_cluster,
-            verp: self.verp(bounce_domain),
+            verp: self.verp(&catalog.bounce_domain),
+            record_message_events: catalog.record_message_events,
             cluster_throttles: self.cluster_throttles,
             pinned_pools: self.pinned_pools.clone(),
             path_tuning: self.path_tuning.clone(),
@@ -272,7 +273,7 @@ impl PolicyService {
 
     /// The snapshot, policy and revision of `catalog`.
     pub(crate) fn pending_of(&self, catalog: ConfigCatalog) -> DomainResult<Pending> {
-        let snapshot = assemble(&catalog, self.global(&catalog.bounce_domain));
+        let snapshot = assemble(&catalog, self.global(&catalog));
         let policy = render(&snapshot)?;
         let revision = Revision(publish_checksum(&snapshot, &policy.checksum));
         Ok(Pending {
@@ -286,6 +287,12 @@ impl PolicyService {
     /// The saved configuration. Everything is read at one moment (spec 011).
     pub async fn pending(&self) -> DomainResult<Pending> {
         self.pending_of(self.catalog.read().await?)
+    }
+
+    /// Whether the active configuration records receptions and failed attempts.
+    pub async fn records_message_events(&self) -> DomainResult<bool> {
+        let active = self.state.active_version().await?;
+        Ok(active.is_some_and(|a| a.snapshot["global"]["record_message_events"] == true))
     }
 
     /// What applying the saved configuration would do. Does not touch the MTA. `nodes`

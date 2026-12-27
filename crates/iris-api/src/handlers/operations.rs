@@ -106,6 +106,7 @@ fn settings_json(g: &GlobalSettings) -> Value {
             "auto_suppress_hard_bounces": "live",
             "soft_bounce_threshold": "live",
             "fbl_require_verification": "live",
+            "record_message_events": "apply",
         },
     })
 }
@@ -121,10 +122,12 @@ pub struct SettingsBody {
     pub auto_suppress_hard_bounces: bool,
     pub soft_bounce_threshold: i32,
     pub fbl_require_verification: bool,
+    /// Missing in requests of older clients, which keeps the value.
+    pub record_message_events: Option<bool>,
 }
 
 impl SettingsBody {
-    fn validated(self) -> Result<GlobalSettings, DomainError> {
+    fn validated(self, old: &GlobalSettings) -> Result<GlobalSettings, DomainError> {
         let bounce_domain = self.bounce_domain.trim().trim_end_matches('.');
         if !bounce_domain.is_empty() && !is_valid_domain(bounce_domain) {
             return Err(DomainError::validation(
@@ -147,6 +150,9 @@ impl SettingsBody {
             auto_suppress_hard_bounces: self.auto_suppress_hard_bounces,
             soft_bounce_threshold: self.soft_bounce_threshold,
             fbl_require_verification: self.fbl_require_verification,
+            record_message_events: self
+                .record_message_events
+                .unwrap_or(old.record_message_events),
         })
     }
 }
@@ -165,8 +171,8 @@ pub async fn update_global_settings(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
     let svc = s.services()?;
-    let wanted = b.validated()?;
     let old = svc.global_settings.get().await?;
+    let wanted = b.validated(&old)?;
     let new = svc.global_settings.update(wanted).await?;
     crate::audit::record(
         svc.audit.as_ref(),

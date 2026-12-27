@@ -12,6 +12,7 @@ pub mod entity;
 pub mod error;
 pub mod integration;
 pub mod logrecord;
+pub mod message_event;
 pub mod model;
 pub mod notification;
 pub mod notify;
@@ -36,7 +37,7 @@ pub use config_history::{
 };
 pub use deliverability::{
     classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,
-    parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport,
+    parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport, VerpKey,
     VERP_DEFAULT_HMAC_LEN,
 };
 pub use domain_name::is_valid_domain;
@@ -54,6 +55,10 @@ pub use integration::{
     IntegrationMode, IntegrationSetting, IntegrationSettings, IntegrationStatus,
 };
 pub use logrecord::{is_delivery, is_expiration, is_hard_bounce, parse_record};
+pub use message_event::{
+    event_key, is_final, message_created_at, EntryKind, MessageEntry, MessagePage, MessageQuery,
+    MessageRepository, MessageSummary, MessageTimeline, StorageEstimate,
+};
 pub use model::{Email, Page, Pagination};
 pub use notification::{NewNotificationChannel, NotificationChannel, NotificationRepository};
 pub use notify::{Destination, Notification, Notifier};
@@ -65,12 +70,12 @@ pub use repo::{
     EventProcessorRepository, FeedbackRepository, GlobalSettingsRepository, InboundRepository,
     IngestEffect, IngestOutcome, IngestRepository, InjectionRepository, MailRecordFilter,
     MailRecordRepository, MonitorRepository, NewAuditEntry, NewAutomationRule, NewBlueprint,
-    NewDkimDomain, NewDsn, NewInboundRoute, NewInjectionCredential, NewListener, NewMailRecord,
-    NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser, NewVmta, NewVmtaGroup,
-    NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, RoleRecord, RoleRepository,
-    RspamdRepository, SuppressionProjection, SuppressionRepository, TlsPolicyRepository,
-    UserCredentials, UserRecord, UserRepository, UserUpdate, WorkerErrorRepository,
-    SUPPRESSION_SOURCE_MANUAL,
+    NewDkimDomain, NewDsn, NewFeedbackReport, NewInboundRoute, NewInjectionCredential, NewListener,
+    NewMailRecord, NewMonitoringAccount, NewRoutingRule, NewSuppression, NewUser, NewVmta,
+    NewVmtaGroup, NewWarmupSchedule, NodeRegistryRepository, OutboundRepository, RoleRecord,
+    RoleRepository, RspamdRepository, SuppressionProjection, SuppressionRepository,
+    TlsPolicyRepository, UserCredentials, UserRecord, UserRepository, UserUpdate,
+    WorkerErrorRepository, SUPPRESSION_SOURCE_MANUAL,
 };
 pub use retention::{
     check_retention, RetentionRepository, RetentionResult, RetentionState, MAX_RETENTION_DAYS,

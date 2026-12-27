@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased: message timeline (spec 012)
+
+- **Monitoring → Message Search** finds a message by recipient, sender or id and shows
+  what happened to it. The details in Mail Logs show the same.
+- **Record message details** in Global Settings also records receptions and every failed
+  attempt. It is off by default and needs space; the page shows how much. In a cluster,
+  update all nodes before you turn it on. See
+  [kumomta-config.md](./kumomta-config.md#message-details).
+- With signed return addresses (VERP), mail logs now name the original sender instead of
+  the return address. This starts with the next Apply config, which restarts KumoMTA.
+- "Retry now" in KumoMTA no longer hides the later result of a message.
+- **The upgrade builds two indexes** on the mail log. This took about 1 minute per 10
+  million records on a desktop computer. New records wait in Redis meanwhile.
+
 ## Unreleased: configuration history (spec 011)
 
 - **Apply refuses what you have not seen.** If the configuration changed since you

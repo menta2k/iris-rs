@@ -110,4 +110,10 @@ there; tables without a policy are kept for ever.
 - Compression needs the Community edition of TimescaleDB. Without it the run reports
   an error for compression, but still deletes.
 - The audit log is kept for at least 90 days, so that nobody can remove their traces.
+- `mail_events` holds receptions and failed attempts, if
+  [message details](./kumomta-config.md#message-details) are recorded. By default they
+  are compressed after 2 days and deleted after 30.
+- Searching compressed data by address is slower. With 10 million messages and 10 million
+  events, Message Search took 2 seconds for 30 days if everything older than 2 days was
+  compressed, and 5 to 8 seconds for 90 days. Without compression it took milliseconds.
 - Keep `mail_records` for at least a week: bounces are matched with them.

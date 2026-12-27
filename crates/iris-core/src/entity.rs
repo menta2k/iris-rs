@@ -361,6 +361,8 @@ pub struct GlobalSettings {
     pub auto_suppress_hard_bounces: bool,
     pub soft_bounce_threshold: i32,
     pub fbl_require_verification: bool,
+    /// Record receptions and failed attempts too (spec 012).
+    pub record_message_events: bool,
 }
 
 impl Default for GlobalSettings {
@@ -371,6 +373,7 @@ impl Default for GlobalSettings {
             auto_suppress_hard_bounces: true,
             soft_bounce_threshold: 5,
             fbl_require_verification: true,
+            record_message_events: false,
         }
     }
 }

@@ -28,6 +28,7 @@ use iris_testkit::{base_database_url, TestDb};
 use serde_json::Value;
 use tower::ServiceExt;
 
+pub const VERP_SECRET: &str = "test-verp-secret";
 pub const SESSION_SECRET: &str = "contract-test-session-secret";
 pub const OWNER_EMAIL: &str = "owner@example.com";
 pub const OWNER_PASSWORD: &str = "correct horse battery staple"; // >= 12 chars
@@ -139,12 +140,15 @@ impl Harness {
             Duration::from_secs(3600),
         ));
         let mta: Arc<dyn iris_mta::MtaAdapter> = Arc::new(StubMta::new("/tmp/iris-test.lua", true));
-        let policy = Arc::new(PolicyService::new(
-            Arc::new(iris_db::PgConfigCatalogRepository::new(pool.clone())),
-            config_state,
-            audit.clone(),
-            mta.clone(),
-        ));
+        let policy = Arc::new(
+            PolicyService::new(
+                Arc::new(iris_db::PgConfigCatalogRepository::new(pool.clone())),
+                config_state,
+                audit.clone(),
+                mta.clone(),
+            )
+            .with_log_hook_url("http://127.0.0.1:1/log"),
+        );
 
         let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
         let classifications = Arc::new(PgClassificationRepository::new(pool.clone()));
@@ -168,6 +172,8 @@ impl Harness {
             outbound,
             policy,
             mail,
+            messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
+            verp_key: Some(iris_core::VerpKey::new(VERP_SECRET, 16)),
             ingest,
             worker_errors,
             worker_status: Arc::new(iris_db::PgWorkerStatusRepository::new(pool.clone())),
@@ -250,6 +256,16 @@ impl Harness {
         }
     }
 
+    /// A session of a user who may only do `permission`.
+    pub async fn token_with(&self, permission: &str) -> String {
+        self.exec(&format!(
+            "WITH r AS (INSERT INTO roles (name) VALUES ('only') RETURNING id)
+             INSERT INTO role_permissions SELECT id, '{permission}' FROM r"
+        ))
+        .await;
+        self.token_for_role("only").await
+    }
+
     /// Run a raw SQL statement against the test schema (seed helper).
     pub async fn exec(&self, sql: &str) {
         sqlx::query(sql)
@@ -275,6 +291,7 @@ impl Harness {
         }
     }
 
+    /// A string is sent as it is, anything else as JSON.
     pub async fn request(
         &self,
         method: &str,
@@ -286,7 +303,9 @@ impl Harness {
         if let Some(t) = bearer {
             builder = builder.header("authorization", format!("Bearer {t}"));
         }
-        let req = if let Some(b) = body {
+        let req = if let Some(Value::String(raw)) = body {
+            builder.body(Body::from(raw)).unwrap()
+        } else if let Some(b) = body {
             builder
                 .header("content-type", "application/json")
                 .body(Body::from(serde_json::to_vec(&b).unwrap()))

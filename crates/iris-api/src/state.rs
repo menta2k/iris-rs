@@ -7,10 +7,10 @@ use iris_core::{
     AuditRepository, BounceRuleRepository, CertificateRepository, ClassificationRepository,
     DashboardRepository, DkimRepository, DmarcRepository, DomainError, EventProcessorRepository,
     FeedbackRepository, GlobalSettingsRepository, InboundRepository, IngestRepository,
-    InjectionRepository, IntegrationSettings, MailRecordRepository, MonitorRepository,
-    MonitoringRepository, NotificationRepository, Notifier, OutboundRepository,
+    InjectionRepository, IntegrationSettings, MailRecordRepository, MessageRepository,
+    MonitorRepository, MonitoringRepository, NotificationRepository, Notifier, OutboundRepository,
     RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,
-    TlsPolicyRepository, UserRepository, WorkerErrorRepository, WorkerStatusRepository,
+    TlsPolicyRepository, UserRepository, VerpKey, WorkerErrorRepository, WorkerStatusRepository,
 };
 use iris_policy::PolicyService;
 use tokio::sync::broadcast;
@@ -26,6 +26,9 @@ pub struct Services {
     pub outbound: Arc<dyn OutboundRepository>,
     pub policy: Arc<PolicyService>,
     pub mail: Arc<dyn MailRecordRepository>,
+    pub messages: Arc<dyn MessageRepository>,
+    /// Finds the message that a complaint is about. `None` without signed addresses.
+    pub verp_key: Option<VerpKey>,
     /// Stores an event together with the suppression it causes (spec 009).
     pub ingest: Arc<dyn IngestRepository>,
     pub worker_errors: Arc<dyn WorkerErrorRepository>,

@@ -74,6 +74,23 @@ pub fn spawn_log_stream(
     )));
 }
 
+/// Operator-set (spec 004 FR-008), the same value kumod signs with. It is never stored
+/// in the configuration nor rendered into the policy.
+fn verp_secret() -> Option<String> {
+    std::env::var("IRIS_VERP_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+/// Recognises return addresses that Iris signed, if that is configured.
+pub fn verp_key(cfg: &Config) -> Option<iris_core::VerpKey> {
+    let secret = cfg.verp.enabled.then(verp_secret).flatten()?;
+    Some(iris_core::VerpKey::new(
+        secret,
+        usize::from(cfg.verp.hmac_len),
+    ))
+}
+
 /// Ingest bounce messages (spec 004 US1). They suppress only with a return address
 /// signed with `IRIS_VERP_SECRET`, and only the recipient of the signed message;
 /// anything else could be forged, and is just recorded.
@@ -84,13 +101,8 @@ pub fn spawn_dsn(
     settings: Arc<SettingsProvider>,
 ) {
     let mut ingestor = DsnIngestor::new(repo, settings);
-    // Operator-set (FR-008), the same value kumod signs with. It is never stored
-    // in the configuration nor rendered into the policy.
-    let verp_secret = std::env::var("IRIS_VERP_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty());
     if cfg.verp.enabled {
-        match verp_secret {
+        match verp_secret() {
             Some(secret) => {
                 ingestor = ingestor.with_verp_secret(secret, usize::from(cfg.verp.hmac_len));
             }

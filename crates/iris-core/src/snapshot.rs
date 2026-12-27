@@ -70,6 +70,10 @@ pub struct ResolvedGlobalSettings {
     /// a streamed result row. Only engages for scanning-on routes; default is inert.
     #[serde(default)]
     pub scan_enrichment: ScanEnrichment,
+    /// Spec 012: also ship receptions and failed attempts. Left out of the JSON when
+    /// off, so that the revision of existing configurations stays the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_message_events: bool,
 }
 
 /// Rspamd scan-enrichment settings (spec 004 US5). `add_headers` controls whether

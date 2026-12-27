@@ -12,12 +12,17 @@ local kumo = require 'kumo'
 local log_hooks = require 'policy-extras.log_hooks'
 log_hooks:new {
   name = 'iris',
+{%- if global.verp.enabled and global.suppression_redis_url %}
+  log_parameters = { meta = { 'iris_sender' } },
+{%- endif %}
   filter = function(msg, hook_name)
+{%- if not global.record_message_events %}
     local r = msg:get_meta 'log_record'
     local t = r and r.type or ''
     if t == 'Reception' or t == 'TransientFailure' then
       return true -- drop (filtered out)
     end
+{%- endif %}
     return false
   end,
   constructor = function(domain, tenant, campaign)
@@ -41,12 +46,17 @@ log_hooks:new {
 local log_hooks = require 'policy-extras.log_hooks'
 log_hooks:new {
   name = 'iris',
+{%- if global.verp.enabled and global.suppression_redis_url %}
+  log_parameters = { meta = { 'iris_sender' } },
+{%- endif %}
   filter = function(msg, hook_name)
+{%- if not global.record_message_events %}
     local r = msg:get_meta 'log_record'
     local t = r and r.type or ''
     if t == 'Reception' or t == 'TransientFailure' then
       return true -- drop (filtered out)
     end
+{%- endif %}
     return false
   end,
   constructor = function(domain, tenant, campaign)
@@ -98,6 +108,9 @@ kumo.on('init', function()
   -- rate limits with shared Redis so a limit set once caps aggregate send across
   -- all nodes, not N× independently. Reuses the iris redis seed.
   kumo.configure_redis_throttles { node = {{ global.suppression_redis_url | lua_str }}{% if global.suppression_redis_cluster %}, cluster = true{% endif %} }
+{%- endif %}
+{%- if global.verp.enabled and global.suppression_redis_url %}
+  --[[ The log hook reads its parameters only at start: log records carry iris_sender. ]]
 {%- endif %}
 {%- if global.shaping.enabled and global.shaping.tsa_url %}
   iris_shaper:setup_publish()
@@ -272,6 +285,9 @@ local function iris_verp_rewrite(msg)
   if not mid or tostring(mid) == '' then return end
   mid = tostring(mid)
   local mac = kumo.digest.hmac_sha256({ key_data = IRIS_VERP_SECRET }, mid)
+  -- Log records name the sender as it was, not the return-path.
+  local from = msg:sender()
+  msg:set_meta('iris_sender', from and from.email or '')
   msg:set_sender(string.format('b+%s.%s@%s', string.sub(tostring(mac), 1, IRIS_VERP_HMAC_LEN), mid, iris_bounce_domain(msg)))
 end
 -- Relay authorization (single get_listener_domain handler — only one may register):

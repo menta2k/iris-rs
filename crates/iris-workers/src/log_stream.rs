@@ -10,8 +10,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use iris_core::entity::GlobalSettings;
 use iris_core::{
-    bounce_fault, is_delivery, is_expiration, is_hard_bounce, parse_record, BounceFault,
-    DomainError, DomainResult, IngestEffect, IngestOutcome, IngestRepository, NewMailRecord,
+    bounce_fault, event_key, is_delivery, is_expiration, is_final, is_hard_bounce, parse_record,
+    BounceFault, DomainError, DomainResult, IngestEffect, IngestOutcome, IngestRepository,
+    NewMailRecord,
 };
 use iris_redis::StreamMessage;
 use serde_json::Value;
@@ -65,6 +66,14 @@ impl LogIngestor {
     /// propagates storage errors.
     pub async fn ingest(&self, value: &Value) -> DomainResult<IngestOutcome> {
         let rec = parse_record(value)?;
+        if !is_final(&rec.kind) {
+            // Stored as the result, it would hide the real one (spec 012 FR-004).
+            let inserted = self.repo.ingest_event(rec, &event_key(value)).await?;
+            return Ok(IngestOutcome {
+                inserted,
+                suppressed: false,
+            });
+        }
         let effect = effect_of(&rec, &*self.settings.current().await?);
         let event = serde_json::json!({
             "topic": "mail",

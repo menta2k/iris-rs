@@ -374,7 +374,8 @@ pub async fn ingest_feedback_report(
         svc.feedback.clone(),
         svc.suppressions.clone(),
         live_settings(svc),
-    );
+    )
+    .with_verp_key(svc.verp_key.clone());
     let outcome = ingestor.ingest(&body).await?;
     Ok(Json(json!({
         "original_rcpt": outcome.original_rcpt,

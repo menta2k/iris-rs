@@ -11,6 +11,7 @@ mod inbound;
 mod ingest;
 mod injection;
 mod mail;
+mod messages;
 mod monitoring;
 mod notifications;
 mod operations;
@@ -36,6 +37,7 @@ pub use inbound::{PgInboundRepository, PgRspamdRepository};
 pub use ingest::PgIngestRepository;
 pub use injection::PgInjectionRepository;
 pub use mail::PgMailRepository;
+pub use messages::PgMessageRepository;
 pub use monitoring::PgMonitoringRepository;
 pub use notifications::PgNotificationRepository;
 pub use operations::{

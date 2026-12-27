@@ -18,10 +18,11 @@ pub use repo::{
     PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository, PgDkimRepository,
     PgDmarcRepository, PgEventProcessorRepository, PgFeedbackRepository,
     PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
-    PgMailRepository, PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
-    PgNotificationRepository, PgOutboundRepository, PgRetentionRepository, PgRoleRepository,
-    PgRspamdRepository, PgSuppressionRepository, PgSuppressionSync, PgTlsPolicyRepository,
-    PgUserRepository, PgWorkerErrorRepository, PgWorkerStatusRepository,
+    PgMailRepository, PgMessageRepository, PgMonitorRepository, PgMonitoringRepository,
+    PgNodeRegistryRepository, PgNotificationRepository, PgOutboundRepository,
+    PgRetentionRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
+    PgSuppressionSync, PgTlsPolicyRepository, PgUserRepository, PgWorkerErrorRepository,
+    PgWorkerStatusRepository,
 };
 
 /// The embedded SQL migrations (applied on startup when configured).

@@ -16,6 +16,7 @@ fn catalog() -> ConfigCatalog {
     let mut submission = listener("submission", Some("n1"));
     submission.require_auth = true;
     ConfigCatalog {
+        record_message_events: false,
         listeners: vec![submission],
         vmta_groups: vec![group("pool", &[&a])],
         vmtas: vec![a],
