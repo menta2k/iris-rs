@@ -12,12 +12,15 @@ import {
 } from '../../services/outbound'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
+import ConfigDiff from '../../components/ConfigDiff.vue'
 
 const auth = useAuthStore()
 const preview = ref<KumoPreview | null>(null)
 const status = ref<KumoStatus | null>(null)
 const lastApply = ref<ApplyReply | null>(null)
 const error = ref('')
+const note = ref('')
+const refused = ref(false)
 const busy = ref(false)
 const svcBusy = ref<'' | 'reload' | 'restart'>('')
 const svcNote = ref('')
@@ -38,13 +41,22 @@ async function refresh(): Promise<void> {
 }
 
 async function apply(): Promise<void> {
+  if (!preview.value) return
   error.value = ''
+  refused.value = false
+  lastApply.value = null
   busy.value = true
   try {
-    lastApply.value = await applyConfig()
+    lastApply.value = await applyConfig(preview.value.revision, note.value.trim())
+    note.value = ''
     await refresh()
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    if (e instanceof ApiError && e.code === 'REVISION_CHANGED') {
+      await refresh()
+      refused.value = true
+    } else {
+      error.value = messageOf(e)
+    }
   } finally {
     busy.value = false
   }
@@ -54,6 +66,15 @@ function controlNote(result: ServiceControlResult): string {
   const what = result.action === 'reload' ? 'Reloaded' : 'Restarted'
   const how = result.simulated ? `Simulated: nothing was really ${what.toLowerCase()} on` : `${what} on`
   return `${how} ${result.node_id}. ${result.summary}`
+}
+
+function appliedNote(reply: ApplyReply): string {
+  const how =
+    reply.status === 'published'
+      ? 'Published. Every node installs it within a few seconds.'
+      : `Applied (${reply.restarted ? 'restarted' : 'reloaded'}).`
+  const version = reply.version_created ? ` Saved as v${reply.version}.` : ''
+  return how + version + (reply.manual_restart_required ? ' Manual restart required.' : '')
 }
 
 async function controlService(action: 'reload' | 'restart'): Promise<void> {
@@ -78,6 +99,11 @@ onMounted(refresh)
   <section>
     <h2>KumoMTA Config</h2>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+    <p v-if="refused" class="error" role="alert">
+      The configuration changed since you opened this page, so nothing was applied. The changes below
+      are up to date now. Review them and apply again.
+    </p>
 
     <div v-if="status?.drift" class="banner banner-warn">
       <span>⚠️</span>
@@ -119,6 +145,33 @@ onMounted(refresh)
         <li v-for="(issue, i) in preview.lint_issues" :key="i">{{ issue }}</li>
       </ul>
 
+      <div v-if="preview.active_version !== null">
+        <h3>Changes since v{{ preview.active_version }}</h3>
+        <ConfigDiff
+          :changes="preview.changes"
+          :notes="
+            status?.drift && !preview.changes.length
+              ? ['No entry differs, only the policy that Iris generates.']
+              : []
+          "
+        />
+      </div>
+      <div v-if="preview.nodes?.length">
+        <h3>Nodes</h3>
+        <ul class="nodes">
+          <li v-for="n in preview.nodes" :key="n.node_id">
+            {{ n.node_id }}
+            <span :class="['badge', n.changed ? 'badge-warn' : 'badge-ok']">
+              {{ n.restart_required ? 'Restart' : n.changed ? 'Reload' : 'No change' }}
+            </span>
+          </li>
+        </ul>
+      </div>
+
+      <label v-if="auth.can('vmta:write')" class="note">
+        Note (optional)
+        <input v-model="note" type="text" maxlength="500" placeholder="Why this change is made" />
+      </label>
       <div class="apply-row">
         <button
           v-if="auth.can('vmta:write')"
@@ -128,10 +181,8 @@ onMounted(refresh)
         >
           {{ busy ? 'Applying…' : 'Apply configuration' }}
         </button>
-        <span v-if="lastApply" class="ok">
-          Applied ({{ lastApply.restarted ? 'restarted' : 'reloaded' }}).
-          <template v-if="lastApply.manual_restart_required">Manual restart required.</template>
-        </span>
+        <router-link to="/operations/config-history">History</router-link>
+        <span v-if="lastApply" class="ok" role="status">{{ appliedNote(lastApply) }}</span>
       </div>
 
       <h3>Generated policy</h3>
@@ -156,6 +207,24 @@ onMounted(refresh)
   margin: 0;
   padding-left: 1.1rem;
   color: var(--color-danger);
+  font-size: 0.875rem;
+}
+.preview h3 {
+  margin: 0 0 0.6rem;
+}
+.nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+.note {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 32rem;
   font-size: 0.875rem;
 }
 .apply-row {

@@ -18,12 +18,19 @@ export interface ApiErrorBody {
 export class ApiError extends Error {
   readonly code: string
   readonly status: number
+  readonly details: Record<string, unknown>
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: Record<string, unknown> = {},
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.details = details
   }
 }
 
@@ -73,7 +80,7 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
     const err = payload as Partial<ApiErrorBody> | null
     const code = err?.error?.code ?? 'UNKNOWN'
     const message = err?.error?.message ?? `request failed (${response.status})`
-    throw new ApiError(response.status, code, message)
+    throw new ApiError(response.status, code, message, err?.error?.details)
   }
 
   return payload as T

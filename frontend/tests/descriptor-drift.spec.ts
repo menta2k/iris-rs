@@ -47,6 +47,8 @@ const BODY_TO_RESOURCE: Record<string, string> = {
  * a maintainer to decide where its fields surface in the UI.
  */
 const NON_DESCRIPTOR_BODIES = new Set<string>([
+  'ApplyBody', // KumoConfig.vue
+  'RestoreBody', // ConfigHistory.vue
   // Auth / session flows (pages/auth, pages/security/Mfa.vue)
   'LoginBody',
   'MfaVerifyBody',

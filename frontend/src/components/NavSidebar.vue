@@ -61,6 +61,7 @@ const allGroups: NavGroup[] = [
       { label: 'Delivery Blueprints', to: '/outbound/blueprints', permission: 'vmta:read' },
       { label: 'Shaping Automation', to: '/outbound/automation', permission: 'vmta:read' },
       { label: 'KumoMTA Config', to: '/operations/kumo-config', permission: 'vmta:read' },
+      { label: 'Config History', to: '/operations/config-history', permission: 'vmta:read' },
     ],
   },
   {

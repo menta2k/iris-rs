@@ -1,5 +1,6 @@
 // US2 outbound config + kumo-config API calls.
 
+import type { Difference, NodeEffect } from './configHistory'
 import { apiFetch } from './http'
 
 export interface ListReply<T> {
@@ -47,6 +48,14 @@ export interface KumoPreview {
   init_checksum: string
   lint_issues: string[]
   valid: boolean
+  /** Identifies what is shown here; Apply refuses anything else. */
+  revision: string
+  active_version: number | null
+  /** Compared with the active version. */
+  changes: Difference[]
+  restart_required: boolean
+  /** Only in a cluster. */
+  nodes?: NodeEffect[]
 }
 
 export interface KumoStatus {
@@ -58,12 +67,13 @@ export interface KumoStatus {
 }
 
 export interface ApplyReply {
-  request_id: string
-  status: string
-  applied_path: string
-  restarted: boolean
-  manual_restart_required: boolean
+  /** `published` in a cluster, where every node then installs its own policy. */
+  status: 'applied' | 'published'
+  restarted?: boolean
+  manual_restart_required?: boolean
   summary: string
+  version: number
+  version_created: boolean
 }
 
 export async function previewConfig(): Promise<KumoPreview> {
@@ -74,8 +84,9 @@ export async function configStatus(): Promise<{ data: KumoStatus }> {
   return apiFetch<{ data: KumoStatus }>('/kumo-config/status')
 }
 
-export async function applyConfig(): Promise<ApplyReply> {
-  return apiFetch<ApplyReply>('/kumo-config/apply', { method: 'POST' })
+export async function applyConfig(expectedRevision: string, note: string): Promise<ApplyReply> {
+  const body = { expected_revision: expectedRevision, note }
+  return apiFetch<ApplyReply>('/kumo-config/apply', { method: 'POST', body })
 }
 
 export interface ServiceControlResult {
