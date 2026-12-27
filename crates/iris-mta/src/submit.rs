@@ -16,8 +16,8 @@ use lettre::transport::smtp::commands::{Data, Mail, Rcpt, Rset};
 use lettre::transport::smtp::extension::{ClientId, Extension, MailBodyParameter, MailParameter};
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::Address;
-use tokio::sync::Semaphore;
-use tokio::time::{timeout, Instant};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::time::{timeout, timeout_at, Instant};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// For a whole message, including waiting for a free connection.
@@ -221,6 +221,67 @@ struct Idle {
     since: Instant,
 }
 
+/// What one transaction achieved.
+struct Sent {
+    accepted: usize,
+    rejected: Vec<Rejection>,
+    /// The message was permanently refused for these recipients together.
+    refused: Vec<Address>,
+}
+
+/// A message that is being handed over.
+struct Delivery<'a> {
+    key: PoolKey,
+    connection: AsyncSmtpConnection,
+    _permit: SemaphorePermit<'a>,
+    receipt: Receipt,
+    /// Groups of recipients to offer the message for again.
+    retry: Vec<Vec<Address>>,
+}
+
+impl<'a> Delivery<'a> {
+    fn new(
+        key: PoolKey,
+        connection: AsyncSmtpConnection,
+        permit: SemaphorePermit<'a>,
+        sent: Sent,
+    ) -> Self {
+        let mut delivery = Self {
+            key,
+            connection,
+            _permit: permit,
+            receipt: Receipt::default(),
+            retry: Vec::new(),
+        };
+        delivery.add(sent);
+        delivery
+    }
+
+    /// KumoMTA refuses a message for everybody if one recipient is suppressed, so
+    /// halve the group until it is clear who that is.
+    fn add(&mut self, sent: Sent) {
+        self.receipt.accepted += sent.accepted;
+        self.receipt.rejected.extend(sent.rejected);
+        if let (first, second @ [_, ..]) = sent.refused.split_at(sent.refused.len() / 2) {
+            self.retry.extend([second.to_vec(), first.to_vec()]);
+        }
+    }
+
+    /// Some recipients may already have the message, so repeating all of it is wrong.
+    fn interrupted(mut self, group: Vec<Address>, error: DomainError) -> DomainResult<Receipt> {
+        if self.receipt.accepted == 0 {
+            return Err(error);
+        }
+        let rest = std::iter::once(group).chain(self.retry).flatten();
+        self.receipt.rejected.extend(rest.map(|a| Rejection {
+            address: a.to_string(),
+            reason: error.message.clone(),
+            permanent: false,
+        }));
+        Ok(self.receipt)
+    }
+}
+
 /// Submits over pooled SMTP connections.
 pub struct SmtpSubmitter {
     destination: Destination,
@@ -241,9 +302,27 @@ impl std::fmt::Debug for SmtpSubmitter {
 impl Submitter for SmtpSubmitter {
     async fn submit(&self, submission: &Submission) -> DomainResult<Receipt> {
         let envelope = Envelope::new(submission)?;
-        timeout(SUBMIT_TIMEOUT, self.deliver(submission, &envelope))
+        let deadline = Instant::now() + SUBMIT_TIMEOUT;
+        let started = timeout_at(deadline, self.start(submission, &envelope));
+        let mut delivery = started
             .await
-            .unwrap_or_else(|_| Err(unavailable("no answer in time")))
+            .unwrap_or_else(|_| Err(unavailable("no answer in time")))?;
+        while let Some(group) = delivery.retry.pop() {
+            let next = transaction(&mut delivery.connection, &envelope, &group);
+            match timeout_at(deadline, next).await {
+                Ok(Ok(sent)) => delivery.add(sent),
+                // The connection is not used again.
+                failed => {
+                    let reason = match failed {
+                        Ok(Err(Failure::Unused(e) | Failure::Lost(e))) => unavailable(e),
+                        _ => unavailable("no answer in time"),
+                    };
+                    return delivery.interrupted(group, reason);
+                }
+            }
+        }
+        self.keep(delivery.key, delivery.connection);
+        Ok(delivery.receipt)
     }
 }
 
@@ -258,9 +337,10 @@ impl SmtpSubmitter {
         }
     }
 
-    async fn deliver(&self, s: &Submission, envelope: &Envelope) -> DomainResult<Receipt> {
+    /// Offer the message for all recipients.
+    async fn start(&self, s: &Submission, envelope: &Envelope) -> DomainResult<Delivery<'_>> {
         let target = self.target().await?;
-        let _permit = self
+        let permit = self
             .permits
             .acquire()
             .await
@@ -272,22 +352,17 @@ impl SmtpSubmitter {
             credentials: credentials.cloned(),
         };
 
+        let all = &envelope.recipients;
         while let Some(mut connection) = self.take_idle(&key) {
-            match transaction(&mut connection, envelope).await {
-                Ok(receipt) => {
-                    self.keep(key, connection);
-                    return Ok(receipt);
-                }
+            match transaction(&mut connection, envelope, all).await {
+                Ok(sent) => return Ok(Delivery::new(key, connection, permit, sent)),
                 Err(Failure::Unused(_)) => {}
                 Err(Failure::Lost(e)) => return Err(unavailable(e)),
             }
         }
         let mut connection = connect(&target, credentials).await?;
-        match transaction(&mut connection, envelope).await {
-            Ok(receipt) => {
-                self.keep(key, connection);
-                Ok(receipt)
-            }
+        match transaction(&mut connection, envelope, all).await {
+            Ok(sent) => Ok(Delivery::new(key, connection, permit, sent)),
             Err(Failure::Unused(e) | Failure::Lost(e)) => Err(unavailable(e)),
         }
     }
@@ -403,20 +478,22 @@ fn refusal(e: SmtpError) -> Result<(String, bool), SmtpError> {
     }
 }
 
+fn reject(addresses: &[Address], (reason, permanent): &(String, bool)) -> Vec<Rejection> {
+    addresses
+        .iter()
+        .map(|a| Rejection {
+            address: a.to_string(),
+            reason: reason.clone(),
+            permanent: *permanent,
+        })
+        .collect()
+}
+
 async fn transaction(
     connection: &mut AsyncSmtpConnection,
     envelope: &Envelope,
-) -> Result<Receipt, Failure> {
-    let all_rejected = |addresses: Vec<&Address>, (reason, permanent): (String, bool)| {
-        addresses
-            .into_iter()
-            .map(|a| Rejection {
-                address: a.to_string(),
-                reason: reason.clone(),
-                permanent,
-            })
-            .collect::<Vec<_>>()
-    };
+    recipients: &[Address],
+) -> Result<Sent, Failure> {
     let eight_bit = connection
         .server_info()
         .supports_feature(Extension::EightBitMime)
@@ -426,48 +503,48 @@ async fn transaction(
     } else {
         vec![]
     };
+    let mut sent = Sent {
+        accepted: 0,
+        rejected: vec![],
+        refused: vec![],
+    };
     let mail = Mail::new(Some(envelope.sender.clone()), parameters);
     if let Err(e) = connection.command(mail).await {
-        let refused = refusal(e).map_err(Failure::Unused)?;
-        return Ok(Receipt {
-            rejected: all_rejected(envelope.recipients.iter().collect(), refused),
-            ..Receipt::default()
-        });
+        sent.rejected = reject(recipients, &refusal(e).map_err(Failure::Unused)?);
+        return Ok(sent);
     }
 
     let mut accepted = Vec::new();
-    let mut rejected = Vec::new();
-    for recipient in &envelope.recipients {
-        match connection
-            .command(Rcpt::new(recipient.clone(), vec![]))
-            .await
-        {
-            Ok(_) => accepted.push(recipient),
+    for recipient in recipients {
+        let rcpt = Rcpt::new(recipient.clone(), vec![]);
+        match connection.command(rcpt).await {
+            Ok(_) => accepted.push(recipient.clone()),
             Err(e) => {
                 let refused = refusal(e).map_err(Failure::Lost)?;
-                rejected.extend(all_rejected(vec![recipient], refused));
+                sent.rejected
+                    .extend(reject(std::slice::from_ref(recipient), &refused));
             }
         }
     }
     if accepted.is_empty() {
         connection.command(Rset).await.map_err(Failure::Lost)?;
-        return Ok(Receipt {
-            rejected,
-            ..Receipt::default()
-        });
+        return Ok(sent);
     }
 
-    let sent = match connection.command(Data).await {
+    let stored = match connection.command(Data).await {
         Ok(_) => connection.message(envelope.message.as_bytes()).await,
         Err(e) => Err(e),
     };
-    if let Err(e) = sent {
-        let refused = refusal(e).map_err(Failure::Lost)?;
-        rejected.extend(all_rejected(std::mem::take(&mut accepted), refused));
+    match stored {
+        Ok(_) => sent.accepted = accepted.len(),
+        Err(e) => {
+            let refused = refusal(e).map_err(Failure::Lost)?;
+            if refused.1 && accepted.len() > 1 {
+                sent.refused = accepted;
+            } else {
+                sent.rejected.extend(reject(&accepted, &refused));
+            }
+        }
     }
-    Ok(Receipt {
-        accepted: accepted.len(),
-        rejected,
-        simulated: false,
-    })
+    Ok(sent)
 }

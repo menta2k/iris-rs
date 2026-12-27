@@ -38,7 +38,7 @@ description: "Task list for 010-live-integrations"
 - [X] T014 [P] [US1] Implement blocklist lookups in `crates/iris-api/src/handlers/rbl.rs` (FR-004)
 - [X] T015 [US1] Make the event processor test in `crates/iris-api/src/handlers/operations.rs` return 409 "not connected" and label the page in `frontend/src/pages/outbound/resources.ts` (FR-007)
 - [X] T016 [US1] Show real results and the node name in `frontend/src/pages/operations/{KumoConfig,Operations}.vue`, with tests
-- [ ] T017 [US1] Add scenario `inject-delivers` to `tests/e2e-behavior`: DKIM signed, routed, suppressed recipient rejected, allowed-sender list enforced
+- [X] T017 [US1] Add scenario `inject-delivers` to `tests/e2e-behavior`: DKIM signed, routed, suppressed recipient rejected, allowed-sender list enforced
 
 **Checkpoint**: MVP. Release on its own; it stops silent mail loss.
 

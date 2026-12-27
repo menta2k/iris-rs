@@ -77,10 +77,12 @@ impl Server {
                             return None;
                         }
                     }
-                    if recipients.contains("lost@") {
+                    let content = recipients.contains("content@");
+                    let later = recipients.contains("lost-later@");
+                    if recipients.contains("lost@") || later && !content {
                         return None;
                     }
-                    if recipients.contains("content@") {
+                    if content {
                         "554 5.7.1 content refused"
                     } else if recipients.contains("full@") {
                         "452 4.3.1 spool full"
@@ -150,6 +152,43 @@ async fn each_rejected_recipient_is_named() {
             ("busy@x.com", "451 4.3.0 try later", false),
         ]
     );
+}
+
+/// KumoMTA refuses the whole message if one recipient is suppressed.
+#[tokio::test]
+async fn a_refusal_of_the_message_is_narrowed_down_to_its_recipients() {
+    let (server, submitter) = setup().await;
+    let receipt = submitter
+        .submit(&mail(&["a@x.com", "content@x.com", "b@x.com", "c@x.com"]))
+        .await
+        .unwrap();
+    assert_eq!(receipt.accepted, 3);
+    assert_eq!(receipt.rejected.len(), 1);
+    assert_eq!(receipt.rejected[0].address, "content@x.com");
+    assert_eq!(server.connections.load(SeqCst), 1);
+
+    let receipt = submitter
+        .submit(&mail(&["full@x.com", "a@x.com"]))
+        .await
+        .unwrap();
+    assert_eq!(receipt.rejected.len(), 2, "temporary: not tried again");
+}
+
+#[tokio::test]
+async fn an_interruption_after_some_were_accepted_is_reported_for_the_rest() {
+    let (_, submitter) = setup().await;
+    let receipt = submitter
+        .submit(&mail(&[
+            "a@x.com",
+            "b@x.com",
+            "content@x.com",
+            "lost-later@x.com",
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(receipt.accepted, 2);
+    assert_eq!(receipt.rejected.len(), 2);
+    assert!(receipt.rejected.iter().any(|r| !r.permanent));
 }
 
 #[tokio::test]
