@@ -117,12 +117,12 @@ pub struct KumoConfig {
     /// When set, `iris doctor` probes its reachability; empty ⇒ not integrated.
     pub tsa_url: String,
     /// HTTP endpoint the generated kumod policy ships log records to (the log
-    /// hook). Empty disables the hook. Logs reach iris's ingest pipeline here.
+    /// hook). Empty: they go to the Redis stream.
     pub log_hook_url: String,
     /// Mail-event log transport (spec 004 US3): `"http"` (default) uses the HTTP
     /// log hook above; `"redis_stream"` makes the policy XADD records straight to
     /// the shared stream (reusing the iris redis seed), lower-overhead for mass
-    /// mailing. Any other value is treated as `"http"`.
+    /// mailing. `"off"` sends none. Any other value is treated as `"http"`.
     pub log_transport: String,
     /// Stream name for `log_transport = "redis_stream"` (the `log-stream` worker
     /// consumes `iris.mail.events`).
@@ -397,15 +397,12 @@ impl Default for KumoConfig {
     }
 }
 impl KumoConfig {
-    /// Resolve the configured log transport (spec 004 US3). Anything other than
-    /// `"redis_stream"` (case-insensitive) is the default HTTP hook.
+    /// Where `KumoMTA` sends its log records. Without `log_hook_url` there is no place
+    /// to post them to, so they go to the Redis stream, unless they are `"off"`.
     #[must_use]
     pub fn resolve_log_transport(&self) -> iris_core::LogTransport {
-        if self
-            .log_transport
-            .trim()
-            .eq_ignore_ascii_case("redis_stream")
-        {
+        let is = |name| self.log_transport.trim().eq_ignore_ascii_case(name);
+        if is("redis_stream") || (self.log_hook_url.is_empty() && !is("off")) {
             let stream = if self.log_stream_name.trim().is_empty() {
                 "iris.mail.events".to_string()
             } else {
@@ -414,6 +411,16 @@ impl KumoConfig {
             iris_core::LogTransport::RedisStream { stream }
         } else {
             iris_core::LogTransport::Http
+        }
+    }
+
+    /// The address for log records, if they are posted.
+    #[must_use]
+    pub fn log_hook(&self) -> &str {
+        if self.log_transport.trim().eq_ignore_ascii_case("off") {
+            ""
+        } else {
+            &self.log_hook_url
         }
     }
 }

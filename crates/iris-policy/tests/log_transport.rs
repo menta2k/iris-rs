@@ -114,3 +114,17 @@ fn message_events_are_shipped_only_when_recorded() {
     let json = serde_json::to_string(&ResolvedGlobalSettings::default()).unwrap();
     assert!(!json.contains("record_message_events"), "changes revisions");
 }
+
+/// KumoMTA sets up log hooks at start only, so a reload is not enough.
+#[test]
+fn turning_logging_on_restarts_kumomta() {
+    let mut snap = ConfigSnapshot::default();
+    snap.global.suppression_redis_url = "redis://r:6379/0".into();
+    let off = render(&snap).unwrap();
+    snap.global.log_transport = LogTransport::RedisStream {
+        stream: "iris.mail.events".into(),
+    };
+    let on = render(&snap).unwrap();
+    assert!(on.is_valid(), "{:?}", on.lint_issues);
+    assert_ne!(on.init_checksum, off.init_checksum);
+}

@@ -40,7 +40,8 @@ kumomta:
   proxy_url: ""              # kumo-proxy egress proxy
   tsa_url: ""                # KumoMTA traffic-shaping-automation (tsa-daemon)
   # Mail-event log transport (spec 004 US3): "http" (default) posts each record to
-  # log_hook_url; "redis_stream" XADDs records straight to the shared stream
+  # log_hook_url; without that address, or with "redis_stream", KumoMTA adds them
+  # straight to the shared stream; "off" = no Mail Logs. The stream
   # (reuses data.redis), lower overhead for mass mailing. Same consumer either way.
   log_transport: "http"
   log_stream_name: "iris.mail.events"

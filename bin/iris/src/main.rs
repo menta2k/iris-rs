@@ -168,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
         audit.clone(),
         mta.clone(),
     )
-    .with_log_hook_url(cfg.kumomta.log_hook_url.clone())
+    .with_log_hook_url(cfg.kumomta.log_hook())
     .with_rspamd_url(if cfg.rspamd.stub {
         String::new()
     } else {

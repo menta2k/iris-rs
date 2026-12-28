@@ -1,6 +1,15 @@
 # Release notes
 
-## Unreleased: routing rules to a single VMTA
+## v0.7.2: DKIM by sender, Mail Logs, routing rules to a single VMTA
+
+- **Mail is signed only with the DKIM key of its From domain**, or of the nearest parent
+  domain that has one. Before, every message got a signature of every domain. Mail from a
+  domain without a key is not signed.
+- **Mail Logs are filled without extra settings.** Without `kumomta.log_hook_url`, KumoMTA
+  writes its results to the Redis stream that Iris reads; before, they went nowhere.
+  `kumomta.log_transport: "off"` turns this off. **The next Apply restarts KumoMTA once.**
+- With traffic shaping automation, a VMTA is announced with its EHLO domain and no longer with
+  the name of the machine.
 
 - **A routing rule can send through a single VMTA**, not only through a VMTA group. The form
   offers both to choose from; before, it was a text field.

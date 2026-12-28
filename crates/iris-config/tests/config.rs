@@ -308,3 +308,26 @@ fn verp_resolve_lowercases_domains() {
     assert_eq!(r.domain_map[0].from_domain, "cars.bg");
     assert_eq!(r.domain_map[0].bounce_domain, "b.cars.bg");
 }
+
+/// Installations without these settings once had empty Mail Logs.
+#[test]
+fn mail_is_logged_unless_it_is_turned_off() {
+    let with = |transport: &str, url: &str| {
+        let kumomta = iris_config::KumoConfig {
+            log_transport: transport.into(),
+            log_hook_url: url.into(),
+            ..Default::default()
+        };
+        let redis = matches!(
+            kumomta.resolve_log_transport(),
+            iris_core::LogTransport::RedisStream { .. }
+        );
+        (redis, kumomta.log_hook().to_string())
+    };
+    let url = "http://iris/log";
+    assert_eq!(with("http", ""), (true, String::new()));
+    assert_eq!(with("http", url), (false, url.into()));
+    assert!(with("redis_stream", url).0);
+    assert_eq!(with("off", ""), (false, String::new()));
+    assert_eq!(with("off", url), (false, String::new()));
+}
