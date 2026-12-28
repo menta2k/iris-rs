@@ -9,6 +9,7 @@ pub mod caching;
 pub mod envelope;
 pub mod error;
 pub mod handlers;
+mod key_audit;
 pub mod pagination;
 pub mod routes;
 pub mod state;
@@ -29,6 +30,7 @@ pub use caching::CachingInjectionRepository;
 pub use envelope::Envelope;
 pub use error::ApiError;
 pub use iris_selftest::blocklist::{AddressLookup, Blocklists, SystemDns};
+pub use key_audit::{KeyAudit, KeyRef};
 pub use state::{AppState, Services};
 
 /// Build the application router. Domain route groups are layered on per story.
@@ -47,6 +49,19 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/users",
             get(handlers::users::list_users).post(handlers::users::create_user),
+        )
+        .route(
+            "/auth/api-keys",
+            get(handlers::api_keys::list_own).post(handlers::api_keys::create_own),
+        )
+        .route(
+            "/auth/api-keys/:id",
+            axum::routing::delete(handlers::api_keys::delete_own),
+        )
+        .route("/users/:id/api-keys", get(handlers::api_keys::list_of_user))
+        .route(
+            "/users/:id/api-keys/:key_id",
+            axum::routing::delete(handlers::api_keys::delete_of_user),
         )
         .route("/users/:id", patch(handlers::users::update_user))
         .route("/users/:id/password", post(handlers::users::reset_password))
@@ -522,5 +537,7 @@ pub fn build_router(state: AppState) -> Router {
     #[cfg(feature = "embed-ui")]
     let app = app.fallback(static_assets::static_handler);
 
-    app.layer(TraceLayer::new_for_http()).with_state(state)
+    app.layer(axum::middleware::from_fn(key_audit::scope))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
 }

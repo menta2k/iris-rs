@@ -86,7 +86,7 @@ pub async fn confirm(State(s): State<AppState>, u: AuthUser) -> Result<StatusCod
 pub async fn run(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsWrite)?;
     // A first run can take long. It goes on if the client does not wait for it.
-    let task = tokio::spawn(async move {
+    let task = crate::key_audit::spawn(async move {
         let svc = s.services()?;
         let outcome = svc.retention.run().await;
         let (success, detail) = match &outcome {

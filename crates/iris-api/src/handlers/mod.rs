@@ -2,6 +2,7 @@
 
 pub mod alerts;
 pub mod analytics;
+pub mod api_keys;
 pub mod audit;
 pub mod auth;
 pub mod bounce_rules;

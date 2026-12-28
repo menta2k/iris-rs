@@ -5,6 +5,7 @@
 pub mod alert;
 mod alert_repo;
 pub mod analytics;
+pub mod api_key;
 pub mod bounce_fault;
 pub mod bounce_rule;
 pub mod certificate;
@@ -44,6 +45,7 @@ pub use analytics::{
     AnalyticsRepository, Counts, Dimension, Period, Rates, Reason, StatKind, StatsFilter,
     StatsTable, TimelinePoint,
 };
+pub use api_key::ApiKeyRepository;
 pub use bounce_fault::{bounce_fault, dsn_failure_text, dsn_is_final_failure, BounceFault};
 pub use bounce_rule::{BounceRule, BounceRuleRepository};
 pub use certificate::{

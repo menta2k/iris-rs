@@ -10,7 +10,9 @@ workspace = true
 iris-core = { workspace = true }
 iris-secrets = { workspace = true }
 argon2 = { workspace = true }
+base64 = { workspace = true }
 rand = { workspace = true }
+sha2 = { workspace = true }
 totp-rs = { workspace = true, features = ["gen_secret"] }
 jsonwebtoken = { workspace = true }
 serde = { workspace = true }

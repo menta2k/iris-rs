@@ -8,6 +8,8 @@ mod support;
 mod alerts;
 #[path = "contract/analytics.rs"]
 mod analytics;
+#[path = "contract/api_keys.rs"]
+mod api_keys;
 #[path = "contract/auth.rs"]
 mod auth;
 #[path = "contract/bounce_rules.rs"]

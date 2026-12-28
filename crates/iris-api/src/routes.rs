@@ -27,6 +27,11 @@ pub async fn health() -> &'static str {
     modifiers(&AdminContract),
     paths(
         health,
+        crate::handlers::api_keys::list_own,
+        crate::handlers::api_keys::create_own,
+        crate::handlers::api_keys::delete_own,
+        crate::handlers::api_keys::list_of_user,
+        crate::handlers::api_keys::delete_of_user,
         crate::handlers::workers::list,
         crate::handlers::integrations::list,
         crate::handlers::injection::inject,

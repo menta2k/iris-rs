@@ -21,6 +21,7 @@ use tokio::sync::broadcast;
 pub struct Services {
     pub auth: Arc<AuthService>,
     pub users: Arc<dyn UserRepository>,
+    pub api_keys: Arc<dyn iris_core::ApiKeyRepository>,
     pub roles: Arc<dyn RoleRepository>,
     pub audit: Arc<dyn AuditRepository>,
     pub outbound: Arc<dyn OutboundRepository>,
