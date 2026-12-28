@@ -14,8 +14,8 @@ pub mod repo;
 pub use epoch::PgEpochStore;
 
 pub use repo::{
-    PgAlertConditions, PgAlertRepository, PgAnalyticsRepository, PgAuditRepository,
-    PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
+    PgAlertConditions, PgAlertRepository, PgAnalyticsRepository, PgApiKeyRepository,
+    PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
     PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository,
     PgDeploymentRepository, PgDkimRepository, PgDkimRotationRepository, PgDmarcRepository,
     PgDomainHealthRepository, PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository,

@@ -17,6 +17,7 @@ import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 
+import ApiKeyTable from '../../components/ApiKeyTable.vue'
 import PasswordForm from '../../components/PasswordForm.vue'
 import { useRouter } from 'vue-router'
 
@@ -51,6 +52,7 @@ async function loadRoles() {
 const adding = ref(false)
 const busy = ref(false)
 const target = ref<User | null>(null)
+const keysOf = ref<User | null>(null)
 const chosen = ref<string[]>([])
 const resetting = ref(false)
 const problem = ref('')
@@ -149,13 +151,14 @@ onMounted(loadRoles)
     <SavedFilters scope="security/Users" :filters="{q:query}" @apply="query=$event.q" />
     <Pager v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <DataTable name="Users" :rows="users" :columns="['email','roles','enabled','mfa_confirmed']"
-      :labels="{enabled:'Status', mfa_confirmed:'MFA'}" :actions="auth.can('user:write')" paged
+      :labels="{enabled:'Status', mfa_confirmed:'MFA'}" :actions="true" paged
       :error="error" :loading="loading" :empty="query ? 'No matching users.' : 'No users.'">
       <template #roles="{row}"><span v-for="r in row.roles" :key="r" class="badge">{{ r }}</span></template>
       <template #enabled="{row}"><span class="badge" :class="row.enabled ? 'badge-ok':'badge-off'">{{ row.enabled ? 'Active':'Disabled' }}</span></template>
       <template #mfa_confirmed="{row}"><span class="badge" :class="row.mfa_confirmed ? 'badge-ok':'badge-off'">{{ row.mfa_confirmed ? 'Enabled':'Off' }}</span></template>
       <template #actions="{row:u}">
-        <details v-if="mayManage(u)" class="user-actions">
+        <button type="button" class="btn-ghost small" :aria-label="`API keys of ${u.email}`" @click="keysOf = u">API keys</button>
+        <details v-if="auth.can('user:write') && mayManage(u)" class="user-actions">
           <summary :aria-label="'Manage '+u.email">Manage</summary>
           <div>
             <button type="button" class="btn-ghost small" :disabled="busy" @click="edit(u,false)">Edit roles</button>
@@ -181,11 +184,20 @@ onMounted(loadRoles)
         </form>
         <button type="button" class="btn-ghost" :disabled="busy" @click="target = null">Close</button>
       </aside>
+      <div v-if="keysOf" class="drawer-scrim" @click="keysOf = null" />
+      <aside v-if="keysOf" v-focus-trap="{ onClose: () => (keysOf = null) }"
+        class="drawer keys" role="dialog" aria-modal="true" :aria-label="`API keys of ${keysOf.email}`">
+        <h3>API keys of {{ keysOf.email }}</h3>
+        <ApiKeyTable :user="keysOf.id" :readonly="!auth.can('user:write') || !mayManage(keysOf)" />
+        <button type="button" class="btn-ghost" @click="keysOf = null">Close</button>
+      </aside>
     </Teleport>
   </section>
 </template>
 
 <style scoped>
+.keys {width:min(60rem,100vw)}
+.keys>button {margin-top:1rem}
 .role {display:flex; gap:.6rem; margin:.8rem 0;}
 .user-actions summary {cursor:pointer;color:var(--color-brand-300);padding:.35rem}
 .user-actions>div {display:grid;gap:.4rem}

@@ -78,6 +78,7 @@ pub async fn change_password(
     user: AuthUser,
     Json(body): Json<ChangePasswordBody>,
 ) -> Result<Json<Value>, ApiError> {
+    user.require_login()?;
     state
         .services()?
         .auth
@@ -95,6 +96,7 @@ pub async fn mfa_enroll(
     State(state): State<AppState>,
     user: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
+    user.require_login()?;
     let e = state.services()?.auth.mfa_enroll(&user.0.sub).await?;
     Ok(Json(
         json!({ "data": { "secret": e.secret, "otpauth_uri": e.otpauth_uri } }),
@@ -106,6 +108,7 @@ pub async fn mfa_confirm(
     user: AuthUser,
     Json(body): Json<CodeBody>,
 ) -> Result<Json<Value>, ApiError> {
+    user.require_login()?;
     state
         .services()?
         .auth
@@ -119,6 +122,7 @@ pub async fn mfa_disable(
     user: AuthUser,
     Json(body): Json<CodeBody>,
 ) -> Result<Json<Value>, ApiError> {
+    user.require_login()?;
     state
         .services()?
         .auth

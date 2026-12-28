@@ -44,7 +44,7 @@ pub struct ResetPasswordBody {
 
 /// Only those with full access may give it to somebody, or change someone who has it.
 /// Otherwise everyone who manages users could become an owner.
-async fn guard_full_access(
+pub(super) async fn guard_full_access(
     svc: &crate::state::Services,
     actor: &AuthUser,
     target: Option<Uuid>,
@@ -170,6 +170,9 @@ pub async fn reset_password(
     user.require(Permission::UserWrite)?;
     let svc = state.services()?;
     let id = Uuid::parse_str(&id).map_err(|_| DomainError::validation("invalid user id"))?;
+    if user.0.sub == id.to_string() {
+        user.require_login()?;
+    }
     guard_full_access(svc, &user, Some(id), &[]).await?;
     validate_password(&body.new_password)?;
     let hash = hash_password(&body.new_password)?;

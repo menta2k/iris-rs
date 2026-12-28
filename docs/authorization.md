@@ -10,7 +10,21 @@
   change. The admin interface signs you out when you replace your own roles.
 - **Bootstrap**: on an empty DB, the first owner is seeded from
   `IRIS_BOOTSTRAP_ADMIN_EMAIL` / `IRIS_BOOTSTRAP_ADMIN_PASSWORD`.
-- **MFA**: TOTP enroll/confirm/disable.
+- **MFA**: TOTP enroll/confirm/disable. Between password and code, a login can do nothing
+  but send the code.
+- **API keys** (UI: **Access & Security → API Keys**): for scripts and programs. Every
+  signed-in user can make up to 20, with a name and an optional expiry, and use them on every
+  endpoint in place of a session: `Authorization: Bearer iris_…`. No MFA code is asked for.
+  - A key has no permissions of its own. Each request has those that its user has at that
+    moment. Disabling the user or revoking the key works with the next request, on all nodes.
+  - Iris keeps only a hash of the key. It is shown once.
+  - With a key one cannot manage the own keys, password or MFA. Everything else that the user
+    may do is possible, so keep the key of an owner like the password.
+  - `user:read` lists the keys of others, `user:write` revokes them (**Users → API keys**);
+    those of an owner only an owner.
+  - The audit log names the key in `via_key` for all that was done with it.
+  - A new password does not revoke keys. After an account was in wrong hands, look at its
+    keys too, and at users that were made or changed by it.
 
 ## Authorization (RBAC)
 
@@ -27,6 +41,7 @@ instead, rejecting invalid/disabled credentials with 401.
 
 | Operation | Required grant |
 | --- | --- |
+| Manage your own API keys | Signed-in session, not an API key |
 | Change your own password | Signed-in session and current password |
 | List users and roles, view audit entries | `user:read` for users and roles, `audit:read` for audit |
 | Reset another password, replace roles or disable a user | `user:write` |

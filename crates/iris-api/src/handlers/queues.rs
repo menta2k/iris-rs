@@ -274,7 +274,8 @@ pub async fn action(
     }
     // A client that stops waiting must not keep the action out of the audit log.
     let svc = svc.clone();
-    let running = tokio::spawn(async move { run_recorded(&svc, &u, &action, &nodes).await });
+    let running =
+        crate::key_audit::spawn(async move { run_recorded(&svc, &u, &action, &nodes).await });
     let data = running
         .await
         .map_err(|e| DomainError::internal(format!("queue action: {e}")))??;

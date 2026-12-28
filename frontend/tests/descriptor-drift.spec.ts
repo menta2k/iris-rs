@@ -50,6 +50,7 @@ const BODY_TO_RESOURCE: Record<string, string> = {
  * a maintainer to decide where its fields surface in the UI.
  */
 const NON_DESCRIPTOR_BODIES = new Set<string>([
+  'NewKeyBody', // API Keys page
   'SuppressionBody', // Suppressions.vue
   'AlertRuleBody', // AlertRules.vue
   'IncidentNoteBody', // Incident.vue

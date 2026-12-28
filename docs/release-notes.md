@@ -1,5 +1,14 @@
 # Release notes
 
+## v0.8.0: API keys
+
+- **API keys** let scripts use Iris as you: **Access & Security → API Keys**. A key has the
+  permissions that its user has at that moment. See [authorization.md](./authorization.md).
+- **Security: MFA could be avoided with the password alone.** A login that still waited for its
+  code was accepted by some endpoints, also by the one that enrolls MFA anew. Look for
+  `auth.mfa.confirm` in the audit log that the user did not do.
+- Migration 0037 adds the table `api_keys`.
+
 ## v0.7.2: DKIM by sender, Mail Logs, routing rules to a single VMTA
 
 - **Mail is signed only with the DKIM key of its From domain**, or of the nearest parent

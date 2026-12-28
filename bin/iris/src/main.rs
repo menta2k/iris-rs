@@ -115,7 +115,9 @@ async fn main() -> anyhow::Result<()> {
     // Repositories + secret cipher.
     let users = Arc::new(PgUserRepository::new(pool.clone()));
     let roles = Arc::new(PgRoleRepository::new(pool.clone()));
-    let audit = Arc::new(PgAuditRepository::new(pool.clone()));
+    let audit = Arc::new(iris_api::KeyAudit(Arc::new(PgAuditRepository::new(
+        pool.clone(),
+    ))));
     let outbound = Arc::new(PgOutboundRepository::new(pool.clone()));
     let config_state = Arc::new(PgConfigStateRepository::new(pool.clone()));
     let mail = Arc::new(PgMailRepository::new(pool.clone()));
@@ -374,6 +376,7 @@ async fn main() -> anyhow::Result<()> {
         ip_health: ip_health.clone(),
         ip_checks: ip_checks.clone(),
         node_services: Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone())),
+        api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
         proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
         queues: queues.clone(),
         verp_key: workers::verp_key(&cfg),
