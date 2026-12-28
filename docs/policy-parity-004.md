@@ -25,6 +25,30 @@ Rewrites the envelope return-path of relayed/outbound mail to a verifiable
 DSN catcher, are correlated to the original message, and feed the auto-suppress
 pipeline.
 
+### In the UI, for the whole cluster
+
+**Operations → Global Settings** (spec 026) needs no work on the nodes:
+
+1. Enter the bounce domain. `bounce.{domain}` gives `bounce.shop.example.com` to mail from
+   `shop.example.com`, for every domain with an enabled DKIM key. A subdomain without a key uses
+   its nearest parent. Other mail keeps its return address. A fixed domain is used for all mail.
+2. Turn on **Signed return addresses** and save.
+3. Create the DNS records that the page lists, and check them with **Tools → Self Test**.
+   Bounces arrive on port 25, so a listener and the firewall must allow it.
+4. **Apply config**. KumoMTA restarts once.
+
+- Iris makes the secret when it is applied first, stores it encrypted, and writes it on each node
+  to `iris-return-address.key` next to the DKIM keys. It stays when the setting is turned off,
+  so that late bounces are still recognised.
+- It replaces the `verp` section below. Bounces to the domains named there, and those signed with
+  `IRIS_VERP_SECRET`, are still taken.
+- A bounce domain must be used for nothing else. Iris refuses sending domains and the domains of
+  inbound routes.
+- If KumoMTA cannot read the file, mail keeps its return address, and its log says so.
+- Mail handed directly to the HTTP API of KumoMTA is not covered. Mail through Iris is.
+
+### In the configuration file
+
 ```yaml
 verp:
   enabled: true

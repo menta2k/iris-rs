@@ -1,9 +1,10 @@
 //! What policies of the real renderer do with messages.
 
 use iris_core::entity::RoutingRule;
-use iris_core::simulation::{Decision, SimulatedMessage, SpamResult};
+use iris_core::simulation::{Decision, Header, SimulatedMessage, SpamResult};
 use iris_core::snapshot::{
-    DkimSigner, InboundRouteEntry, ShapingSettings, TlsPolicyEntry, VerpSettings, WarmupSource,
+    BounceDomainMapping, DkimSigner, InboundRouteEntry, ShapingSettings, TlsPolicyEntry,
+    VerpSettings, WarmupSource,
 };
 use iris_core::ConfigSnapshot;
 use iris_simulator::{simulate, Facts};
@@ -285,6 +286,46 @@ fn bounces_come_back_and_senders_are_replaced() {
     let got = run(&s, &bounce);
     assert_eq!(got.queue.as_deref(), Some("iris_dsn_catcher"), "{got:#?}");
     assert_eq!(got.route.as_deref(), Some("bounce"));
+}
+
+/// Spec 026: as with DKIM, a subdomain uses the nearest parent.
+#[test]
+fn the_return_address_belongs_to_the_from_domain() {
+    let mut s = with_redis();
+    s.global.verp = VerpSettings {
+        enabled: true,
+        domain_map: vec![BounceDomainMapping {
+            from_domain: "cars.test".into(),
+            bounce_domain: "bounce.cars.test".into(),
+        }],
+        key_path: "/keys/k.key".into(),
+        ..Default::default()
+    };
+    let after = |from: &str, sender: &str| {
+        let mut m = SimulatedMessage {
+            sender: sender.into(),
+            ..message()
+        };
+        m.headers.retain(|h| !h.name.eq_ignore_ascii_case("From"));
+        m.headers.push(Header {
+            name: "From".into(),
+            value: from.into(),
+        });
+        let got = run(&s, &m);
+        assert_eq!(got.decision, Decision::Accepted, "{got:#?}");
+        got.sender_after
+    };
+    for from in ["no-reply@cars.test", "A <a@news.CARS.test>"] {
+        let after = after(from, "x@app.test").unwrap();
+        assert!(after.ends_with("@bounce.cars.test"), "{after}");
+    }
+    assert_eq!(after("a@other.test", "x@app.test"), None);
+    assert_eq!(after("a@notcars.test", "x@app.test"), None);
+    assert_eq!(
+        after("no-reply@cars.test", ""),
+        None,
+        "a bounce has no sender"
+    );
 }
 
 #[test]

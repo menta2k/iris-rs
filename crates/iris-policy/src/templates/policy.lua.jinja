@@ -306,12 +306,17 @@ local iris_is_suppressed = kumo.memoize(iris_supp_lookup, {
 -- id keyed by a server secret, so a forged return-path never correlates (the
 -- iris `dsn` worker recomputes + verifies it before suppressing — SC-002).
 local IRIS_BOUNCE_DEFAULT = {{ global.verp.default_bounce_domain | lua_str }}
+{% if global.verp.key_path %}
+-- Iris makes the secret and writes it to this file on every node (spec 026).
+local IRIS_VERP_KEY = {{ global.verp.key_path | lua_str }}
+{% else %}
 -- The VERP HMAC secret is read from kumod's environment at runtime, never inlined:
 -- the rendered policy is published cluster-wide, so an inline plaintext secret would
 -- leak into the shared snapshot (same rule as DKIM key_path, FR-008/SC-011). The
 -- operator sets IRIS_VERP_SECRET in kumod's environment (and the same value in the
 -- iris dsn worker's environment, which verifies the authenticator).
 local IRIS_VERP_SECRET = os.getenv('IRIS_VERP_SECRET') or ''
+{% endif %}
 local IRIS_VERP_HMAC_LEN = {{ global.verp.hmac_len if global.verp.hmac_len >= 8 else 16 }}
 local IRIS_BOUNCE_BY_FROM = {}
 local IRIS_BOUNCE_DOMAINS = {}
@@ -323,6 +328,9 @@ IRIS_BOUNCE_DOMAINS[{{ d | lower | lua_str }}] = true
 IRIS_BOUNCE_BY_FROM[{{ m.from_domain | lower | lua_str }}] = {{ m.bounce_domain | lua_str }}
 IRIS_BOUNCE_DOMAINS[{{ m.bounce_domain | lower | lua_str }}] = true
 {% endfor %}
+{% if global.verp.key_path %}
+{% include 'return_address' %}
+{% else %}
 -- Pick the bounce domain for a message: a per-From-domain override, else the default.
 local function iris_bounce_domain(msg)
   local fh = msg:from_header()
@@ -341,6 +349,7 @@ local function iris_verp_rewrite(msg)
   msg:set_meta('iris_sender', from and from.email or '')
   msg:set_sender(string.format('b+%s.%s@%s', string.sub(tostring(mac), 1, IRIS_VERP_HMAC_LEN), mid, iris_bounce_domain(msg)))
 end
+{% endif %}
 -- Relay authorization (single get_listener_domain handler — only one may register):
 -- an authenticated submission session (FR-006) may relay anywhere; the VERP bounce
 -- domain(s) are accepted for the DSN capture queue. Returns nil otherwise, so a

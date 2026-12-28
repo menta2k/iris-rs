@@ -71,6 +71,9 @@ impl DnsProbe for FakeDns {
     }
     async fn mx(&self, domain: &str) -> ProbeResult<Vec<String>> {
         self.maybe_delay().await;
+        if self.errors.iter().any(|e| e == domain) {
+            return Err(ProbeError::new("forced error"));
+        }
         Ok(self.mx.get(domain).cloned().unwrap_or_default())
     }
     async fn txt(&self, name: &str) -> ProbeResult<Vec<String>> {

@@ -52,6 +52,8 @@ kumomta:
   webhook_secret_env_path: ""     # e.g. "/etc/iris/secrets/webhook.env"
 
 # Outbound VERP return-path rewrite + async-bounce capture (spec 004 US1).
+# Easier: Operations > Global Settings > Signed return addresses, for all nodes at once
+# (spec 026). This section is then not needed.
 # Disabled by default: no VERP policy is generated. When enabled, outbound mail's
 # envelope return-path is rewritten to b+<hmac16>.<msgid>@<bounce_domain>; async
 # bounces return to the bounce domain, are verified (HMAC), correlated, and feed

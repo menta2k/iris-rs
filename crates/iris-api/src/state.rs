@@ -10,7 +10,7 @@ use iris_core::{
     InjectionRepository, IntegrationSettings, MailRecordRepository, MessageRepository,
     MonitorRepository, MonitoringRepository, NotificationRepository, Notifier, OutboundRepository,
     RetentionRepository, RoleRepository, RspamdRepository, SuppressionRepository,
-    TlsPolicyRepository, UserRepository, VerpKey, WorkerErrorRepository, WorkerStatusRepository,
+    TlsPolicyRepository, UserRepository, WorkerErrorRepository, WorkerStatusRepository,
 };
 use iris_policy::PolicyService;
 use tokio::sync::broadcast;
@@ -35,8 +35,8 @@ pub struct Services {
     pub ip_checks: Arc<iris_workers::IpHealthJob>,
     /// Queues of all nodes (spec 014).
     pub queues: Arc<dyn iris_core::QueueRepository>,
-    /// Finds the message that a complaint is about. `None` without signed addresses.
-    pub verp_key: Option<VerpKey>,
+    /// Find the message that a complaint is about.
+    pub return_address_keys: iris_workers::ReturnAddressKeys,
     /// Stores an event together with the suppression it causes (spec 009).
     pub ingest: Arc<dyn IngestRepository>,
     pub worker_errors: Arc<dyn WorkerErrorRepository>,

@@ -13,6 +13,7 @@ use crate::checksum::checksums;
 use crate::lint::lint;
 
 const TEMPLATE: &str = include_str!("templates/policy.lua.jinja");
+const RETURN_ADDRESS: &str = include_str!("templates/return_address.lua.jinja");
 
 /// Spec 007: a guarded submission listener for the allowed-From render view —
 /// its key (see [`received_via`]) and its authorized `From:` domains.
@@ -161,6 +162,8 @@ fn environment() -> Environment<'static> {
     env.add_filter("smarthost", smarthost);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
+    env.add_template("return_address", RETURN_ADDRESS)
+        .expect("return address template compiles");
     env
 }
 

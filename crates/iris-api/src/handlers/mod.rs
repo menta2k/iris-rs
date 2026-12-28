@@ -28,6 +28,7 @@ pub mod proxy_routes;
 pub mod queues;
 pub mod rbl;
 pub mod retention;
+pub mod return_address;
 mod routing_target;
 pub mod self_test;
 pub mod sending_ips;

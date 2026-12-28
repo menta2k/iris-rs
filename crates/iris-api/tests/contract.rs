@@ -56,6 +56,8 @@ mod proxy_routes;
 mod queues;
 #[path = "contract/retention.rs"]
 mod retention;
+#[path = "contract/return_address.rs"]
+mod return_address;
 #[path = "contract/security_leak.rs"]
 mod security_leak;
 #[path = "contract/self_test.rs"]

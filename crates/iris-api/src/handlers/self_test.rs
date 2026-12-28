@@ -85,6 +85,9 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
         });
     }
 
+    // Where bounces come back to (spec 026).
+    targets.extend(super::return_address::targets(svc, &listeners, &egress_ips).await?);
+
     // How the nodes reach each other's addresses: only they can tell (spec 021).
     let routes = super::proxy_routes::checks(svc).await?;
     targets.extend(routes.into_iter().map(CheckTarget::Known));

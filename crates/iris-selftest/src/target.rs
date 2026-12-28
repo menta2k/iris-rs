@@ -35,6 +35,11 @@ pub enum CheckTarget {
         domain: String,
         egress_ips: Vec<String>,
     },
+    /// A domain that bounces come back to (DNS and SPF).
+    BounceDomain {
+        domain: String,
+        egress_ips: Vec<String>,
+    },
     /// A sending domain (DMARC category — the policy receivers apply).
     Dmarc { domain: String },
     /// A TLS endpoint (TLS category — chain/expiry/hostname).

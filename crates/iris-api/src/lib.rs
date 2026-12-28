@@ -374,6 +374,10 @@ pub fn build_router(state: AppState) -> Router {
                 .put(handlers::operations::update_global_settings),
         )
         .route(
+            "/global-settings/return-addresses",
+            get(handlers::return_address::return_addresses),
+        )
+        .route(
             "/subject-classifications",
             get(handlers::operations::list_classifications)
                 .post(handlers::operations::create_classification),
