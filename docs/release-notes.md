@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased: shared sending limits
+## v0.11.0: shared sending limits
 
 - **One switch for sending limits that all nodes share**, under **Operations → Operations Console**,
   instead of `throughput.cluster_throttles` in the file of every node, which keeps working. One
