@@ -73,3 +73,12 @@ impl Host for Machine {
         systemctl(&["is-active", "--quiet", unit]).is_ok()
     }
 }
+
+/// A property of a unit; empty if there is no such unit.
+pub fn unit_property(unit: &str, name: &str) -> String {
+    let run = Command::new(SYSTEMCTL)
+        .args(["show", "--value", "-p", name, unit])
+        .output();
+    run.map(|done| String::from_utf8_lossy(&done.stdout).trim().to_string())
+        .unwrap_or_default()
+}

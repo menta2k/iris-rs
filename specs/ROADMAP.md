@@ -18,6 +18,7 @@ Based on the functional review of 2026-12-26, checked against the code. All spec
 | [018 Domain health and suppressions](./018-domain-health-suppressions/spec.md) | Lookup, import, bounce rules that work, domain checks, key rotation | US1 |
 | [019 Policy simulator](./019-policy-simulator/spec.md) | Explain what would happen to a message | US1, US2 |
 | [021 Routes between nodes](./021-cluster-proxy/spec.md) | Check the routes through kumo-proxy; set it up with one command | US1, US2 |
+| [022 KumoMTA on every node](./022-mta-check/spec.md) | See whether KumoMTA, rspamd and kumo-proxy work on each node; connect KumoMTA with one command | US1, US2, US3 |
 
 **Order**: 012, 013, 014, 017, 018, 015, 016, 019. Alerting comes late because it watches what the others record; warm-up needs the statistics of 013. Migration numbers follow this order: 0027 to 0034.
 

@@ -21,7 +21,6 @@ use iris_db::{
     PgRspamdRepository, PgSuppressionRepository, PgTlsPolicyRepository, PgUserRepository,
     PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
-use iris_mta::StubMta;
 use iris_policy::PolicyService;
 use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
@@ -32,9 +31,13 @@ use iris_workers::{
 use tracing_subscriber::EnvFilter;
 
 mod doctor;
+mod host;
 mod integrations;
+mod kumomta;
+mod mta;
 mod proxy;
 mod redis;
+mod service_config;
 mod workers;
 
 /// A fixed, well-known AES key used ONLY when `auth.dev_bypass` is set and no
@@ -52,6 +55,9 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     if let Some(code) = proxy::command().await {
+        std::process::exit(code);
+    }
+    if let Some(code) = kumomta::command().await {
         std::process::exit(code);
     }
     let config_path = parse_config_arg();
@@ -153,34 +159,7 @@ async fn main() -> anyhow::Result<()> {
         cfg.auth.session_ttl,
     ));
 
-    // Policy service MTA adapter: the in-memory stub by default, or the live
-    // `kumod` driver (writes the policy file + runs the reload/restart hooks)
-    // when `kumomta.stub = false`.
-    let mta: Arc<dyn iris_mta::MtaAdapter> = if cfg.kumomta.stub {
-        let has_restart_hook =
-            !cfg.kumomta.restart_command.is_empty() || !cfg.kumomta.restart_url.is_empty();
-        Arc::new(StubMta::new(
-            cfg.kumomta.config_path.clone(),
-            has_restart_hook,
-        ))
-    } else {
-        Arc::new(
-            iris_mta::LiveKumoMta::new(
-                cfg.kumomta.config_path.clone(),
-                iris_mta::Hook {
-                    url: cfg.kumomta.reload_url.clone(),
-                    command: cfg.kumomta.reload_command.clone(),
-                },
-                iris_mta::Hook {
-                    url: cfg.kumomta.restart_url.clone(),
-                    command: cfg.kumomta.restart_command.clone(),
-                },
-            )
-            // kumod's HTTP admin listener (where /metrics lives) — used to list
-            // per-route scheduled queues on the Operations console.
-            .with_admin_url(cfg.kumomta.base_url.clone()),
-        )
-    };
+    let mta = mta::adapter(&cfg);
     let mta_for_queues = mta.clone();
     let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
     let mut policy_service = PolicyService::new(
@@ -394,6 +373,7 @@ async fn main() -> anyhow::Result<()> {
         policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
         ip_health: ip_health.clone(),
         ip_checks: ip_checks.clone(),
+        node_services: Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone())),
         proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
         queues: queues.clone(),
         verp_key: workers::verp_key(&cfg),
@@ -472,6 +452,7 @@ async fn main() -> anyhow::Result<()> {
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
     }
+    workers::spawn_node_services(&cfg, &supervisor, &pool, mta_for_queues.clone());
     workers::spawn_queues(&cfg, &supervisor, queues, mta_for_queues);
     workers::spawn_proxy_routes(&cfg, &supervisor, &pool);
     supervisor.spawn(Arc::new(LeaderOnly::new(

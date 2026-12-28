@@ -27,6 +27,7 @@ pub enum CheckCategory {
     Dmarc,
     Tls,
     Routing,
+    Services,
 }
 
 /// Rolled-up system verdict across all results.

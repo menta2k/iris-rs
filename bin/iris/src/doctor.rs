@@ -14,10 +14,13 @@
 //! node); the dependency and resource probes are this node's own.
 
 use std::io::IsTerminal;
+use std::path::Path;
 use std::time::Duration;
 
 use iris_config::Config;
+use iris_core::node_services::PolicyUse;
 use iris_doctor::{Check, Health, Report};
+use iris_mta::inspect;
 
 /// HTTP probe timeout for kumod/proxy/tsa reachability.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -214,7 +217,7 @@ async fn kumod_check(cfg: &Config) -> Check {
         return Check::ok("kumod", "stub mode (no live MTA)")
             .detail("policy_path", k.config_path.clone());
     }
-    let policy_exists = !k.config_path.is_empty() && std::path::Path::new(&k.config_path).exists();
+    let policy_exists = !k.config_path.is_empty() && Path::new(&k.config_path).exists();
     let reach = http_probe(&k.base_url).await;
     let mut check = match &reach {
         Ok(status) if !policy_exists => {
@@ -224,6 +227,17 @@ async fn kumod_check(cfg: &Config) -> Check {
         Ok(status) => Check::ok("kumod", "reachable").detail("http_status", status.clone()),
         Err(e) => Check::fail("kumod", format!("unreachable: {e}")),
     };
+    // Reachable is not enough: it may run the policy that it was installed with.
+    if let Some(process) = inspect::running(Path::new("/proc"), &inspect::owners()) {
+        let loads = inspect::policy_of(&process.args);
+        if reach.is_ok() && inspect::uses(&loads, &k.config_path) == PolicyUse::Other {
+            check = Check::fail(
+                "kumod",
+                "it does not load the policy of Iris: run `sudo iris kumomta install`",
+            );
+        }
+        check = check.detail("loads", loads);
+    }
     check = check
         .detail("base_url", k.base_url.clone())
         .detail("policy_path", k.config_path.clone())

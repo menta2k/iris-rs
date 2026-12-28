@@ -14,8 +14,26 @@ use iris_core::DomainError;
 
 use crate::Cipher;
 
-/// Decrypt `encrypted_token` and write the plaintext key to `path` with `0600`
-/// permissions, creating parent directories as needed. The write is atomic
+/// `0600`, or `0640` if the folder hands its group on to new files and is closed to others
+/// or lets them only look: whoever set it up so wants that group to read the keys. KumoMTA
+/// runs as another user than Iris and could not read them otherwise (spec 022).
+#[cfg(unix)]
+fn key_mode(folder: Option<&Path>) -> u32 {
+    use std::os::unix::fs::PermissionsExt as _;
+    const SETGID: u32 = 0o2000;
+    const OTHERS_WRITE: u32 = 0o002;
+    let mode = folder
+        .and_then(|f| std::fs::metadata(f).ok())
+        .map_or(0, |m| m.permissions().mode());
+    if mode & SETGID != 0 && mode & OTHERS_WRITE == 0 {
+        0o640
+    } else {
+        0o600
+    }
+}
+
+/// Decrypt `encrypted_token` and write the plaintext key to `path`, readable only for the
+/// owner (or also the group, see `key_mode`), creating parent directories as needed. The write is atomic
 /// (temp file in the same directory + rename) so a concurrent reader never sees a
 /// partial key. The decrypted bytes are never logged or returned.
 ///
@@ -62,11 +80,11 @@ pub fn write_key_file(
         .map_err(|e| DomainError::dependency(format!("sync key: {e}")))?;
     drop(f);
 
-    // Belt-and-suspenders on non-unix / umask interplay: enforce 0600.
+    // Independent of the umask.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(key_mode(dir)))
             .map_err(|e| DomainError::dependency(format!("chmod key: {e}")))?;
     }
 
@@ -75,9 +93,10 @@ pub fn write_key_file(
     Ok(())
 }
 
-/// Decrypt a set of named secrets and write them as a `0600` env file of
-/// `NAME=value` lines (spec 004 US4, FR-032). kumod reads this file as its
-/// `EnvironmentFile`, so the per-route webhook signing secrets
+/// Decrypt a set of named secrets and write them as an env file (rights as in
+/// [`write_key_file`]) of
+/// `NAME=value` lines (spec 004 US4, FR-032). kumod gets this file
+/// through its `init.lua` or as `EnvironmentFile`, so the per-route webhook signing secrets
 /// (`IRIS_WEBHOOK_SECRET_<n>`) reach the policy at runtime WITHOUT ever being
 /// inlined into the rendered policy (which is published cluster-wide) — the same
 /// discipline as [`write_key_file`] for DKIM keys. (The VERP key is operator-set
@@ -107,6 +126,10 @@ pub fn write_env_file(
         body.push(b'=');
         body.extend_from_slice(&plaintext);
         body.push(b'\n');
+    }
+    if std::fs::read(path).is_ok_and(|present| present == body) {
+        // Its time tells whether KumoMTA knows the content.
+        return Ok(());
     }
 
     if let Some(parent) = path.parent() {
@@ -142,7 +165,7 @@ pub fn write_env_file(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(key_mode(dir)))
             .map_err(|e| DomainError::dependency(format!("chmod env: {e}")))?;
     }
     std::fs::rename(&tmp, path)

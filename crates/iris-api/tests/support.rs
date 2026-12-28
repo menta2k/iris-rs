@@ -187,6 +187,7 @@ impl Harness {
             mail,
             messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
             analytics: Arc::new(iris_db::PgAnalyticsRepository::new(pool.clone())),
+            node_services: Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone())),
             proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
             queues: Arc::new(iris_db::PgQueueRepository::new(pool.clone())),
             verp_key: Some(iris_core::VerpKey::new(VERP_SECRET, 16)),

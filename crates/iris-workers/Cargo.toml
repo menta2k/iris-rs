@@ -7,6 +7,7 @@ edition = "2021"
 workspace = true
 
 [dependencies]
+reqwest = { workspace = true }
 iris-core = { workspace = true }
 iris-redis = { workspace = true }
 iris-secrets = { workspace = true }

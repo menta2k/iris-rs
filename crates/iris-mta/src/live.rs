@@ -16,18 +16,23 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use iris_core::node_services::{MtaState, PolicyUse};
 use iris_core::{DomainError, DomainResult, RenderedPolicy};
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
+use tokio::io::AsyncReadExt;
 
 use crate::admin::{
     encode, ActiveSuspension, IdBody, InspectReply, QueueSample, RebindRequest, SuspendEntry,
     TimedRequest,
 };
-use crate::{ApplyOutcome, MtaAdapter, MtaCommand, QueueInfo};
+use crate::{inspect, ApplyOutcome, MtaAdapter, MtaCommand, QueueInfo};
 
 /// Timeout for a hook invocation (HTTP POST or shell command).
 const HOOK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// KumoMTA may take 5 minutes to stop (`TimeoutStopSec` of its service).
+const RESTART_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// Default base URL of kumod's HTTP admin listener. The generated policy starts
 /// it on `127.0.0.1:8000` (`kumo.start_http_listener` — see the policy
@@ -62,6 +67,10 @@ pub struct LiveKumoMta {
     admin_url: String,
     reload: Hook,
     restart: Hook,
+    /// Where `iris kumomta install` lets Iris restart KumoMTA.
+    restart_socket: PathBuf,
+    /// Files with variables that KumoMTA reads when it starts.
+    secret_files: Vec<String>,
     http: reqwest::Client,
 }
 
@@ -77,11 +86,27 @@ impl LiveKumoMta {
             admin_url: DEFAULT_ADMIN_URL.to_string(),
             reload,
             restart,
+            restart_socket: PathBuf::new(),
+            secret_files: vec![],
             http: reqwest::Client::builder()
                 .timeout(HOOK_TIMEOUT)
                 .build()
                 .unwrap_or_default(),
         }
+    }
+
+    /// If something listens there, a connection restarts KumoMTA, and the answer is `ok`.
+    #[must_use]
+    pub fn with_restart_socket(mut self, path: impl Into<PathBuf>) -> Self {
+        self.restart_socket = path.into();
+        self
+    }
+
+    /// KumoMTA is restarted if one of them changed since it started.
+    #[must_use]
+    pub fn with_secret_files(mut self, files: Vec<String>) -> Self {
+        self.secret_files = files;
+        self
     }
 
     /// Point the adapter at kumod's HTTP admin listener (where `/metrics` and
@@ -155,6 +180,19 @@ impl LiveKumoMta {
         }
     }
 
+    fn can_restart(&self) -> bool {
+        self.restart.is_configured() || self.restart_socket.exists()
+    }
+
+    /// The URL of the operator comes first, then what `iris kumomta install` has set up. A
+    /// command is last: Iris usually lacks the right to call `systemctl`.
+    async fn run_restart(&self) -> DomainResult<String> {
+        if self.restart.url.trim().is_empty() && self.restart_socket.exists() {
+            return restart_through(&self.restart_socket).await;
+        }
+        self.run_hook(&self.restart, "restart").await
+    }
+
     /// Run a hook because an operator asked for it, so that a missing one is an
     /// error (spec 010 FR-003).
     async fn control(&self, hook: &Hook, what: &str) -> DomainResult<String> {
@@ -190,7 +228,7 @@ impl LiveKumoMta {
         let response = request
             .send()
             .await
-            .map_err(|e| DomainError::dependency(format!("KumoMTA {what}: {e}")))?;
+            .map_err(|e| DomainError::dependency(format!("KumoMTA {what}: {}", e.without_url())))?;
         let status = response.status();
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
@@ -270,12 +308,12 @@ impl MtaAdapter for LiveKumoMta {
         restart: bool,
     ) -> DomainResult<ApplyOutcome> {
         self.write_policy(&rendered.content).await?;
-        let has_restart_hook = self.restart.is_configured();
+        let has_restart_hook = self.can_restart();
         let manual_restart_required = restart && !has_restart_hook;
         let effective_restart = restart && has_restart_hook;
 
         let summary = if effective_restart {
-            let out = self.run_hook(&self.restart, "restart").await?;
+            let out = self.run_restart().await?;
             format!("wrote {} and restarted ({out})", self.config_path.display())
         } else {
             // A reload: the file write is the reload (kumod's config monitor), plus
@@ -331,6 +369,40 @@ impl MtaAdapter for LiveKumoMta {
             .ok_or_else(|| DomainError::dependency(format!("KumoMTA {LIVENESS}: HTTP 404")))
     }
 
+    fn needs_restart(&self) -> bool {
+        if !self.config_path.exists() {
+            return true;
+        }
+        let process = inspect::running(Path::new("/proc"), &inspect::owners());
+        let started = process.and_then(|p| p.started);
+        started.is_some_and(|s| inspect::outdated(s, &self.secret_files))
+    }
+
+    async fn state(&self) -> MtaState {
+        let config_path = self.config_path.display().to_string();
+        let process = inspect::running(Path::new("/proc"), &inspect::owners());
+        let loads = process.as_ref().map(|p| inspect::policy_of(&p.args));
+        MtaState {
+            stub: false,
+            installed: process.is_some() || Path::new(inspect::KUMOD).exists(),
+            running: process.is_some(),
+            problem: self.check().await.err().map(|e| e.message),
+            policy: loads
+                .as_deref()
+                .map_or(PolicyUse::Unknown, |l| inspect::uses(l, &config_path)),
+            loads,
+            config_present: self.config_path.exists(),
+            write_problem: inspect::write_problem(&config_path),
+            restart: inspect::restart_way(
+                &self.restart.url,
+                &self.restart.command,
+                self.restart_socket.exists(),
+                rustix::process::geteuid().is_root(),
+            ),
+            config_path,
+        }
+    }
+
     async fn inspect_queue(&self, queue: &str, limit: u32) -> DomainResult<Option<QueueSample>> {
         let path = format!("{INSPECT}?queue_name={}&limit={limit}", encode(queue));
         let Some(reply) = self.admin(Method::GET, &path, None::<&()>).await? else {
@@ -357,6 +429,7 @@ impl MtaAdapter for LiveKumoMta {
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
         match command {
             MtaCommand::ReloadService => self.control(&self.reload, "reload").await,
+            MtaCommand::RestartService if self.can_restart() => self.run_restart().await,
             MtaCommand::RestartService => self.control(&self.restart, "restart").await,
             MtaCommand::SuspendQueue { queue, id, secs } => {
                 let body = TimedRequest::suspend(&queue, id, secs)?;
@@ -377,6 +450,25 @@ impl MtaAdapter for LiveKumoMta {
                     .map(|()| "waiting messages are being retried".into())
             }
         }
+    }
+}
+
+async fn restart_through(socket: &Path) -> DomainResult<String> {
+    let failed = |e: String| DomainError::dependency(format!("restart of KumoMTA: {e}"));
+    let ask = async {
+        let mut answer = String::new();
+        let mut stream = tokio::net::UnixStream::connect(socket).await?;
+        stream.read_to_string(&mut answer).await?;
+        Ok::<_, std::io::Error>(answer)
+    };
+    let answer = tokio::time::timeout(RESTART_TIMEOUT, ask)
+        .await
+        .map_err(|_| failed("no answer".into()))?
+        .map_err(|e| failed(format!("{}: {e}", socket.display())))?;
+    match answer.trim() {
+        "ok" => Ok("restart ok".into()),
+        "" => Err(failed("another restart is running; try again".into())),
+        problem => Err(failed(problem.into())),
     }
 }
 

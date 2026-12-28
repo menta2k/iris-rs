@@ -82,6 +82,25 @@ pub fn spawn_proxy_routes(cfg: &Config, supervisor: &Supervisor, pool: &sqlx::Pg
     supervisor.spawn(Arc::new(LeaderOnly::new(job, everywhere)));
 }
 
+/// Reports whether KumoMTA and rspamd work on this node.
+pub fn spawn_node_services(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    pool: &sqlx::PgPool,
+    mta: Arc<dyn iris_mta::MtaAdapter>,
+) {
+    let node_id = status_node_id(cfg);
+    let repo = Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone()));
+    let rspamd = if cfg.rspamd.stub {
+        ""
+    } else {
+        &cfg.rspamd.base_url
+    };
+    let job = iris_workers::NodeServicesJob::new(node_id.clone(), mta, rspamd, repo);
+    let everywhere = Arc::new(iris_cluster::PermanentLeader::new(node_id));
+    supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), everywhere)));
+}
+
 /// Each source has its own connection because its reads block.
 fn source(cfg: &Config, stream: &str) -> StreamSource {
     StreamSource::new(redis::handle(cfg), stream, STREAM_GROUP, consumer_name(cfg))

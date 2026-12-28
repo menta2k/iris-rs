@@ -18,6 +18,7 @@ pub mod kumo_config;
 pub mod maintenance;
 pub mod messages;
 pub mod monitoring;
+pub mod node_services;
 pub mod notifications;
 pub mod observe;
 pub mod operations;

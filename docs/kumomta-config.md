@@ -67,11 +67,58 @@ Versions contain no keys and no passwords. User info, query and fragment of addr
 (Redis, webhooks) are replaced by `***` before a version is saved. A secret in the *path*
 of a webhook address stays visible, as it is in the preview: use a signed webhook instead.
 
+## How KumoMTA gets the configuration
+
+KumoMTA comes with a policy of its own, `/opt/kumomta/etc/policy/init.lua`, and its service
+loads only that. Iris writes another file, `kumomta.config_path` (by default
+`/opt/kumomta/etc/policy/iris_generated.lua`). **After a plain installation nothing connects
+the two**: Iris may not write there or restart KumoMTA, and KumoMTA keeps running its own
+policy. On each node, once KumoMTA and Iris are installed:
+
+```sh
+sudo iris kumomta install --dry-run   # shows everything that it would change
+sudo iris kumomta install
+sudo iris kumomta status
+```
+
+Then apply the configuration in Iris. The command
+
+- makes `init.lua` load the generated policy. The present one is kept as
+  `init.lua.before-iris` and works until the first Apply. If you have changed it, enter what
+  you need of it in Iris, then add `--replace`;
+- lets Iris write below `/opt/kumomta/etc/policy`, `dkim` and `tls`, and KumoMTA read the keys
+  there (`0640`, group `kumod`; elsewhere keys stay `0600`);
+- lets Iris **restart KumoMTA**, and nothing else: whoever may open
+  `/run/iris-kumomta-restart.sock` (root and the group `iris`) causes a restart. Iris needs no
+  root, `sudo` or polkit rule for it. This is used before `restart_command`, which with
+  `systemctl` fails for the user `iris`; a `restart_url` still comes first;
+- lets KumoMTA read the passwords for SMTP AUTH and webhooks, which are not part of the policy,
+  from `/opt/kumomta/etc/iris-secrets`;
+- turns the stub mode off, then restarts KumoMTA and Iris. In a cluster, do one node after the
+  other.
+
+It can run again at any time. `sudo iris kumomta uninstall` restores what was there before.
+Connections that you made yourself, with `dofile` in `init.lua` or `--policy` in the service,
+are recognised and stay. Then hand the passwords over yourself: `smtp_auth_env_path` and
+`webhook_secret_env_path` name the files, for an `EnvironmentFile=` of `kumomta.service`. Do
+that only if this service has `User=kumod`, because the user `iris` can write the files.
+
+**Dashboard → Services** and **Tools → Self Test** show for every node whether KumoMTA is
+installed, runs and loads the policy of Iris, whether Iris can restart it, and whether rspamd
+answers; the dashboard also shows kumo-proxy. The nodes report every 10 seconds.
+API: `GET /cluster/services` with `cluster:read`.
+
+With containers, share a volume and set `restart_url` or `restart_command` instead. Iris does
+not see the process of another container, so it does not check which policy it loads.
+
 ## Reload vs restart
 
 The init block holds listeners + process-level setup that kumod only re-reads on
 restart. Everything else (queues, egress, DKIM signing, TLS policy) is
 reload-safe. The dual checksum distinguishes the two automatically.
+
+KumoMTA reads the passwords for SMTP AUTH and webhook secrets once. After you
+changed one, Apply restarts it, also if nothing else needs a restart.
 
 ## Message details
 

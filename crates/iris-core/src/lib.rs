@@ -22,6 +22,7 @@ pub mod ip_health;
 pub mod logrecord;
 pub mod message_event;
 pub mod model;
+pub mod node_services;
 pub mod notification;
 pub mod notify;
 pub mod permission;
@@ -85,6 +86,7 @@ pub use message_event::{
     MessageRepository, MessageSummary, MessageTimeline, StorageEstimate,
 };
 pub use model::{Email, Page, Pagination};
+pub use node_services::NodeServicesRepository;
 pub use notification::{NewNotificationChannel, NotificationChannel, NotificationRepository};
 pub use notify::{Destination, Notification, Notifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};

@@ -89,6 +89,10 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     let routes = super::proxy_routes::checks(svc).await?;
     targets.extend(routes.into_iter().map(CheckTarget::Known));
 
+    // Whether KumoMTA works there: also only they can tell (spec 022).
+    let nodes = super::node_services::checks(svc).await?;
+    targets.extend(nodes.into_iter().map(CheckTarget::Known));
+
     let report = iris_selftest::run(
         targets,
         SelfTestOptions::default(),

@@ -81,25 +81,6 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// The variables of Iris in a systemd environment file. Not others: the user `iris` may be
-/// able to write the file, and root must not take a `PATH` from it.
-pub fn env_file(text: &str) -> Vec<(String, String)> {
-    let unquoted = |v: &str| {
-        let v = v.trim();
-        let inner = ['"', '\'']
-            .iter()
-            .find_map(|q| v.strip_prefix(*q)?.strip_suffix(*q));
-        inner.unwrap_or(v).to_string()
-    };
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with(['#', ';']))
-        .filter_map(|l| l.split_once('='))
-        .map(|(name, value)| (name.trim().to_string(), unquoted(value)))
-        .filter(|(name, _)| name.starts_with("IRIS_"))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,23 +108,5 @@ mod tests {
         ] {
             assert!(parsed(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn environment_files() {
-        let text =
-            "# note\n IRIS_A=1\nIRIS_B=\"x = y\"\nIRIS_C='z'\n\n;IRIS_D=4\nnothing\nIRIS_E=\n\
-                    PATH=/tmp\nLD_PRELOAD=/tmp/x.so\n";
-        let found = env_file(text);
-        let found: Vec<_> = found.iter().map(|(n, v)| (&n[..], &v[..])).collect();
-        assert_eq!(
-            found,
-            [
-                ("IRIS_A", "1"),
-                ("IRIS_B", "x = y"),
-                ("IRIS_C", "z"),
-                ("IRIS_E", "")
-            ]
-        );
     }
 }

@@ -7,6 +7,7 @@ import PageHeader from '../components/PageHeader.vue'
 import DashboardStats from '../components/DashboardStats.vue'
 import ActivityPanel from '../components/ActivityPanel.vue'
 import { fetchAlertSummary, type AlertSummary } from '../services/alerts'
+import NodeServices from '../components/NodeServices.vue'
 import TopProviders from '../components/TopProviders.vue'
 
 interface Summary {
@@ -121,6 +122,7 @@ const configDrift = computed(
         {{cluster.enabled && !cluster.has_quorum ? ' · quorum lost':''}}{{configDrift?' · drift':''}}
       </router-link>
     </div>
+    <NodeServices v-if="auth.can('cluster:read')" :version="version" />
     <p v-if="summary?.counted_from" class="loading" role="status">
       Older mail is still being counted. The numbers are complete since
       {{ new Date(summary.counted_from).toLocaleString() }}.

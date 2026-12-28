@@ -150,21 +150,23 @@ Verify: `valkey-cli -h iris-1 -p 6379 cluster info` shows `cluster_state:ok`.
 
 ## 5. Install kumod (all three nodes)
 
-Install KumoMTA (`kumod`) on each node per KumoMTA's own docs. iris does **not**
-ship or manage the kumod binary — it renders a Lua policy file that kumod loads,
-and it triggers reloads/restarts. Wire the two together:
+Install the package `kumomta` on each node per KumoMTA's own docs. Iris does not ship it. It
+generates the policy that KumoMTA loads, and restarts KumoMTA when listeners change.
 
-- Choose the policy path iris will write and kumod will read, e.g.
-  `/opt/kumomta/etc/policy/iris_generated.lua`. This is `kumomta.config_path`.
-- Point kumod's init at that file so it loads iris's generated policy.
-- Keep the policy below `/opt/kumomta/etc`. kumod watches that directory and picks up
-  changed policy *content* by itself, so no reload command is needed there.
-- Give iris a restart command (or URL). iris restarts kumod when the
-  **listener/init block** changed (the restart-class rollout is done one node at a time, health-checked).
+A fresh KumoMTA loads only its own policy. Once Iris runs (step 8), connect the two **on each
+node, one after the other**:
 
-The relevant config knobs (Step 6) are `kumomta.base_url`, `config_path`,
-`reload_command`/`reload_url`, and `restart_command`/`restart_url`. Set
-`kumomta.stub: false` on real nodes.
+```sh
+sudo iris kumomta install
+```
+
+This makes KumoMTA load the policy of Iris, and lets Iris write it and restart KumoMTA. What
+exactly it changes, and how to go back, is in
+[kumomta-config.md](./kumomta-config.md#how-kumomta-gets-the-configuration). Then check
+**Dashboard → Services**.
+
+If inbound mail is to be checked for spam, also install rspamd on each node and set
+`IRIS_RSPAMD_STUB=false` and `IRIS_RSPAMD_BASE_URL` in step 7.
 
 > **Egress & cross-node routing.** Each node owns its own egress IP(s); a message
 > that must leave via another node's IP hops that owner's SOCKS5 proxy
@@ -257,10 +259,7 @@ IRIS_CLUSTER_DATA_DIR=/var/lib/iris/cluster
 # --- kumod wiring (real MTA, not the stub) ---
 IRIS_KUMOMTA_STUB=false
 IRIS_KUMOMTA_CONFIG_PATH=/opt/kumomta/etc/policy/iris_generated.lua
-# No reload command: kumod notices a changed policy below /opt/kumomta/etc by itself
-# within about 10 seconds. `systemctl reload kumomta` fails (the unit has no reload),
-# and SIGHUP stops kumod.
-IRIS_KUMOMTA_RESTART_COMMAND=/usr/bin/systemctl restart kumomta
+# Reload and restart: see `sudo iris kumomta install` in step 5.
 
 # --- one-time: bootstrap the first owner on an empty DB (see Step 8) ---
 IRIS_BOOTSTRAP_ADMIN_EMAIL=admin@example.com

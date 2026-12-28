@@ -17,7 +17,7 @@ use crate::state::{AppState, Services};
 
 /// Of the applied configuration, or of the one that waits for Apply. Before the first Apply
 /// there is only the latter.
-async fn all(svc: &Services, pending: bool) -> Result<Vec<RouteStatus>, ApiError> {
+pub(super) async fn all(svc: &Services, pending: bool) -> Result<Vec<RouteStatus>, ApiError> {
     let nodes = cluster_nodes(svc).await?;
     if svc.cluster_enabled && nodes.is_empty() {
         // No node has registered yet.

@@ -438,7 +438,7 @@ impl ConfigReconciler {
 
         // Reload vs restart is per-node: compare this node's own init-checksum.
         let class = classify(self.last_init_checksum.as_deref(), &rendered.init_checksum);
-        let restart = class == InstallClass::Restart;
+        let restart = class == InstallClass::Restart || self.mta.needs_restart();
 
         // Rolling-restart coordination (003 US6, FR-022/023): restart-class installs
         // serialize across the cluster — at most one node restarting at a time,

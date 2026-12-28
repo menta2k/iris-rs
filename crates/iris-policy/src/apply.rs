@@ -480,7 +480,8 @@ impl PolicyService {
 
         let applied = self.state.get().await?;
         let restart = applied.init_checksum.is_empty()
-            || applied.init_checksum != pending.policy.init_checksum;
+            || applied.init_checksum != pending.policy.init_checksum
+            || self.mta.needs_restart();
         let outcome = self.mta.apply_config(&pending.policy, restart).await?;
 
         let saved = match self
