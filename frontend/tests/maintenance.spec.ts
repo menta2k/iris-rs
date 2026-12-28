@@ -105,6 +105,17 @@ beforeEach(() => {
 
 afterEach(() => page.unmount())
 
+it('asks before it applies routes that do not work', async () => {
+  const preview = replies['/kumo-config/preview'] as Record<string, unknown>
+  preview.route_problems = ['n1 cannot send from 192.0.2.2: n2 has no proxy endpoint.']
+  await open(KumoConfig)
+  expect(page.text()).toContain('n2 has no proxy endpoint')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  await click('Apply configuration')
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('cannot send from all addresses'))
+  expect(sent('POST').filter(([path]) => path === '/kumo-config/apply')).toEqual([])
+})
+
 describe('maintenance', () => {
   it('shows how far each node is', async () => {
     cluster(

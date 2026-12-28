@@ -3,6 +3,7 @@ import { ask } from '../../services/feedback'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
 import DeploymentPanel from '../../components/DeploymentPanel.vue'
+import ProxyRoutes from '../../components/ProxyRoutes.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import { setMaintenance, type Maintenance } from '../../services/cluster'
 import { useAuthStore } from '../../stores/auth'
@@ -115,6 +116,8 @@ const REFRESH_MS = 10_000
 const starting = ref<string | null>(null)
 const reason = ref('')
 const changing = ref(false)
+/** The routes are loaded again when one changes. */
+const endpoints = computed(() => JSON.stringify(status.value?.config_nodes?.map((n) => n.proxy_endpoint)))
 const hasOthers = computed(() => (status.value?.config_nodes?.length ?? 0) > 1)
 
 function serviceState(n: ConfigNode): [string, string] {
@@ -366,6 +369,7 @@ onMounted(load)
             </tbody>
           </table>
         </div>
+        <ProxyRoutes v-if="hasOthers" :endpoints="endpoints" />
       </template>
 
       <h3 class="section">Event buffer</h3>

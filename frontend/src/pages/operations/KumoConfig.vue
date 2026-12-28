@@ -41,6 +41,7 @@ let latest = 0
 const failedTests = computed(() => (tests.value?.data ?? []).filter((t) => !t.passed))
 const panel = ref<{ load: () => Promise<void> } | null>(null)
 
+const routeProblems = computed(() => preview.value?.route_problems ?? [])
 const nodeIds = computed(() => (preview.value?.nodes ?? []).map((n) => n.node_id))
 const isCluster = computed(() => nodeIds.value.length > 1)
 
@@ -97,10 +98,13 @@ async function test(turn: number): Promise<void> {
 
 /** What to ask before Apply, if anything. */
 function doubt(): string {
-  if (testsError.value) return 'The saved tests could not be run. Apply anyway?'
   const failed = failedTests.value.length
-  if (!failed) return ''
-  return `${failed} of ${tests.value?.data.length} saved tests give another result than expected. Apply anyway?`
+  const found = [
+    routeProblems.value.length ? 'Some nodes cannot send from all addresses.' : '',
+    testsError.value ? 'The saved tests could not be run.' : '',
+    failed ? `${failed} of ${tests.value?.data.length} saved tests give another result than expected.` : '',
+  ].filter(Boolean)
+  return found.length ? `${found.join(' ')} Apply anyway?` : ''
 }
 
 async function load(turn: number): Promise<void> {
@@ -257,6 +261,12 @@ onMounted(refresh)
               : []
           "
         />
+      </div>
+      <div v-if="routeProblems.length" role="alert">
+        <h3>Mail that cannot be sent</h3>
+        <ul class="lint">
+          <li v-for="problem in routeProblems" :key="problem">{{ problem }}</li>
+        </ul>
       </div>
       <div v-if="preview.nodes?.length">
         <h3>Nodes</h3>

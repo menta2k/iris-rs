@@ -168,7 +168,8 @@ The relevant config knobs (Step 6) are `kumomta.base_url`, `config_path`,
 
 > **Egress & cross-node routing.** Each node owns its own egress IP(s); a message
 > that must leave via another node's IP hops that owner's SOCKS5 proxy
-> automatically. See [cluster-egress-kumo-proxy.md](./cluster-egress-kumo-proxy.md).
+> automatically. Once Iris runs, `sudo iris proxy install` sets that proxy up on each
+> node: see [cluster-egress-kumo-proxy.md](./cluster-egress-kumo-proxy.md).
 
 ---
 
@@ -251,7 +252,7 @@ IRIS_CLUSTER_DATA_DIR=/var/lib/iris/cluster
 # --- per-node identity (optional; defaults derive from hostname) ---
 # IRIS_NODE_HOSTNAME=iris-1.mail.example.com
 # IRIS_NODE_OWNED_EGRESS_IPS=203.0.113.11        # distinct per node; the leader rejects collisions
-# IRIS_NODE_PROXY_ENDPOINT=10.0.0.11:5000        # this node's SOCKS5 endpoint for cross-node egress
+# IRIS_NODE_PROXY_ENDPOINT=10.0.0.11:5000        # only for a proxy set up by hand; `iris proxy install` registers its own
 
 # --- kumod wiring (real MTA, not the stub) ---
 IRIS_KUMOMTA_STUB=false
@@ -321,8 +322,8 @@ two nodes claiming the same egress IP. Check the full picture (needs a
 > edits, and a newly joined node's seeded listeners, take effect on the next
 > **Apply config**. A VMTA created later needs its Owner node set explicitly.
 >
-> Each node's **proxy endpoint** is edited on **Operations → Cluster Health** and
-> applies by itself on the next reconcile (~5s). `hostname` and spool paths stay
+> Each node's **proxy endpoint** is set by `sudo iris proxy install` on that node, or on
+> **Operations → Cluster Health**, and applies by itself on the next reconcile (~5s). `hostname` and spool paths stay
 > config-driven.
 >
 > If a node's own listener and an "All nodes" listener would claim the same

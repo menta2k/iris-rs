@@ -228,3 +228,55 @@ async fn rotation_needs_permission_and_shows_no_private_key() {
         assert!(!shown.contains(&secret));
     }
 }
+
+#[tokio::test]
+async fn private_keys_can_be_imported() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let uri = format!("{API}/dkim-domains");
+    let key = iris_secrets::generate_dkim_key().unwrap();
+    let body = json!({ "domain": "moved.test", "selector": "old", "private_key": key.private_pem });
+    let (status, made) = h.request("POST", &uri, Some(&t), Some(body.clone())).await;
+    assert_eq!(status.as_u16(), 201, "{made}");
+    assert_eq!(made["data"]["txt_record"], key.txt_record());
+    let id = made["data"]["id"].as_str().unwrap();
+
+    // For a domain that has a key already.
+    let other = iris_secrets::generate_dkim_key().unwrap();
+    let rotation = format!("{uri}/{id}/rotation");
+    let next = json!({ "selector": "next", "private_key": other.private_pem });
+    let (status, started) = h.request("POST", &rotation, Some(&t), Some(next)).await;
+    assert_eq!(status.as_u16(), 201, "{started}");
+    assert_eq!(
+        started["data"]["record"],
+        json!({ "name": "next._domainkey.moved.test", "value": other.txt_record() })
+    );
+
+    let stored: String = sqlx::query_scalar("SELECT private_key FROM dkim_domains")
+        .fetch_one(h.db.pool())
+        .await
+        .unwrap();
+    assert!(!stored.contains("PRIVATE KEY"), "stored encrypted");
+    let details: Vec<String> = sqlx::query_scalar(
+        "SELECT a::text FROM audit_entries a WHERE action LIKE 'dkim.%' ORDER BY occurred_at",
+    )
+    .fetch_all(h.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(details.len(), 2);
+    let secret_line = key.private_pem.lines().nth(1).unwrap();
+    for text in details
+        .iter()
+        .chain([&made.to_string(), &started.to_string()])
+    {
+        assert!(!text.contains("PRIVATE KEY") && !text.contains(secret_line));
+    }
+    assert!(details.iter().all(|d| d.contains("imported")));
+
+    let broken = json!({ "domain": "b.test", "private_key": key.private_pem[..400] });
+    let (status, body) = h.request("POST", &uri, Some(&t), Some(broken)).await;
+    assert_eq!(status.as_u16(), 400);
+    assert!(!body.to_string().contains(secret_line), "{body}");
+}

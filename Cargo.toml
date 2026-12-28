@@ -130,7 +130,7 @@ rust-embed = { version = "8", features = ["mime-guess"] }
 # Misc
 uuid = { version = "1", features = ["v1", "v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk", "network"] }
 time = "0.3"
 
 [workspace.lints.rust]

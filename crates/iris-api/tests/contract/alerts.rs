@@ -43,7 +43,7 @@ async fn a_new_installation_has_rules_without_channels() {
     let kinds = kinds["data"].as_array().unwrap();
     let body = get(&h, &viewer, "/rules").await;
     let rules = body["data"].as_array().unwrap();
-    assert_eq!((kinds.len(), rules.len()), (14, 14));
+    assert_eq!((kinds.len(), rules.len()), (15, 15));
     for kind in kinds {
         let rule = rules.iter().find(|r| r["kind"] == kind["kind"]).unwrap();
         assert_eq!(

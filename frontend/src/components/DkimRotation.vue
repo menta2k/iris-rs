@@ -9,6 +9,8 @@ const props = defineProps<{ domain: DomainHealth; writable: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const selector = ref('')
+const importing = ref(false)
+const privateKey = ref('')
 const busy = ref(false)
 const error = ref('')
 const seen = ref<string[]>([])
@@ -30,6 +32,14 @@ async function run(what: () => Promise<unknown>): Promise<void> {
     busy.value = false
   }
 }
+async function start(): Promise<void> {
+  const key = importing.value ? privateKey.value.trim() : ''
+  await run(() => startRotation(props.domain.id, selector.value.trim(), key))
+  if (!error.value) {
+    privateKey.value = ''
+    importing.value = false
+  }
+}
 async function end(question: string): Promise<void> {
   if ((await ask(question, 'End rotation'))) await run(() => endRotation(props.domain.id))
 }
@@ -42,9 +52,21 @@ async function end(question: string): Promise<void> {
     <p v-if="rotation?.state === 'retired'">
       The old key is deleted. You can now remove the record <code>{{ rotation.old_record_name }}</code> from the DNS.
     </p>
-    <form v-if="writable && (!rotation || rotation.state === 'retired')" @submit.prevent="run(() => startRotation(domain.id, selector.trim()))">
+    <form v-if="writable && (!rotation || rotation.state === 'retired')" @submit.prevent="start">
       <label>New selector <input v-model="selector" placeholder="chosen by date" /></label>
-      <button type="submit" :disabled="busy">Make a new key</button>
+      <label class="check"><input v-model="importing" type="checkbox" /> Import a private key</label>
+      <label v-if="importing" class="key">
+        Private key
+        <textarea
+          v-model="privateKey"
+          rows="6"
+          required
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="RSA in PEM form, without a passphrase"
+        ></textarea>
+      </label>
+      <button type="submit" :disabled="busy">{{ importing ? 'Import this key' : 'Make a new key' }}</button>
       <button v-if="rotation" type="button" class="btn-ghost" :disabled="busy" @click="run(() => endRotation(domain.id))">Hide this note</button>
     </form>
 
@@ -92,6 +114,9 @@ async function end(question: string): Promise<void> {
 .rotation p { margin: 6px 0; }
 .rotation form, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
 .rotation label { display: grid; gap: 4px; }
+.rotation label.check { display: flex; align-items: center; }
+.rotation label.key { flex-basis: 100%; }
+.key textarea { width: 100%; font-family: var(--font-mono, monospace); }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; }
 dd { margin: 0; }
 code { overflow-wrap: anywhere; }

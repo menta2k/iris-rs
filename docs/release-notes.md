@@ -1,6 +1,22 @@
 # Release notes
 
-## Unreleased admin changes (spec 020)
+## v0.6.0: routes between nodes, and DKIM import (spec 021)
+
+- **You may get an alert after the update.** In a cluster, nodes send from the addresses of
+  other nodes through kumo-proxy. Iris generated these routes, but never noticed if the proxy
+  was missing; such mail failed. Every node now checks its routes each minute. The result is
+  on **Cluster Health** and in **Self Test**, **Apply** asks first if a route fails, and the
+  alert *Proxy route failing* is on by default. A single node without proxies sees no change.
+- **`sudo iris proxy install`** sets up kumo-proxy on a node as a service, checks it and
+  registers it in the cluster. Run it on every node that owns a sending address, and let only
+  the other nodes reach its port. A proxy that you set up by hand is left alone. See
+  [cluster-egress-kumo-proxy.md](./cluster-egress-kumo-proxy.md).
+- **DKIM keys can be imported**, for a new domain and when replacing a key: RSA, 1024 to 4096
+  bits, PEM without a passphrase. See [per-domain.md](./per-domain.md#importing-a-dkim-key).
+- Update all nodes. The routes of a node with an earlier version are shown as unknown. The
+  generated policy does not change, so there is nothing to apply. Migration 0035 adds a table.
+
+## v0.5.0: admin changes (spec 020)
 
 - Admin lists now search all matching records and show filtered totals. Searches
   treat `%` and `_` literally. Audit details and raw messages stay outside search.
@@ -26,7 +42,7 @@ Before reverting the API, block `/api/v1/events/stream` at the proxy or restrict
 it to mail readers because the older API accepted any session. Rolling back
 binaries leaves saved settings, role changes and rotated credentials in place.
 
-## Unreleased: policy simulator (spec 019)
+## v0.5.0: policy simulator (spec 019)
 
 - **Tools → Policy Simulator** shows what KumoMTA would do with a message, and why: accepted
   or refused, inbound route, queue, VMTA group and addresses. It runs the generated policy
@@ -41,7 +57,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
 - The generated policy looks a little different, so the configuration is shown as not applied
   after the update, without a changed entry. Apply it once.
 
-## Unreleased: IP reputation and warm-up (spec 016)
+## v0.5.0: IP reputation and warm-up (spec 016)
 
 **What changes for existing installations**
 
@@ -76,7 +92,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
   24 hours, blocklists, reverse DNS and warm-up, and the numbers per mailbox provider.
 - A new alert rule reports a warm-up that Iris paused.
 
-## Unreleased: alerting and incidents (spec 015)
+## v0.5.0: alerting and incidents (spec 015)
 
 - **Iris notices problems by itself**: stalled workers, silent nodes, nodes with another
   configuration, stopped deployments, large and old queues, high bounce, deferral and
@@ -89,7 +105,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
 - Webhooks of alerts have an additional field `incident`. Repeated attempts keep their `id`.
 - New permissions `alerts:read` (all built-in roles) and `alerts:write` (owner and operator).
 
-## Unreleased: domain health and suppression center (spec 018)
+## v0.5.0: domain health and suppression center (spec 018)
 
 **What changes for existing installations**
 
@@ -112,7 +128,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
   [Per-domain settings](per-domain.md#replacing-a-dkim-key).
 - Creating, switching and replacing DKIM keys, suppressions and bounce rules are in the audit log.
 
-## Unreleased: maintenance and applying node by node (spec 017)
+## v0.5.0: maintenance and applying node by node (spec 017)
 
 - **Operations → Cluster Health → Start maintenance** takes a node out of service: it
   refuses new mail with a temporary error, sends what it has, and the page says when it
@@ -125,7 +141,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
   Cluster Health if the leader had not changed. It is now `catching_up`.
 - Update all nodes before you use either: earlier versions ignore both.
 
-## Unreleased: queue management (spec 014)
+## v0.5.0: queue management (spec 014)
 
 - **Operations → Queues** shows what is waiting on all nodes, how it changed in the last
   hour, the oldest message, the next attempt and why mail is waiting. Queues can be
@@ -144,7 +160,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
 - In a cluster, nodes that are not updated yet are missing on the page and do not follow
   actions.
 
-## Unreleased: provider analytics (spec 013)
+## v0.5.0: provider analytics (spec 013)
 
 - **Overview → Providers** shows delivery, bounce, deferral and complaint rates per
   mailbox provider and sending VMTA for up to 90 days, their course, and the most
@@ -161,7 +177,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
   recorded before has no provider, so it is assigned by domain: company domains hosted at
   Google or Microsoft count as "Other". 20 million records took 2.5 minutes.
 
-## Unreleased: message timeline (spec 012)
+## v0.5.0: message timeline (spec 012)
 
 - **Monitoring → Message Search** finds a message by recipient, sender or id and shows
   what happened to it. The details in Mail Logs show the same.
@@ -175,7 +191,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
 - **The upgrade builds two indexes** on the mail log. This took about 1 minute per 10
   million records on a desktop computer. New records wait in Redis meanwhile.
 
-## Unreleased: configuration history (spec 011)
+## v0.5.0: configuration history (spec 011)
 
 - **Apply refuses what you have not seen.** If the configuration changed since you
   opened the page, nothing is applied and the page shows the new changes. Scripts that
@@ -196,7 +212,7 @@ binaries leaves saved settings, role changes and rotated credentials in place.
 - **Bare-metal installations:** remove `IRIS_KUMOMTA_RELOAD_COMMAND` if it is
   `systemctl reload kumomta`. It never worked, and Apply reports it as an error.
 
-## Unreleased: live integrations (spec 010)
+## v0.5.0: live integrations (spec 010)
 
 Read this before upgrading: several functions reported success without doing
 anything. They now work, or say why not.
@@ -237,7 +253,7 @@ until an administrator allows it once** under Operations → Retention. Check th
 policies first. The audit log is kept for at least 90 days whatever its policy says.
 The first run can take long, because it compresses all old data.
 
-## Unreleased: runtime reliability (spec 009)
+## v0.5.0: runtime reliability (spec 009)
 
 Read this before upgrading: some settings that were stored but ignored now work.
 

@@ -9,8 +9,8 @@ use iris_redis::SuppressionCache;
 use iris_secrets::Cipher;
 use iris_workers::{
     CertificateFiles, CertificateJob, DsnIngestor, DsnWorker, LeaderOnly, LogIngestor,
-    LogStreamWorker, MailEventSink, ProbeJob, ProbeServices, SettingsProvider, StreamSource,
-    Supervisor, SuppressionSyncWorker,
+    LogStreamWorker, MailEventSink, ProbeJob, ProbeServices, ProxyRoutesJob, SettingsProvider,
+    StreamSource, Supervisor, SuppressionSyncWorker,
 };
 
 use crate::redis::{self, DSN_STREAM, MAIL_STREAM, STREAM_GROUP};
@@ -49,7 +49,7 @@ pub fn status_node_id(cfg: &Config) -> String {
     if cfg.cluster.enabled && !node_id.is_empty() {
         node_id.to_string()
     } else {
-        "local".to_string()
+        iris_core::proxy_route::SINGLE_NODE.to_string()
     }
 }
 
@@ -65,6 +65,21 @@ pub fn spawn_queues(
     let (job, report) = iris_workers::queue_jobs(repo, mta, node_id);
     supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), leader.clone())));
     supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(report), leader)));
+}
+
+/// Every node looks after its own routes (spec 021).
+pub fn spawn_proxy_routes(cfg: &Config, supervisor: &Supervisor, pool: &sqlx::PgPool) {
+    let node_id = status_node_id(cfg);
+    let nodes = || Arc::new(iris_db::PgNodeRegistryRepository::new(pool.clone())) as _;
+    let job = Arc::new(ProxyRoutesJob::new(
+        node_id.clone(),
+        Arc::new(iris_db::PgOutboundRepository::new(pool.clone())),
+        Arc::new(iris_db::PgConfigStateRepository::new(pool.clone())),
+        cfg.cluster.enabled.then(nodes),
+        Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
+    ));
+    let everywhere = Arc::new(iris_cluster::PermanentLeader::new(node_id));
+    supervisor.spawn(Arc::new(LeaderOnly::new(job, everywhere)));
 }
 
 /// Each source has its own connection because its reads block.

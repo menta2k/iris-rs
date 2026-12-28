@@ -22,6 +22,7 @@ pub mod notifications;
 pub mod observe;
 pub mod operations;
 pub mod outbound;
+pub mod proxy_routes;
 pub mod queues;
 pub mod rbl;
 pub mod retention;

@@ -206,7 +206,7 @@ function openEdit(row: Row): void {
   for (const f of spec.value.fields) {
     // Never pre-fill secrets: a password field stays blank, and an empty value
     // is omitted on submit so the stored secret is left unchanged.
-    if (f.type === 'password') continue
+    if (f.type === 'password' || f.type === 'secret-text') continue
     if (f.type === 'list') {
       form[f.key] = Array.isArray(row[f.key]) ? (row[f.key] as string[]).join('\n') : ''
     } else if (f.type === 'json') {
@@ -348,7 +348,7 @@ function buildBody(): Row {
       delete body[f.key]
       continue
     }
-    if (f.type === 'password' && (body[f.key] === '' || body[f.key] === undefined)) {
+    if ((f.type === 'password' || f.type === 'secret-text') && !String(body[f.key] ?? '').trim()) {
       delete body[f.key]
     } else if (f.type === 'list') {
       // Split the textarea on commas/newlines into a trimmed, non-empty array.
@@ -498,6 +498,16 @@ watch(
               >
                 <option v-for="o in optionsFor(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
+              <textarea
+                v-else-if="f.type === 'secret-text'"
+                :id="`field-${f.key}`"
+                v-model="form[f.key] as string"
+                rows="6"
+                class="mono"
+                autocomplete="off"
+                spellcheck="false"
+                :placeholder="f.placeholder"
+              ></textarea>
               <textarea
                 v-else-if="f.type === 'list'"
                 :id="`field-${f.key}`"

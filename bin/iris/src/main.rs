@@ -33,6 +33,7 @@ use tracing_subscriber::EnvFilter;
 
 mod doctor;
 mod integrations;
+mod proxy;
 mod redis;
 mod workers;
 
@@ -50,6 +51,9 @@ async fn main() -> anyhow::Result<()> {
     // Two TLS implementations are compiled in, so libraries cannot pick one themselves.
     let _ = rustls::crypto::ring::default_provider().install_default();
 
+    if let Some(code) = proxy::command().await {
+        std::process::exit(code);
+    }
     let config_path = parse_config_arg();
     let cfg = Config::load(config_path.as_deref())?;
 
@@ -390,6 +394,7 @@ async fn main() -> anyhow::Result<()> {
         policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
         ip_health: ip_health.clone(),
         ip_checks: ip_checks.clone(),
+        proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
         queues: queues.clone(),
         verp_key: workers::verp_key(&cfg),
         auth,
@@ -468,6 +473,7 @@ async fn main() -> anyhow::Result<()> {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
     }
     workers::spawn_queues(&cfg, &supervisor, queues, mta_for_queues);
+    workers::spawn_proxy_routes(&cfg, &supervisor, &pool);
     supervisor.spawn(Arc::new(LeaderOnly::new(
         Arc::new(iris_workers::StatisticsJob::new(analytics)),
         leadership.clone(),

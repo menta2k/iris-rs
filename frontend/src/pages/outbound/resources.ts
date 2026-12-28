@@ -7,6 +7,8 @@ export type FieldType =
   | 'number'
   | 'checkbox'
   | 'password'
+  /** A secret of several lines, such as a private key. Never shown again. */
+  | 'secret-text'
   | 'select'
   | 'list'
   | 'json'
@@ -342,12 +344,19 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   dkim: {
     signing: true,
     title: 'DKIM Domains',
-    description: 'Signing domains and selectors. Generate a key, then publish the TXT record.',
+    description:
+      'Signing domains and selectors. Generate a key or import the one you use already, then publish the TXT record.',
     path: '/dkim-domains',
     columns: ['domain', 'selector', 'enabled', 'txt_record'],
     fields: [
       { key: 'domain', label: 'Domain', type: 'text' },
       { key: 'selector', label: 'Selector', type: 'text', default: 'default' },
+      {
+        key: 'private_key',
+        label: 'Private key to import (optional)',
+        type: 'secret-text',
+        placeholder: 'RSA in PEM form, without a passphrase. Leave it empty to generate a new key.',
+      },
     ],
     writePermission: 'dkim:write',
   },

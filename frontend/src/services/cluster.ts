@@ -50,3 +50,19 @@ export const listDeployments = async (): Promise<Deployment[]> =>
 export async function resolveDeployment(id: number, action: Resolution): Promise<void> {
   await apiFetch(`/cluster/deployments/${id}/${action}`, { method: 'POST' })
 }
+
+/** Whether a node can send from an address, directly or through a proxy (spec 021). */
+export interface ProxyRoute {
+  node_id: string
+  ip: string
+  owner_node: string | null
+  endpoint: string | null
+  state: 'works' | 'no_proxy' | 'unreachable' | 'not_a_proxy' | 'login_required' | 'address_missing' | 'unknown'
+  level: 'ok' | 'warning' | 'failed' | 'unknown'
+  detail: string
+  advice: string
+  checked_at: string | null
+}
+
+export const fetchProxyRoutes = async (): Promise<ProxyRoute[]> =>
+  (await apiFetch<{ data: ProxyRoute[] }>('/cluster/proxy-routes')).data

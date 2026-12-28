@@ -9,6 +9,7 @@ pub mod diff;
 pub mod history;
 pub mod lint;
 pub mod node_identity;
+pub mod proxy_routes;
 pub mod render;
 pub mod restore_plan;
 pub mod snapshot;

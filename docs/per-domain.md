@@ -2,8 +2,8 @@
 
 iris-rs tracks deliverability posture per recipient/sending domain.
 
-- **DKIM Domains** — generate + store (encrypted) signing keys; the renderer
-  emits `msg:dkim_sign(...)` per signer.
+- **DKIM Domains** — generate or import signing keys, stored encrypted; the renderer
+  emits `msg:dkim_sign(...)` per signer. See [Importing a DKIM key](#importing-a-dkim-key).
 - **TLS Policy** — `require` / `relax` / `disable` per receiving domain for
   broken-cert receivers; rendered into the egress TLS decision.
 - **Suppressions** — Redis-backed list with TTL + per-mailclass entries; hard
@@ -33,6 +33,21 @@ receivers see another address. Changes are kept for 400 days.
 
 API: `GET /api/v1/domains/health`, `GET /api/v1/domains/{domain}/health/changes`
 (`dkim:read`), `POST /api/v1/domains/{domain}/check` (`dkim:write`).
+
+## Importing a DKIM key
+
+To keep signing with a key that is published already, for example when moving from
+OpenDKIM or another mail server, paste the private key when adding the domain, and use the
+same selector. The TXT record then stays as it is; Domain Health confirms that both match.
+For a domain that has a key in Iris already, choose *Import a private key* where a new key
+is made; the steps below stay the same.
+
+The key must be RSA with 1024 to 4096 bits, in PEM form (`BEGIN PRIVATE KEY` or
+`BEGIN RSA PRIVATE KEY`) and without a passphrase. It is stored encrypted and never shown
+again. Ed25519 keys cannot be used.
+
+API: the optional `private_key` of `POST /api/v1/dkim-domains` and
+`POST /api/v1/dkim-domains/{id}/rotation`.
 
 ## Replacing a DKIM key
 
