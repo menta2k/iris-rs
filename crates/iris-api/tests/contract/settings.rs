@@ -53,7 +53,13 @@ async fn every_setting_says_when_it_applies() {
     let (_, reply) = h.request("GET", URI, Some(&t), None).await;
     let applies = reply["applies"].as_object().expect("applies");
     for name in reply["data"].as_object().unwrap().keys() {
-        let want = if ["bounce_domain", "record_message_events"].contains(&name.as_str()) {
+        let want = if [
+            "bounce_domain",
+            "signed_return_addresses",
+            "record_message_events",
+        ]
+        .contains(&name.as_str())
+        {
             "apply"
         } else {
             "live"

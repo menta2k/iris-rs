@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use iris_core::{
     parse_arf, DomainResult, FeedbackRepository, NewFeedbackReport, NewSuppression,
-    SuppressionRepository, VerpKey,
+    SuppressionRepository,
 };
 
+use crate::return_address::ReturnAddressKeys;
 use crate::settings::{suppression_ttl, SettingsProvider};
 
 /// Outcome of ingesting one ARF report.
@@ -26,7 +27,7 @@ pub struct FblIngestor {
     feedback: Arc<dyn FeedbackRepository>,
     suppressions: Arc<dyn SuppressionRepository>,
     settings: Arc<SettingsProvider>,
-    verp: Option<VerpKey>,
+    keys: ReturnAddressKeys,
 }
 
 impl std::fmt::Debug for FblIngestor {
@@ -46,14 +47,14 @@ impl FblIngestor {
             feedback,
             suppressions,
             settings,
-            verp: None,
+            keys: ReturnAddressKeys::default(),
         }
     }
 
     /// Find out from signed return addresses which message a complaint is about.
     #[must_use]
-    pub fn with_verp_key(self, verp: Option<VerpKey>) -> Self {
-        Self { verp, ..self }
+    pub fn with_keys(self, keys: ReturnAddressKeys) -> Self {
+        Self { keys, ..self }
     }
 
     /// Ingest a raw ARF message.
@@ -80,9 +81,9 @@ impl FblIngestor {
             gate.is_none_or(|l| !l.require_verification || l.verified)
         };
 
-        let message_id = match (&self.verp, &arf.original_mail_from) {
-            (Some(key), Some(address)) => key.message_id(address),
-            _ => None,
+        let message_id = match &arf.original_mail_from {
+            Some(address) => self.keys.message_id(address).await?,
+            None => None,
         };
         self.feedback
             .record_report(NewFeedbackReport {

@@ -12,7 +12,7 @@ use iris_core::{
     DmarcRepository, DomainError, DomainResult, FeedbackRepository, NewFeedbackReport,
     NewSuppression, SuppressionRepository, VerpKey,
 };
-use iris_workers::{DmarcIngestor, FblIngestor, SettingsProvider};
+use iris_workers::{DmarcIngestor, FblIngestor, ReturnAddressKeys, SettingsProvider};
 use uuid::Uuid;
 
 // ---- fakes ----
@@ -204,7 +204,9 @@ async fn a_complaint_is_linked_to_its_message_by_signature() {
         Arc::new(FakeSuppressions::default()),
         settings(true),
     )
-    .with_verp_key(Some(VerpKey::new("secret", 16)));
+    .with_keys(ReturnAddressKeys::configured(Some(VerpKey::new(
+        "secret", 16,
+    ))));
     let genuine = iris_core::encode_verp_return_path("m-1", b"secret", "bounce.test", 16);
     let forged = iris_core::encode_verp_return_path("m-1", b"other", "bounce.test", 16);
     for from in [&genuine, &forged] {

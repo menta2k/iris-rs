@@ -10,9 +10,11 @@ vi.mock('../src/services/http', async (importOriginal) => ({
 
 import Operations from '../src/pages/operations/Operations.vue'
 import { apiFetch } from '../src/services/http'
+import type { ReturnAddresses } from '../src/services/returnAddresses'
 
 const saved = {
   bounce_domain: 'bounce.example.com',
+  signed_return_addresses: false,
   suppression_ttl_secs: 2592000,
   auto_suppress_hard_bounces: true,
   soft_bounce_threshold: 5,
@@ -21,12 +23,21 @@ const saved = {
 }
 const applies = {
   bounce_domain: 'apply',
+  signed_return_addresses: 'apply',
   suppression_ttl_secs: 'live',
   auto_suppress_hard_bounces: 'live',
   soft_bounce_threshold: 'live',
   fbl_require_verification: 'live',
   record_message_events: 'apply',
 }
+
+const domain = (from: string) => ({
+  from_domain: from,
+  bounce_domain: `bounce.${from}`,
+  mx: ['mx10.example.net', 'mx11.example.net'],
+  spf: 'v=spf1 ip4:203.0.113.1 -all',
+})
+let records: ReturnAddresses
 
 async function open(): Promise<VueWrapper> {
   const wrapper = mount(Operations)
@@ -42,10 +53,12 @@ async function save(wrapper: VueWrapper): Promise<string> {
 
 describe('Global settings', () => {
   beforeEach(() => {
+    records = { enabled: false, from_file: false, problem: null, domains: [] }
     setActivePinia(createPinia())
-    useAuthStore().user = {id:'owner',email:'owner@example.test',roles:[],permissions:['settings:write']}
+    useAuthStore().user = {id:'owner',email:'owner@example.test',roles:[],permissions:['settings:read','settings:write']}
     vi.clearAllMocks()
     vi.mocked(apiFetch).mockImplementation(async (path: string, options?: { body?: unknown }) => {
+      if (path.endsWith('/return-addresses')) return { data: records }
       return { data: { ...saved, ...(options?.body as object | undefined) }, applies }
     })
   })
@@ -69,5 +82,42 @@ describe('Global settings', () => {
 
     await wrapper.get('[data-setting="record_message_events"] input').setValue(true)
     expect(await save(wrapper)).toContain('Apply config to start recording')
+  })
+
+  it('lists the DNS records after signed return addresses are turned on', async () => {
+    const wrapper = await open()
+    expect(wrapper.find('pre').exists()).toBe(false)
+    records = { enabled: true, from_file: false, problem: null, domains: [domain('cars.test'), domain('jobs.test')] }
+    await wrapper.get('[data-setting="signed_return_addresses"] input').setValue(true)
+    expect(await save(wrapper)).toContain('Create the DNS records below')
+    expect(wrapper.get('pre').text().split('\n')).toEqual([
+      'bounce.cars.test. IN MX 10 mx10.example.net.',
+      'bounce.cars.test. IN MX 10 mx11.example.net.',
+      'bounce.cars.test. IN TXT "v=spf1 ip4:203.0.113.1 -all"',
+      'bounce.jobs.test. IN MX 10 mx10.example.net.',
+      'bounce.jobs.test. IN MX 10 mx11.example.net.',
+      'bounce.jobs.test. IN TXT "v=spf1 ip4:203.0.113.1 -all"',
+    ])
+  })
+
+  it('says why nothing is signed', async () => {
+    records = { enabled: true, from_file: true, problem: null, domains: [] }
+    const text = (await open()).get('[data-setting="signed_return_addresses"]').text()
+    expect(text).toContain('configuration file of this node')
+    expect(text).toContain('no sending domain has an enabled DKIM key')
+  })
+
+  it('names what else uses a bounce domain', async () => {
+    records = { enabled: true, from_file: false, problem: 'b.test is a sending domain (DKIM)', domains: [] }
+    const text = (await open()).get('[data-setting="signed_return_addresses"]').text()
+    expect(text).toContain('b.test is a sending domain')
+    expect(text).not.toContain('no sending domain has')
+  })
+
+  it('warns about bounces to the previous domain when both change', async () => {
+    const wrapper = await open()
+    await wrapper.get('[data-setting="bounce_domain"] input').setValue('bounce.{domain}')
+    await wrapper.get('[data-setting="signed_return_addresses"] input').setValue(true)
+    expect(await save(wrapper)).toContain('Later bounces to bounce.example.com are then refused')
   })
 })

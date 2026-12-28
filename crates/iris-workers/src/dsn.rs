@@ -9,11 +9,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use iris_core::{
     classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure, parse_final_recipient,
-    verify_verp_return_path, DomainResult, IngestEffect, IngestRepository, NewDsn,
+    DomainResult, IngestEffect, IngestRepository, NewDsn, VerpKey,
 };
 use iris_redis::StreamMessage;
 use tokio::time::Instant;
 
+use crate::return_address::ReturnAddressKeys;
 use crate::settings::{failure_effect, Failure, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
@@ -38,8 +39,8 @@ const FORGET_AFTER: Duration = Duration::from_secs(3_600);
 enum Proof {
     /// Nothing: bounces are recorded, but have no effect.
     None,
-    /// A return address signed with this secret (spec 004 US1).
-    Signature { secret: String, hmac_len: usize },
+    /// A return address signed with one of these (spec 004 US1, spec 026).
+    Signature(ReturnAddressKeys),
     /// Whoever hands it over was authorised to suppress addresses.
     Caller,
 }
@@ -104,11 +105,16 @@ impl DsnIngestor {
     /// address is recorded but NEVER suppresses anyone (spec 004 SC-002).
     #[must_use]
     pub fn with_verp_secret(self, secret: impl Into<String>, hmac_len: usize) -> Self {
+        self.with_keys(ReturnAddressKeys::configured(Some(VerpKey::new(
+            secret, hmac_len,
+        ))))
+    }
+
+    /// The same, for all secrets that this node knows (spec 026).
+    #[must_use]
+    pub fn with_keys(self, keys: ReturnAddressKeys) -> Self {
         Self {
-            proof: Proof::Signature {
-                secret: secret.into(),
-                hmac_len,
-            },
+            proof: Proof::Signature(keys),
             ..self
         }
     }
@@ -123,12 +129,10 @@ impl DsnIngestor {
     }
 
     /// The message that the return address belongs to, if it is genuine.
-    fn message_id(&self, verp: Option<&str>) -> Option<String> {
-        match &self.proof {
-            Proof::Signature { secret, hmac_len } => {
-                verify_verp_return_path(verp?, secret.as_bytes(), *hmac_len)
-            }
-            Proof::None | Proof::Caller => None,
+    async fn message_id(&self, verp: Option<&str>) -> DomainResult<Option<String>> {
+        match (&self.proof, verp) {
+            (Proof::Signature(keys), Some(address)) => keys.message_id(address).await,
+            _ => Ok(None),
         }
     }
 
@@ -139,8 +143,8 @@ impl DsnIngestor {
                 .and_then(decode_verp)
                 .map_or(Subject::Claimed(None), Subject::Proven)),
             Proof::None => Ok(Subject::Claimed(claimed())),
-            Proof::Signature { .. } => {
-                let Some(message_id) = self.message_id(verp) else {
+            Proof::Signature(_) => {
+                let Some(message_id) = self.message_id(verp).await? else {
                     return Ok(Subject::Claimed(claimed()));
                 };
                 let recipient = self.repo.message_recipient(&message_id).await?;
@@ -199,7 +203,7 @@ impl DsnIngestor {
             recipient: recipient.clone(),
             classification: classification.clone(),
             raw: raw.to_string(),
-            message_id: self.message_id(verp),
+            message_id: self.message_id(verp).await?,
         };
         let outcome = self.repo.ingest_dsn(dsn, effect).await?;
         Ok(DsnOutcome {

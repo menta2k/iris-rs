@@ -145,6 +145,7 @@ impl VerpConfig {
                 .collect(),
             accepted_domains: Vec::new(),
             hmac_len: self.hmac_len,
+            key_path: String::new(),
         }
     }
 }

@@ -324,6 +324,69 @@ async fn authorizes(dns: &dyn DnsProbe, domain: &str, ips: &BTreeSet<IpAddr>) ->
     CheckResult::pass(SPF, domain, NAME, Some("all egress IPs are allowed".into()))
 }
 
+/// A domain that bounces come back to: its mail must arrive here, and receivers look for the
+/// SPF record of the return address there.
+pub async fn check_bounce_domain(
+    dns: &dyn DnsProbe,
+    domain: &str,
+    egress_ips: &[String],
+) -> Vec<CheckResult> {
+    let mut out = vec![check_bounce_mx(dns, domain, egress_ips).await];
+    out.extend(check_spf(dns, domain, egress_ips).await);
+    out
+}
+
+async fn check_bounce_mx(dns: &dyn DnsProbe, domain: &str, egress_ips: &[String]) -> CheckResult {
+    const NAME: &str = "bounce_mx";
+    let hosts = match dns.mx(domain).await {
+        Ok(hosts) => hosts,
+        Err(e) => {
+            let hint = "MX lookup failed (error/timeout); retry or check the resolver.";
+            return CheckResult::unknown(DNS, domain, NAME, Some(e.0), hint);
+        }
+    };
+    if hosts.iter().all(|h| h == ".") {
+        return CheckResult::fail(
+            DNS,
+            domain,
+            NAME,
+            Some("no MX record".into()),
+            "Bounces cannot come back. Publish the MX records listed under Operations, Global Settings.",
+        );
+    }
+    let own: BTreeSet<IpAddr> = egress_ips.iter().filter_map(|ip| ip.parse().ok()).collect();
+    let (mut elsewhere, mut unresolved) = (vec![], vec![]);
+    for host in &hosts {
+        match dns.lookup_ip(host.trim_end_matches('.')).await {
+            Ok(ips) if ips.iter().any(|ip| own.contains(ip)) => {}
+            Ok(ips) if !ips.is_empty() => {
+                let ips: Vec<String> = ips.iter().map(ToString::to_string).collect();
+                elsewhere.push(format!("{host} ({})", ips.join(", ")));
+            }
+            Ok(_) | Err(_) => unresolved.push(host.clone()),
+        }
+    }
+    if !elsewhere.is_empty() {
+        return CheckResult::warn(
+            DNS,
+            domain,
+            NAME,
+            Some(format!("leads to {}", elsewhere.join(", "))),
+            "This is not the address of a VMTA. If it is another server, bounces are lost: let the MX lead to the nodes. If the nodes take mail at other addresses, this is right.",
+        );
+    }
+    if !unresolved.is_empty() {
+        return CheckResult::warn(
+            DNS,
+            domain,
+            NAME,
+            Some(format!("without an address: {}", unresolved.join(", "))),
+            "Bounces cannot be delivered to these hosts. Give them an A record or remove them from the MX.",
+        );
+    }
+    CheckResult::pass(DNS, domain, NAME, Some(hosts.join(", ")))
+}
+
 /// MX of a sending domain: replies and bounces need it, and some receivers check it.
 pub async fn check_domain_mx(dns: &dyn DnsProbe, domain: &str) -> CheckResult {
     match dns.mx(domain).await {

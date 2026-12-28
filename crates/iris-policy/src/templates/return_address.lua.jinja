@@ -1,0 +1,26 @@
+-- The bounce domain of a message: the one of its From domain or, as for DKIM, of the
+-- nearest parent. Without one, the message keeps its sender.
+local function iris_bounce_domain(msg)
+  local ok, from = pcall(function() return msg:from_header() end)
+  local domain = ok and from and from.domain and string.lower(from.domain) or nil
+  while domain do
+    if IRIS_BOUNCE_BY_FROM[domain] then return IRIS_BOUNCE_BY_FROM[domain] end
+    domain = domain:match('%.(.+)$')
+  end
+  return IRIS_BOUNCE_DEFAULT ~= '' and IRIS_BOUNCE_DEFAULT or nil
+end
+local function iris_verp_rewrite(msg)
+  local from = msg:sender()
+  local bounce_domain = iris_bounce_domain(msg)
+  -- Bounces have no sender and must not get one.
+  if not bounce_domain or not from or (from.email or '') == '' then return end
+  local mid = tostring(msg:id())
+  local ok, mac = pcall(kumo.digest.hmac_sha256, IRIS_VERP_KEY, mid)
+  if not ok then
+    kumo.log_error('return address not signed, the sender is kept: ' .. tostring(mac))
+    return
+  end
+  -- Log records name the sender as it was, not the return address.
+  msg:set_meta('iris_sender', from.email)
+  msg:set_sender(string.format('b+%s.%s@%s', string.sub(tostring(mac), 1, IRIS_VERP_HMAC_LEN), mid, bounce_domain))
+end

@@ -11,12 +11,16 @@ use iris_core::{
 /// materialized onto a volume both iris and kumod mount.
 #[must_use]
 pub fn dkim_key_path(selector: &str, domain: &str) -> String {
-    let dir = std::env::var("IRIS_DKIM_KEY_DIR")
+    format!("{}/{selector}.{domain}.key", key_folder())
+}
+
+/// Where Iris writes keys and KumoMTA reads them.
+pub(crate) fn key_folder() -> String {
+    std::env::var("IRIS_DKIM_KEY_DIR")
         .ok()
         .map(|d| d.trim_end_matches('/').to_string())
         .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| "/opt/kumomta/etc/dkim".to_string());
-    format!("{dir}/{selector}.{domain}.key")
+        .unwrap_or_else(|| "/opt/kumomta/etc/dkim".to_string())
 }
 
 /// The snapshot of `catalog`. Disabled signers, routes and users are left out.

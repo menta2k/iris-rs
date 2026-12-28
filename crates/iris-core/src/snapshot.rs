@@ -10,11 +10,16 @@ use std::collections::BTreeMap;
 
 use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 
-/// The current policy/template format version this binary renders. Stamped into
-/// a published snapshot so a node running an older binary refuses to render a
-/// snapshot it cannot (spec FR-026, research D3). Bump when the rendered policy
-/// shape changes in a way older binaries cannot produce.
-pub const CURRENT_POLICY_FORMAT: u32 = 1;
+/// The newest policy/template format version this binary renders. A node running an older
+/// binary refuses to render a snapshot it cannot (spec FR-026, research D3). A snapshot is
+/// stamped with the format it needs, see [`ConfigSnapshot::needed_format`].
+pub const CURRENT_POLICY_FORMAT: u32 = 2;
+
+/// What every binary can render.
+const FIRST_POLICY_FORMAT: u32 = 1;
+/// The secret for return addresses comes from a file (spec 026). Earlier binaries would
+/// ignore that and sign with an empty secret.
+const KEY_FILE_POLICY_FORMAT: u32 = 2;
 
 /// Resolved global settings that override process-config defaults at render time
 /// (spec FR-036). Filled further in US7.
@@ -162,6 +167,10 @@ pub struct VerpSettings {
     /// Hex-char length of the return-path authenticator (clamped 8..=64 at use).
     #[serde(default)]
     pub hmac_len: u8,
+    /// Spec 026: the file with the secret of the cluster, on every node. Empty: the secret is
+    /// in the environment of KumoMTA. Left out of the JSON then, as earlier binaries do.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_path: String,
 }
 
 /// A per-from-domain bounce-domain override (spec 004 US1).
@@ -242,7 +251,7 @@ impl Default for ConfigSnapshot {
             warmups: Vec::new(),
             node_scoped: false,
             epoch: 0,
-            policy_format: CURRENT_POLICY_FORMAT,
+            policy_format: FIRST_POLICY_FORMAT,
         }
     }
 }
@@ -351,6 +360,16 @@ pub trait SecretMaterializer: Send + Sync {
 }
 
 impl ConfigSnapshot {
+    /// The format that a node must know to render this.
+    #[must_use]
+    pub fn needed_format(&self) -> u32 {
+        if self.global.verp.key_path.is_empty() {
+            FIRST_POLICY_FORMAT
+        } else {
+            KEY_FILE_POLICY_FORMAT
+        }
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -452,11 +471,13 @@ mod tests {
     }
 
     #[test]
-    fn default_policy_format_is_current() {
-        assert_eq!(
-            ConfigSnapshot::default().policy_format,
-            CURRENT_POLICY_FORMAT
-        );
+    fn only_a_key_file_needs_a_newer_format() {
+        let mut snap = ConfigSnapshot::default();
+        snap.global.verp.enabled = true;
+        assert_eq!((snap.policy_format, snap.needed_format()), (1, 1));
+        snap.global.verp.key_path = "/keys/k".into();
+        assert_eq!(snap.needed_format(), 2);
+        assert!(snap.needed_format() <= CURRENT_POLICY_FORMAT);
     }
 
     #[test]

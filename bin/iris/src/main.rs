@@ -161,6 +161,8 @@ async fn main() -> anyhow::Result<()> {
         cfg.auth.session_ttl,
     ));
 
+    let return_address_secrets =
+        Arc::new(iris_db::PgReturnAddressSecretRepository::new(pool.clone()));
     let mta = mta::adapter(&cfg);
     let mta_for_queues = mta.clone();
     let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
@@ -212,6 +214,10 @@ async fn main() -> anyhow::Result<()> {
     // (below), so the apply path only publishes and these stay unattached.
     if !cfg.cluster.enabled {
         policy_service = policy_service
+            .with_materializer(Arc::new(iris_workers::ReturnAddressMaterializer::new(
+                return_address_secrets.clone(),
+                build_cipher(&cfg)?,
+            )))
             .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
                 dkim.clone(),
                 build_cipher(&cfg)?,
@@ -365,6 +371,12 @@ async fn main() -> anyhow::Result<()> {
         nodes: cfg.cluster.enabled.then(|| node_registry.clone() as _),
         limits: Arc::new(iris_redis::RedisWarmupLimits::new(redis_handle.clone())),
     };
+    let return_address_keys =
+        workers::return_address_keys(&cfg, return_address_secrets.clone(), build_cipher(&cfg)?);
+    let return_address_materializer = Arc::new(iris_workers::ReturnAddressMaterializer::new(
+        return_address_secrets,
+        build_cipher(&cfg)?,
+    ));
     let services = Services {
         dkim_rotations: dkim_rotations.clone(),
         domain_health,
@@ -379,7 +391,7 @@ async fn main() -> anyhow::Result<()> {
         api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
         proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
         queues: queues.clone(),
-        verp_key: workers::verp_key(&cfg),
+        return_address_keys: return_address_keys.clone(),
         auth,
         users,
         roles,
@@ -450,7 +462,13 @@ async fn main() -> anyhow::Result<()> {
         worker_settings.clone(),
         state.events.clone(),
     );
-    workers::spawn_dsn(&cfg, &supervisor, ingest, worker_settings);
+    workers::spawn_dsn(
+        &cfg,
+        &supervisor,
+        ingest,
+        worker_settings,
+        return_address_keys,
+    );
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {
         workers::spawn_probes(&supervisor, probe_services, leadership.clone());
@@ -551,6 +569,7 @@ async fn main() -> anyhow::Result<()> {
             i32::try_from(iris_core::CURRENT_POLICY_FORMAT).unwrap_or(i32::MAX),
         )
         .with_deployments(deployments.clone())
+        .with_materializer(return_address_materializer)
         .with_materializer(Arc::new(iris_workers::DkimMaterializer::new(
             dkim_for_reconcile,
             cipher_for_reconcile,

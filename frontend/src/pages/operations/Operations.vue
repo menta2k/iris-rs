@@ -6,10 +6,12 @@ import { useAuthStore } from '../../stores/auth'
 import SystemMonitor from '../../components/SystemMonitor.vue'
 import BlocklistCheck from '../../components/BlocklistCheck.vue'
 import MessageEventsCost from '../../components/MessageEventsCost.vue'
+import ReturnAddressRecords from '../../components/ReturnAddressRecords.vue'
 import PageHeader from '../../components/PageHeader.vue'
 
 interface GlobalSettings {
   bounce_domain: string
+  signed_return_addresses: boolean
   suppression_ttl_secs: number
   auto_suppress_hard_bounces: boolean
   soft_bounce_threshold: number
@@ -26,6 +28,7 @@ const auth = useAuthStore()
 
 const settings = reactive<GlobalSettings>({
   bounce_domain: '',
+  signed_return_addresses: false,
   suppression_ttl_secs: 2592000,
   auto_suppress_hard_bounces: true,
   soft_bounce_threshold: 5,
@@ -45,7 +48,8 @@ useUnsavedChanges(() => dirty.value || monitorDirty.value)
 const saving = ref(false)
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The settings as stored that need Apply config, to tell whether saving changed them. */
-const saved = ref({ bounce_domain: '', record_message_events: false })
+const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false })
+const records = ref<InstanceType<typeof ReturnAddressRecords> | null>(null)
 const diagnoseSender = ref('')
 const message = ref('')
 const error = ref('')
@@ -76,8 +80,8 @@ function assignSettings(reply: SettingsReply): void {
   initial.value = JSON.stringify(settings)
   ready.value = true
   applies.value = reply.applies
-  const { bounce_domain, record_message_events } = reply.data
-  saved.value = { bounce_domain, record_message_events }
+  const { bounce_domain, signed_return_addresses, record_message_events } = reply.data
+  saved.value = { bounce_domain, signed_return_addresses, record_message_events }
 }
 function appliesText(name: keyof GlobalSettings): string {
   const when = applies.value[name]
@@ -93,6 +97,15 @@ async function saveSettings(): Promise<void> {
     assignSettings(
       await apiFetch<SettingsReply>('/global-settings', { method: 'PUT', body: { ...settings } }),
     )
+    void records.value?.load()
+    const earlier = before.bounce_domain && saved.value.bounce_domain !== before.bounce_domain
+      ? ` Later bounces to ${before.bounce_domain} are then refused, unless the configuration file names it.`
+      : ''
+    if (saved.value.signed_return_addresses !== before.signed_return_addresses) {
+      return saved.value.signed_return_addresses
+        ? 'Global settings saved. Create the DNS records below, then use Apply config to start signing return addresses. KumoMTA restarts once.' + earlier
+        : 'Global settings saved. Use Apply config to stop signing return addresses. Bounces to the bounce domain are then refused, unless the configuration file names it.'
+    }
     if (saved.value.bounce_domain !== before.bounce_domain) {
       return 'Global settings saved. Use Apply config to start using the new bounce domain. Later bounces to the previous one are then refused, unless the configuration file names it.'
     }
@@ -124,11 +137,23 @@ function diagnose(): Promise<void> {
       <fieldset :disabled="!ready || saving || !auth.can('settings:write')">
         <legend>Global Settings</legend>
         <div data-setting="bounce_domain">
-          <label>Bounce domain <input v-model="settings.bounce_domain" type="text" /></label>
+          <label>Bounce domain <input v-model="settings.bounce_domain" type="text" placeholder="bounce.{domain}" autocomplete="off" spellcheck="false" /></label>
           <p class="hint">
-            Used in signed return addresses (VERP), if those are enabled. All mail to this domain is treated as bounces, so use one for nothing else. Empty keeps the domain from
-            the configuration file. {{ appliesText('bounce_domain') }}
+            Where bounces come back to. <code v-text="'{domain}'" /> stands for the sending domain, so
+            <code v-text="'bounce.{domain}'" /> gives each one its own, which receivers trust more. All
+            mail to these domains is taken as bounces, so use them for nothing else.
+            {{ appliesText('bounce_domain') }}
           </p>
+        </div>
+        <div data-setting="signed_return_addresses">
+          <label class="check"><input v-model="settings.signed_return_addresses" type="checkbox" /> Signed return addresses</label>
+          <p class="hint">
+            Replaces the return address (envelope sender) by a signed one at the bounce domain, on
+            every node. With <code v-text="'{domain}'" />, only for domains with a DKIM key. Iris then knows which message bounced,
+            and the sender needs no mailbox. The From address stays. In a cluster, first update all nodes.
+            {{ appliesText('signed_return_addresses') }}
+          </p>
+          <ReturnAddressRecords v-if="auth.can('settings:read')" ref="records" />
         </div>
         <div data-setting="suppression_ttl_secs">
           <label>
@@ -202,6 +227,10 @@ function diagnose(): Promise<void> {
   grid-template-columns: repeat(auto-fit, minmax(min(20rem,100%), 1fr));
   gap: 1.25rem;
   align-items: start;
+}
+/* Long DNS records scroll in their box and do not widen the column. */
+[data-setting] {
+  min-width: 0;
 }
 .check {
   display: flex !important;

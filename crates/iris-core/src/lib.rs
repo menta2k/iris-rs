@@ -33,6 +33,7 @@ pub mod proxy_route;
 pub mod queue;
 pub mod repo;
 pub mod retention;
+pub mod return_address;
 pub mod simulation;
 pub mod snapshot;
 pub mod suppression_import;
@@ -113,6 +114,7 @@ pub use retention::{
     check_retention, RetentionRepository, RetentionResult, RetentionState, MAX_RETENTION_DAYS,
     MIN_AUDIT_DAYS, RETENTION_TABLES,
 };
+pub use return_address::ReturnAddressSecretRepository;
 pub use snapshot::{
     BounceDomainMapping, ConfigSnapshot, DkimSigner, EgressPathTuning, InboundRouteEntry,
     LogTransport, NodeIdentity, RenderedPolicy, ResolvedGlobalSettings, ScanEnrichment,

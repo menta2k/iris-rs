@@ -334,7 +334,10 @@ pub struct ProbeEvent {
 /// Singleton global settings that override process-config defaults (FR-036).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct GlobalSettings {
+    /// A domain, or a pattern with `{domain}` (spec 026).
     pub bounce_domain: String,
+    /// Mail gets a signed return address at the bounce domain, on every node (spec 026).
+    pub signed_return_addresses: bool,
     pub suppression_ttl_secs: i64,
     pub auto_suppress_hard_bounces: bool,
     pub soft_bounce_threshold: i32,
@@ -347,6 +350,7 @@ impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
             bounce_domain: String::new(),
+            signed_return_addresses: false,
             suppression_ttl_secs: 2_592_000,
             auto_suppress_hard_bounces: true,
             soft_bounce_threshold: 5,

@@ -2,7 +2,7 @@
 
 mod common;
 use common::FakeDns;
-use iris_selftest::dns::{check_dkim, check_dmarc, check_spf, check_vmta};
+use iris_selftest::dns::{check_bounce_domain, check_dkim, check_dmarc, check_spf, check_vmta};
 use iris_selftest::report::CheckStatus;
 use iris_selftest::spf::{Evaluator, SpfVerdict};
 
@@ -213,4 +213,42 @@ async fn dmarc_is_found_and_its_policy_checked() {
         let out = check_dmarc(&dns, domain).await;
         assert_eq!(status(&out, "dmarc_present"), wanted, "{domain}: {out:?}");
     }
+}
+
+/// Spec 026.
+#[tokio::test]
+async fn bounces_must_find_their_way_back() {
+    let dns = FakeDns::default()
+        .mx("b.ok.test", &["mx1.test."])
+        .a("mx1.test", &["203.0.113.11"])
+        .txt("b.ok.test", &["v=spf1 ip4:203.0.113.11 -all"])
+        .mx("b.old.test", &["mx1.test.", "old.test."])
+        .a("old.test", &["198.51.100.9"])
+        .mx("b.dead.test", &["gone.test."]);
+    let ips = ["203.0.113.11".to_string()];
+    for (domain, want, detail) in [
+        ("b.ok.test", CheckStatus::Pass, "mx1.test."),
+        ("b.none.test", CheckStatus::Fail, "no MX record"),
+        (
+            "b.old.test",
+            CheckStatus::Warn,
+            "leads to old.test. (198.51.100.9)",
+        ),
+        (
+            "b.dead.test",
+            CheckStatus::Warn,
+            "without an address: gone.test.",
+        ),
+    ] {
+        let out = check_bounce_domain(&dns, domain, &ips).await;
+        let mx = out.iter().find(|r| r.check_name == "bounce_mx").unwrap();
+        assert_eq!(mx.status, want, "{domain}");
+        assert_eq!(mx.observed.as_deref(), Some(detail));
+    }
+    let out = check_bounce_domain(&dns, "b.ok.test", &ips).await;
+    assert_eq!(status(&out, "spf_present"), CheckStatus::Pass);
+    let mut dns = FakeDns::default();
+    dns.errors.push("b.ok.test".into());
+    let out = check_bounce_domain(&dns, "b.ok.test", &ips).await;
+    assert_eq!(status(&out, "bounce_mx"), CheckStatus::Unknown);
 }

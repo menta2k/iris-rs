@@ -57,6 +57,7 @@ pub struct ConfigCatalog {
     pub inbound_routes: Vec<CatalogInbound>,
     pub credentials: Vec<CatalogCredential>,
     pub bounce_domain: String,
+    pub signed_return_addresses: bool,
     pub record_message_events: bool,
     /// Of enabled VMTAs.
     pub warmups: Vec<WarmupSource>,

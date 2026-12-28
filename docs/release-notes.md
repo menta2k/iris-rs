@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased: signed return addresses for the whole cluster
+
+- **Signed return addresses (VERP) are turned on in the UI**, once for all nodes:
+  **Operations → Global Settings**. Enter a bounce domain such as `bounce.{domain}`, which gives
+  each sending domain its own, and turn on **Signed return addresses**. Iris makes the secret
+  itself and hands it to every node; no file or service has to be changed.
+- The page lists the MX and SPF records that are needed, and **Self Test** checks them and
+  whether a listener takes mail on port 25.
+- Without it nothing changes: the generated policy stays the same, and `verp` in the
+  configuration file works as before. Turning it on restarts KumoMTA once.
+- **In a cluster, update all nodes before you turn it on.** A node with an earlier version
+  keeps its configuration until it is updated.
+- Migration 0038 adds a setting and the table `return_address_secret`.
+
 ## v0.8.0: API keys
 
 - **API keys** let scripts use Iris as you: **Access & Security → API Keys**. A key has the

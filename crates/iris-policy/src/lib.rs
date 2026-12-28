@@ -12,6 +12,7 @@ pub mod node_identity;
 pub mod proxy_routes;
 pub mod render;
 pub mod restore_plan;
+mod return_address;
 pub mod snapshot;
 
 pub use apply::{ApplyRequest, Pending, PolicyService, PolicyStatus, Preview, PublishOutcome};

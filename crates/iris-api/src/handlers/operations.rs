@@ -6,7 +6,8 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use iris_core::entity::{GlobalSettings, MonitorSettings};
-use iris_core::{is_valid_domain, DomainError, Permission};
+use iris_core::return_address::normalize_bounce_domain;
+use iris_core::{DomainError, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -73,6 +74,7 @@ fn settings_json(g: &GlobalSettings) -> Value {
         "data": g,
         "applies": {
             "bounce_domain": "apply",
+            "signed_return_addresses": "apply",
             "suppression_ttl_secs": "live",
             "auto_suppress_hard_bounces": "live",
             "soft_bounce_threshold": "live",
@@ -89,6 +91,8 @@ const MAX_SOFT_BOUNCE_THRESHOLD: i32 = 1_000;
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
     pub bounce_domain: String,
+    /// Missing in requests of older clients, which keeps the value.
+    pub signed_return_addresses: Option<bool>,
     pub suppression_ttl_secs: i64,
     pub auto_suppress_hard_bounces: bool,
     pub soft_bounce_threshold: i32,
@@ -99,10 +103,13 @@ pub struct SettingsBody {
 
 impl SettingsBody {
     fn validated(self, old: &GlobalSettings) -> Result<GlobalSettings, DomainError> {
-        let bounce_domain = self.bounce_domain.trim().trim_end_matches('.');
-        if !bounce_domain.is_empty() && !is_valid_domain(bounce_domain) {
+        let bounce_domain = normalize_bounce_domain(&self.bounce_domain)?;
+        let signed_return_addresses = self
+            .signed_return_addresses
+            .unwrap_or(old.signed_return_addresses);
+        if signed_return_addresses && bounce_domain.is_empty() {
             return Err(DomainError::validation(
-                "bounce_domain must be empty or a valid domain",
+                "signed return addresses need a bounce_domain, such as bounce.{domain}",
             ));
         }
         if !(0..=MAX_SUPPRESSION_TTL_SECS).contains(&self.suppression_ttl_secs) {
@@ -116,7 +123,8 @@ impl SettingsBody {
             )));
         }
         Ok(GlobalSettings {
-            bounce_domain: bounce_domain.to_lowercase(),
+            bounce_domain,
+            signed_return_addresses,
             suppression_ttl_secs: self.suppression_ttl_secs,
             auto_suppress_hard_bounces: self.auto_suppress_hard_bounces,
             soft_bounce_threshold: self.soft_bounce_threshold,
@@ -144,6 +152,11 @@ pub async fn update_global_settings(
     let svc = s.services()?;
     let old = svc.global_settings.get().await?;
     let wanted = b.validated(&old)?;
+    let changed = (wanted.signed_return_addresses, &wanted.bounce_domain)
+        != (old.signed_return_addresses, &old.bounce_domain);
+    if wanted.signed_return_addresses && changed {
+        svc.policy.check_bounce_domains(&wanted).await?;
+    }
     let new = svc.global_settings.update(wanted).await?;
     crate::audit::record(
         svc.audit.as_ref(),

@@ -6,12 +6,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use iris_core::entity::GlobalSettings;
 use iris_core::repo::NewAuditEntry;
 use iris_core::{
-    is_valid_domain, revision_changed, stored_snapshot, AppliedVersion, AuditRepository,
-    ClusterNode, ConfigCatalog, ConfigCatalogRepository, ConfigHistoryRepository, ConfigSnapshot,
-    DomainError, DomainResult, RenderedPolicy, ResolvedGlobalSettings, Revision, SavedVersion,
-    VerpSettings, VersionId, CURRENT_POLICY_FORMAT, MAX_NOTE_CHARS,
+    revision_changed, stored_snapshot, AppliedVersion, AuditRepository, ClusterNode, ConfigCatalog,
+    ConfigCatalogRepository, ConfigHistoryRepository, ConfigSnapshot, DomainError, DomainResult,
+    RenderedPolicy, ResolvedGlobalSettings, Revision, SavedVersion, VerpSettings, VersionId,
+    MAX_NOTE_CHARS,
 };
 use iris_mta::{ApplyOutcome, MtaAdapter};
 
@@ -20,6 +21,7 @@ use crate::diff::{diff, summary, Difference};
 use crate::history::stored_policy;
 use crate::node_identity::{node_effects, NodeEffect};
 use crate::render::render;
+use crate::return_address::resolve;
 use crate::snapshot::assemble;
 
 /// Result of publishing the shared desired state (spec 003).
@@ -239,21 +241,31 @@ impl PolicyService {
         self
     }
 
-    /// The VERP settings with the saved bounce domain (spec 009 FR-011). An empty one
-    /// keeps the configured value, and without VERP nothing is rendered either way.
-    fn verp(&self, saved: &str) -> VerpSettings {
-        let mut verp = self.verp.clone();
-        let saved = saved.trim().to_lowercase();
-        // Earlier versions stored this setting unchecked, and never used it.
-        if verp.enabled && is_valid_domain(&saved) {
-            let configured = std::mem::replace(&mut verp.default_bounce_domain, saved);
-            if !configured.is_empty() && configured != verp.default_bounce_domain {
-                verp.accepted_domains.push(configured);
-            }
-        } else if verp.enabled && !saved.is_empty() {
-            tracing::warn!("the saved bounce domain is not a domain name and is ignored");
-        }
-        verp
+    /// The signed return addresses that applying the saved configuration would use.
+    pub async fn return_addresses(&self) -> DomainResult<VerpSettings> {
+        let catalog = self.catalog.read().await?;
+        Ok(resolve(&self.verp, &catalog))
+    }
+
+    /// Why a saved bounce domain is left out of the policy: something else came to use it
+    /// after it was saved.
+    ///
+    /// # Errors
+    /// If the configuration cannot be read.
+    pub async fn return_address_problem(&self) -> DomainResult<Option<String>> {
+        let catalog = self.catalog.read().await?;
+        let on = catalog.signed_return_addresses;
+        Ok(on
+            .then(|| crate::return_address::problem(&catalog, &catalog.bounce_domain))
+            .flatten())
+    }
+
+    /// Whether mail to the bounce domains of `settings` can only be bounces.
+    ///
+    /// # Errors
+    /// A validation error that names what else uses one of them.
+    pub async fn check_bounce_domains(&self, settings: &GlobalSettings) -> DomainResult<()> {
+        crate::return_address::check(&self.catalog.read().await?, &settings.bounce_domain)
     }
 
     fn global(&self, catalog: &ConfigCatalog) -> ResolvedGlobalSettings {
@@ -262,7 +274,7 @@ impl PolicyService {
             rspamd_url: self.rspamd_url.clone(),
             suppression_redis_url: self.suppression_redis_url.clone(),
             suppression_redis_cluster: self.suppression_redis_cluster,
-            verp: self.verp(&catalog.bounce_domain),
+            verp: resolve(&self.verp, catalog),
             record_message_events: catalog.record_message_events,
             cluster_throttles: self.cluster_throttles,
             pinned_pools: self.pinned_pools.clone(),
@@ -388,7 +400,7 @@ impl PolicyService {
                 checksum: checksum.to_string(),
                 init_checksum: pending.policy.init_checksum.clone(),
                 published,
-                policy_format: i32::try_from(CURRENT_POLICY_FORMAT).unwrap_or(i32::MAX),
+                policy_format: i32::try_from(pending.snapshot.needed_format()).unwrap_or(i32::MAX),
                 author: request.actor.clone(),
                 note: request.note()?,
                 revision: pending.revision.clone(),
@@ -429,7 +441,8 @@ impl PolicyService {
         let _lock = self.state.lock().await?;
         let mut pending = self.reviewed(request).await?;
         pending.snapshot.epoch = u64::try_from(epoch).unwrap_or_default();
-        pending.snapshot.policy_format = CURRENT_POLICY_FORMAT;
+        let policy_format = pending.snapshot.needed_format();
+        pending.snapshot.policy_format = policy_format;
         let checksum = pending.revision.0.clone();
         let snapshot = serde_json::to_string(&pending.snapshot)
             .map_err(|e| DomainError::internal(format!("serialize snapshot: {e}")))?;
@@ -441,7 +454,7 @@ impl PolicyService {
         Ok(PublishOutcome {
             epoch,
             checksum,
-            policy_format: CURRENT_POLICY_FORMAT,
+            policy_format,
             saved,
         })
     }

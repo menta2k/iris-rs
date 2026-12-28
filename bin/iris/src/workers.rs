@@ -130,36 +130,36 @@ fn verp_secret() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Recognises return addresses that Iris signed, if that is configured.
-pub fn verp_key(cfg: &Config) -> Option<iris_core::VerpKey> {
-    let secret = cfg.verp.enabled.then(verp_secret).flatten()?;
-    Some(iris_core::VerpKey::new(
-        secret,
-        usize::from(cfg.verp.hmac_len),
-    ))
+/// Recognises return addresses that were signed with the secret of the cluster (spec 026) or,
+/// if the configuration file turns that on, with `IRIS_VERP_SECRET`.
+pub fn return_address_keys(
+    cfg: &Config,
+    secrets: Arc<dyn iris_core::ReturnAddressSecretRepository>,
+    cipher: iris_secrets::Cipher,
+) -> iris_workers::ReturnAddressKeys {
+    let configured = cfg.verp.enabled.then(verp_secret).flatten();
+    if cfg.verp.enabled && configured.is_none() {
+        tracing::error!(
+            "verp is enabled but IRIS_VERP_SECRET is not set: bounces of mail signed with it \
+             are recorded but suppress nobody, because they could be forged"
+        );
+    }
+    let len = usize::from(cfg.verp.hmac_len);
+    let key = configured.map(|secret| iris_core::VerpKey::new(secret, len));
+    iris_workers::ReturnAddressKeys::configured(key).with_stored(secrets, cipher)
 }
 
 /// Ingest bounce messages (spec 004 US1). They suppress only with a return address
-/// signed with `IRIS_VERP_SECRET`, and only the recipient of the signed message;
+/// that was signed here, and only the recipient of the signed message;
 /// anything else could be forged, and is just recorded.
 pub fn spawn_dsn(
     cfg: &Config,
     supervisor: &Supervisor,
     repo: Arc<dyn IngestRepository>,
     settings: Arc<SettingsProvider>,
+    keys: iris_workers::ReturnAddressKeys,
 ) {
-    let mut ingestor = DsnIngestor::new(repo, settings);
-    if cfg.verp.enabled {
-        match verp_secret() {
-            Some(secret) => {
-                ingestor = ingestor.with_verp_secret(secret, usize::from(cfg.verp.hmac_len));
-            }
-            None => tracing::error!(
-                "verp is enabled but IRIS_VERP_SECRET is not set: bounce messages are \
-                 recorded but suppress nobody, because they could be forged"
-            ),
-        }
-    }
+    let ingestor = DsnIngestor::new(repo, settings).with_keys(keys);
     supervisor.spawn(Arc::new(DsnWorker::new(source(cfg, DSN_STREAM), ingestor)));
 }
 

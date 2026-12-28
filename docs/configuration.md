@@ -36,7 +36,8 @@ validated and audited.
 | `suppression_ttl_secs` | Lifetime of new automatic suppressions, up to 10 years; 0 never expires | 30 days | within 10 seconds |
 | `soft_bounce_threshold` | Suppress after this many final failures of unclear cause without a delivery in between, up to 1000; 0 is off. Failures over 30 days apart are not added up | 5 | within 10 seconds |
 | `fbl_require_verification` | Complaints suppress only if their feedback loop is verified | on | within 10 seconds |
-| `bounce_domain` | Domain of signed return addresses, if `verp.enabled`. Empty uses `verp.default_bounce_domain`, which stays accepted otherwise | empty | after Apply config |
+| `bounce_domain` | Where bounces come back to: a domain, or a pattern such as `bounce.{domain}` for one per sending domain. If only `verp.enabled` turns signing on, it must be a domain, and empty uses `verp.default_bounce_domain` | empty | after Apply config |
+| `signed_return_addresses` | Mail gets a signed return address at the bounce domain, on every node. See [policy-parity-004.md](./policy-parity-004.md#in-the-ui-for-the-whole-cluster) | off | after Apply config |
 
 While Postgres is down, each node keeps using the settings it read last.
 

@@ -109,6 +109,9 @@ async fn produce(
         CheckTarget::SendingDomain { domain, egress_ips } => {
             dns::check_spf(dns_probe, domain, egress_ips).await
         }
+        CheckTarget::BounceDomain { domain, egress_ips } => {
+            dns::check_bounce_domain(dns_probe, domain, egress_ips).await
+        }
         CheckTarget::Dmarc { domain } => dns::check_dmarc(dns_probe, domain).await,
         CheckTarget::TlsEndpoint {
             kind,
@@ -146,6 +149,9 @@ fn timeout_result(target: &CheckTarget) -> CheckResult {
         CheckTarget::SendingDomain { domain, .. } => {
             (CheckCategory::Spf, domain.clone(), "spf_present")
         }
+        CheckTarget::BounceDomain { domain, .. } => {
+            (CheckCategory::Dns, domain.clone(), "bounce_mx")
+        }
         CheckTarget::Dmarc { domain } => (CheckCategory::Dmarc, domain.clone(), "dmarc_present"),
         CheckTarget::TlsEndpoint { hostname, .. } => {
             (CheckCategory::Tls, hostname.clone(), "tls_chain")
@@ -167,7 +173,7 @@ pub fn categories_present(targets: &[CheckTarget]) -> Vec<CheckCategory> {
     for t in targets {
         let c = match t {
             CheckTarget::Known(result) => result.category,
-            CheckTarget::Vmta { .. } => CheckCategory::Dns,
+            CheckTarget::Vmta { .. } | CheckTarget::BounceDomain { .. } => CheckCategory::Dns,
             CheckTarget::DkimDomain { .. } => CheckCategory::Dkim,
             CheckTarget::SendingDomain { .. } => CheckCategory::Spf,
             CheckTarget::Dmarc { .. } => CheckCategory::Dmarc,
