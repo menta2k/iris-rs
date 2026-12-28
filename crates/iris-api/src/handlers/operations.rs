@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
-use crate::state::AppState;
+use crate::state::{AppState, Services};
 
 fn id(s: &str) -> Result<Uuid, DomainError> {
     Uuid::parse_str(s).map_err(|_| DomainError::validation("invalid id"))
@@ -55,7 +55,9 @@ pub async fn dashboard_stats(
 
 #[utoipa::path(get, path = "/api/v1/global-settings", responses(
     (status = 200, description = "The settings, and in `applies` whether a change is `live` \
-        (within 10 seconds) or needs Apply config (`apply`)"),
+        (within 10 seconds) or needs Apply config (`apply`). `shared_limits` says for \
+        `cluster_throttles` whether there is a cluster (`clustered`), without which it has no effect, and \
+        whether the file of this node turns it on (`from_file`)"),
     (status = 403, description = "`settings:read` is missing"),
 ))]
 pub async fn get_global_settings(
@@ -63,13 +65,15 @@ pub async fn get_global_settings(
     u: AuthUser,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::SettingsRead)?;
-    let g = s.services()?.global_settings.get().await?;
-    Ok(Json(settings_json(&g)))
+    let svc = s.services()?;
+    let g = svc.global_settings.get().await?;
+    Ok(Json(settings_json(svc, &g)))
 }
 
 /// The settings, and for each whether a change is `live` (followed by every node
 /// within 10 seconds) or needs Apply config.
-fn settings_json(g: &GlobalSettings) -> Value {
+fn settings_json(svc: &Services, g: &GlobalSettings) -> Value {
+    let (clustered, from_file) = svc.policy.shared_limits_source();
     json!({
         "data": g,
         "applies": {
@@ -80,7 +84,9 @@ fn settings_json(g: &GlobalSettings) -> Value {
             "soft_bounce_threshold": "live",
             "fbl_require_verification": "live",
             "record_message_events": "apply",
+            "cluster_throttles": "apply",
         },
+        "shared_limits": { "clustered": clustered, "from_file": from_file },
     })
 }
 
@@ -99,6 +105,8 @@ pub struct SettingsBody {
     pub fbl_require_verification: bool,
     /// Missing in requests of older clients, which keeps the value.
     pub record_message_events: Option<bool>,
+    /// Missing in requests of older clients, which keeps the value.
+    pub cluster_throttles: Option<bool>,
 }
 
 impl SettingsBody {
@@ -132,6 +140,7 @@ impl SettingsBody {
             record_message_events: self
                 .record_message_events
                 .unwrap_or(old.record_message_events),
+            cluster_throttles: self.cluster_throttles.unwrap_or(old.cluster_throttles),
         })
     }
 }
@@ -172,7 +181,7 @@ pub async fn update_global_settings(
         },
     )
     .await;
-    Ok(Json(settings_json(&new)))
+    Ok(Json(settings_json(svc, &new)))
 }
 
 // ---- Subject classifications ----

@@ -11,6 +11,7 @@ use iris_core::warmup::node_limit;
 use iris_core::{DomainError, ErrorKind, Permission, VersionId};
 use iris_policy::{SimulatedPolicy, Target};
 use iris_simulator::{simulate, Facts, Simulation, Step};
+use iris_workers::limit_parts;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
@@ -82,12 +83,12 @@ async fn policy(
 /// The numbers that Iris writes to Redis for the policy.
 async fn warmup_limits(svc: &Services) -> Result<BTreeMap<String, String>, ApiError> {
     let snapshot = svc.policy.active_snapshot().await?.unwrap_or_default();
-    let shared = snapshot["global"]["cluster_throttles"] == true;
-    let nodes = cluster_nodes(svc).await?.len().max(1);
+    let nodes = svc.node_registry.as_deref().filter(|_| svc.cluster_enabled);
+    let parts = limit_parts(&snapshot, nodes).await?;
     let limits = svc.warmups.list().await?.into_iter().filter_map(|w| {
         let daily = w.daily_limit().filter(|_| w.status.limits())?;
         let key = format!("{}:{}", w.vmta_id?, w.ip.as_ref()?);
-        Some((key, node_limit(daily, if shared { 1 } else { nodes })))
+        Some((key, node_limit(daily, parts)))
     });
     Ok(limits.collect())
 }

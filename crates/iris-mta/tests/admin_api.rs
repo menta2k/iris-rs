@@ -145,3 +145,16 @@ async fn failures_and_missing_queues_are_told_apart() {
     let gone = mta.execute(MtaCommand::CancelSuspension("k".into())).await;
     assert!(gone.is_ok());
 }
+
+/// Nobody has to set up a hook for something that KumoMTA does itself.
+#[tokio::test]
+async fn a_reload_without_a_hook_asks_kumomta() {
+    let (mta, requests) = admin("200 OK").await;
+    let told = mta.execute(MtaCommand::ReloadService).await.unwrap();
+    assert!(told.contains("KumoMTA"), "{told}");
+    assert_eq!(taken(&requests), ["POST /api/admin/bump-config-epoch "]);
+
+    let (mta, _) = admin("500 Internal Server Error").await;
+    let failed = mta.execute(MtaCommand::ReloadService).await.unwrap_err();
+    assert!(failed.message.contains("HTTP 500"), "{failed}");
+}

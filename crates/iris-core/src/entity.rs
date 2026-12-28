@@ -344,6 +344,8 @@ pub struct GlobalSettings {
     pub fbl_require_verification: bool,
     /// Record receptions and failed attempts too (spec 012).
     pub record_message_events: bool,
+    /// Sending limits are counted over all nodes (spec 028).
+    pub cluster_throttles: bool,
 }
 
 impl Default for GlobalSettings {
@@ -356,6 +358,7 @@ impl Default for GlobalSettings {
             soft_bounce_threshold: 5,
             fbl_require_verification: true,
             record_message_events: false,
+            cluster_throttles: false,
         }
     }
 }

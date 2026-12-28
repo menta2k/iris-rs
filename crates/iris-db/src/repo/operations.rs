@@ -41,6 +41,7 @@ fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
         soft_bounce_threshold: r.get("soft_bounce_threshold"),
         fbl_require_verification: r.get("fbl_require_verification"),
         record_message_events: r.get("record_message_events"),
+        cluster_throttles: r.get("cluster_throttles"),
     }
 }
 
@@ -62,7 +63,7 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
         let r = sqlx::query(
             "UPDATE global_settings SET bounce_domain=$1, suppression_ttl_secs=$2,
              auto_suppress_hard_bounces=$3, soft_bounce_threshold=$4, fbl_require_verification=$5,
-             record_message_events=$6, signed_return_addresses=$7,
+             record_message_events=$6, signed_return_addresses=$7, cluster_throttles=$8,
              updated_at=now() WHERE id=1 RETURNING *",
         )
         .bind(&s.bounce_domain)
@@ -72,6 +73,7 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
         .bind(s.fbl_require_verification)
         .bind(s.record_message_events)
         .bind(s.signed_return_addresses)
+        .bind(s.cluster_throttles)
         .fetch_one(&self.pool)
         .await
         .map_err(map_sqlx)?;

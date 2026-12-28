@@ -72,7 +72,8 @@ verp:
 
 # Mass-mailing throughput tuning (spec 004 US2). All-default = unchanged policy.
 throughput:
-  cluster_throttles: false        # SC-003: share egress rate limits across nodes
+  cluster_throttles: false        # SC-003: share egress rate limits across nodes; or for
+                                  # all nodes in the Operations Console
                                   # (only when cluster + data.redis configured)
   pinned_pools: []                # SC-004: egress pools pinned to one source per
                                   # message (stable weighted hash of the msg id)

@@ -195,8 +195,9 @@ async fn main() -> anyhow::Result<()> {
     // config renders no VERP policy.
     .with_verp(cfg.verp.to_resolved())
     // 004 US2: mass-mailing throughput tuning. All-default renders nothing.
+    .with_cluster(cfg.cluster.enabled)
     .with_egress_tuning(
-        cfg.throughput.cluster_throttles && cfg.cluster.enabled,
+        cfg.throughput.cluster_throttles,
         cfg.throughput.pinned_pools.clone(),
         cfg.throughput.to_path_tuning(),
         cfg.throughput.to_shaping(),

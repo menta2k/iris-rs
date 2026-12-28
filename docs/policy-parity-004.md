@@ -91,7 +91,7 @@ throughput:
   shaping_tsa_url: ""                # TSA daemon URL, e.g. "http://127.0.0.1:8008"
 ```
 
-- **Cluster throttles** engage only when clustering + redis are both configured;
+- **Cluster throttles** can also be turned on for all nodes in the Operations Console. They engage only when clustering + redis are both configured;
   single-node behavior is unchanged. kumod owns the shared counters in redis.
 - **Source pinning** keeps a message on one source IP across all retries (a stable
   weighted hash of the message id), improving reputation consistency. Single-source

@@ -49,6 +49,7 @@ fn catalog() -> ConfigCatalog {
         }],
         bounce_domain: String::new(),
         signed_return_addresses: false,
+        cluster_throttles: false,
         default_route: String::new(),
         nodes: vec!["n1".into(), "n2".into()],
     }

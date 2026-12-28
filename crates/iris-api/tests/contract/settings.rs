@@ -57,6 +57,7 @@ async fn every_setting_says_when_it_applies() {
             "bounce_domain",
             "signed_return_addresses",
             "record_message_events",
+            "cluster_throttles",
         ]
         .contains(&name.as_str())
         {

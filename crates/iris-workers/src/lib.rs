@@ -67,4 +67,4 @@ pub use supervisor::{
     WorkerSnapshot, WorkerState,
 };
 pub use suppression_sync::SuppressionSyncWorker;
-pub use warmup::{applied_warmups, signals as warmup_signals, WarmupJob};
+pub use warmup::{applied_warmups, limit_parts, signals as warmup_signals, WarmupJob};

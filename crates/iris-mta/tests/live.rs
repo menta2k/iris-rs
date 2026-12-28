@@ -190,8 +190,6 @@ async fn an_operator_gets_the_real_result_of_a_hook() {
     assert!(failed.message.contains("broken"), "{failed}");
 
     let none = LiveKumoMta::new("/unused", Hook::default(), Hook::default());
-    for command in [MtaCommand::ReloadService, MtaCommand::RestartService] {
-        let missing = none.execute(command).await.unwrap_err();
-        assert_eq!(missing.kind(), ErrorKind::Conflict);
-    }
+    let missing = none.execute(MtaCommand::RestartService).await.unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::Conflict);
 }
