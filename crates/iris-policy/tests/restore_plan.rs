@@ -49,6 +49,7 @@ fn catalog() -> ConfigCatalog {
         }],
         bounce_domain: String::new(),
         signed_return_addresses: false,
+        default_route: String::new(),
         nodes: vec!["n1".into(), "n2".into()],
     }
 }
@@ -136,7 +137,7 @@ fn other_formats_are_refused_without_a_guess() {
         .unwrap()
         .remove("owner_node");
     for (snapshot, format, code) in [
-        (stored(&now), 3, "FORMAT_NOT_SUPPORTED"),
+        (stored(&now), 4, "FORMAT_NOT_SUPPORTED"),
         (
             serde_json::json!({ "listeners": 1 }),
             1,

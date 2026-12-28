@@ -334,6 +334,7 @@ pub async fn update_vmta(
     b.validate()?;
     let svc = s.services()?;
     validate_node(svc, "owner_node", b.owner_node.as_deref()).await?;
+    super::default_route::check_vmta(svc, id(&pid)?, b.enabled).await?;
     let v = svc.outbound.update_vmta(id(&pid)?, b.into_new()).await?;
     audit(svc, &u, "vmta.update", &pid).await;
     Ok(Json(json!({ "data": vmta_json(&v) })))
@@ -400,10 +401,9 @@ pub async fn update_group(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
-    let g = svc
-        .outbound
-        .update_vmta_group(id(&pid)?, b.into_new()?)
-        .await?;
+    let new = b.into_new()?;
+    super::default_route::check_group(svc, id(&pid)?, &new).await?;
+    let g = svc.outbound.update_vmta_group(id(&pid)?, new).await?;
     audit(svc, &u, "vmta_group.update", &pid).await;
     Ok(Json(json!({ "data": group_json(&g) })))
 }

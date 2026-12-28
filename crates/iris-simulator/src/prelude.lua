@@ -187,6 +187,8 @@ local function reason(line, group)
 end
 
 ------------------------------------------------------------------ the message
+-- Whether a routing rule chose where the mail goes.
+local ruled = false
 local function make_message(meta)
   local sender, recipient = address(input.sender), address(input.recipient)
   local added = result.headers_added
@@ -198,6 +200,7 @@ local function make_message(meta)
   local function on_set(key, value)
     if key == 'tenant' and value ~= '' then
       if not value:match('%-pin%-') then
+        ruled = true
         step('routing', 'A routing rule chooses the group ' .. value .. reason(host.line(), value) .. '.')
       end
     elseif key == 'iris_route_kind' then
@@ -371,6 +374,9 @@ local function send(meta)
   local entries, total = pool_entries(pool)
   if not entries then return end
   local base, pinned = pool:match('^(.+)%-pin%-(.+)$')
+  if not ruled then
+    step('pool', 'No routing rule applies, so the mail uses the default route, ' .. (base or pool) .. '.')
+  end
   if base then
     local all, sum = pool_entries(base)
     if not all then return end

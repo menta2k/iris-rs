@@ -106,8 +106,12 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
     )
     .await?;
     let global = sqlx::query(
-        "SELECT bounce_domain, signed_return_addresses, record_message_events
-         FROM global_settings WHERE id = 1",
+        "SELECT bounce_domain, signed_return_addresses, record_message_events,
+                COALESCE(g.name, v.name, '') AS default_route
+         FROM global_settings s
+         LEFT JOIN vmtas v ON v.id = s.default_vmta_id
+         LEFT JOIN vmta_groups g ON g.id = s.default_vmta_group_id
+         WHERE s.id = 1",
     )
     .fetch_optional(&mut *tx)
     .await
@@ -146,6 +150,9 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
         signed_return_addresses: global
             .as_ref()
             .is_some_and(|r| r.get("signed_return_addresses")),
+        default_route: global
+            .as_ref()
+            .map_or_else(String::new, |r| r.get("default_route")),
         record_message_events: global.is_some_and(|r| r.get("record_message_events")),
         warmups: warmups
             .iter()

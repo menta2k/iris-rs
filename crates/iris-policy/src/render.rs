@@ -182,7 +182,18 @@ pub fn render(snapshot: &ConfigSnapshot) -> DomainResult<RenderedPolicy> {
 }
 
 fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<RenderedPolicy> {
-    let snap = snapshot.clone().sorted();
+    let mut snap = snapshot.clone().sorted();
+    // A disabled VMTA has no address in the policy. Its share would leave from that of the
+    // machine.
+    let disabled: Vec<_> = snap
+        .vmtas
+        .iter()
+        .filter(|v| !v.enabled)
+        .map(|v| v.id)
+        .collect();
+    for group in &mut snap.vmta_groups {
+        group.members.retain(|m| !disabled.contains(&m.vmta_id));
+    }
     let env = environment();
     let tmpl = env.get_template("policy").expect("template present");
     // Spec 007: per-listener allowed-From guard view. Only enabled submission
@@ -237,11 +248,12 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
     })
 }
 
-/// VMTAs that a routing rule names directly. A group with the same name comes first.
+/// VMTAs that a routing rule or the default route names directly. A group with the same name comes first.
 fn single_vmtas(snap: &ConfigSnapshot) -> Vec<&str> {
     let wanted = |name: &str| {
         let mut rules = snap.routing_rules.iter().filter(|r| r.enabled);
-        rules.any(|r| r.egress_pool == name) && !snap.vmta_groups.iter().any(|g| g.name == name)
+        (rules.any(|r| r.egress_pool == name) || snap.global.default_route == name)
+            && !snap.vmta_groups.iter().any(|g| g.name == name)
     };
     let enabled = snap.vmtas.iter().filter(|v| v.enabled);
     enabled

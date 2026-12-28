@@ -26,6 +26,7 @@ import DomainCounts from '../../components/DomainCounts.vue'
 import ResourceActions from '../../components/ResourceActions.vue'
 import { ApiError } from '../../services/http'
 import IntegrationBadge from '../../components/IntegrationBadge.vue'
+import DefaultRoute from '../../components/DefaultRoute.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import ConditionsEditor, { type Condition } from './ConditionsEditor.vue'
 
@@ -442,6 +443,7 @@ watch(
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="actionNote" class="action-note" role="status">{{ actionNote }}</p>
+    <DefaultRoute v-if="spec.path === '/routing-rules'" />
 
     <Teleport to="body">
       <div v-if="canWrite && showAdd" class="drawer-scrim" @click="closeForm" />

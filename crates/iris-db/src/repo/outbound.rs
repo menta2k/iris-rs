@@ -6,8 +6,8 @@ use iris_core::entity::{
     AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup, VmtaGroupMember,
 };
 use iris_core::repo::{
-    NewAutomationRule, NewBlueprint, NewListener, NewRoutingRule, NewVmta, NewVmtaGroup,
-    OutboundRepository,
+    DefaultRoute, NewAutomationRule, NewBlueprint, NewListener, NewRoutingRule, NewVmta,
+    NewVmtaGroup, OutboundRepository,
 };
 use iris_core::{DomainError, DomainResult};
 use sqlx::{PgPool, Row};
@@ -358,6 +358,39 @@ impl OutboundRepository for PgOutboundRepository {
     }
 
     // ---- Blueprints ----
+    async fn default_route(&self) -> DomainResult<Option<DefaultRoute>> {
+        let row = sqlx::query(
+            "SELECT COALESCE(g.id, v.id) AS id, COALESCE(g.name, v.name) AS name,
+                    g.id IS NOT NULL AS is_group
+             FROM global_settings s
+             LEFT JOIN vmtas v ON v.id = s.default_vmta_id
+             LEFT JOIN vmta_groups g ON g.id = s.default_vmta_group_id
+             WHERE s.id = 1 AND COALESCE(g.id, v.id) IS NOT NULL",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(row.map(|r| DefaultRoute {
+            id: r.get("id"),
+            name: r.get("name"),
+            is_group: r.get("is_group"),
+        }))
+    }
+
+    async fn set_default_route(&self, route: Option<&DefaultRoute>) -> DomainResult<()> {
+        let id = |group: bool| route.filter(|r| r.is_group == group).map(|r| r.id);
+        sqlx::query(
+            "UPDATE global_settings SET default_vmta_id = $1, default_vmta_group_id = $2,
+                 updated_at = now() WHERE id = 1",
+        )
+        .bind(id(false))
+        .bind(id(true))
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        Ok(())
+    }
+
     async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>> {
         let rows = sqlx::query("SELECT * FROM delivery_blueprints ORDER BY name")
             .fetch_all(&self.pool)

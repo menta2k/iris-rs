@@ -260,6 +260,14 @@ impl PolicyService {
             .flatten())
     }
 
+    /// Why the saved default route is left out of the policy.
+    ///
+    /// # Errors
+    /// If the configuration cannot be read.
+    pub async fn default_route_problem(&self) -> DomainResult<Option<String>> {
+        Ok(crate::default_route::problem(&self.catalog.read().await?))
+    }
+
     /// Whether mail to the bounce domains of `settings` can only be bounces.
     ///
     /// # Errors
@@ -276,6 +284,7 @@ impl PolicyService {
             suppression_redis_cluster: self.suppression_redis_cluster,
             verp: resolve(&self.verp, catalog),
             record_message_events: catalog.record_message_events,
+            default_route: crate::default_route::resolve(catalog),
             cluster_throttles: self.cluster_throttles,
             pinned_pools: self.pinned_pools.clone(),
             path_tuning: self.path_tuning.clone(),

@@ -210,6 +210,10 @@ fn source_pinning_renders_only_for_named_pools() {
         "weighted entries:\n{}",
         r.content
     );
+    // A source that was disabled after the message was queued has no address any more.
+    assert!(r.content.contains(
+        "if not _w then return kumo.make_egress_pool { name = pool_name, entries = IRIS_PIN_POOLS[_base] } end"
+    ));
 }
 
 #[test]

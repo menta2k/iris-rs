@@ -582,7 +582,7 @@ kumo.on('smtp_server_message_received', function(msg)
 {%- endfor %}
 {%- if global.pinned_pools %}
 
-  do local _t = msg:get_meta('tenant'); if _t and _t ~= '' then msg:set_meta('tenant', iris_pin_pool(_t, msg:id())) end end
+  do local _t = msg:get_meta('tenant'){% if global.default_route in global.pinned_pools %} or msg:get_meta('iris_route_kind') == nil and {{ global.default_route | lua_str }}{% endif %}; if _t and _t ~= '' then msg:set_meta('tenant', iris_pin_pool(_t, msg:id())) end end
 {% endif %}
 {%- if inbound_routes | selectattr('kind', 'equalto', 'forward') | list %}
   -- KumoMTA knows the group of a queue only by the name of the queue.
@@ -654,7 +654,7 @@ kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
 {%- endif %}
 {%- endfor %}
   return kumo.make_queue_config {
-    egress_pool = (tenant ~= nil and tenant ~= '' and tenant or nil),
+    egress_pool = (tenant ~= nil and tenant ~= '' and tenant or {% if global.default_route %}{{ global.default_route | lua_str }}{% else %}nil{% endif %}),
   }
 end)
 
@@ -663,8 +663,10 @@ kumo.on('get_egress_pool', function(pool_name)
   -- Pinned single-source pool (spec 004 US2): 'pool-pin-source' → just that source.
   local _base, _pinned = pool_name:match('^(.+)%-pin%-(.+)$')
   if _base and IRIS_PIN_POOLS[_base] then
-    local _w = 1
+    local _w = nil
     for _, s in ipairs(IRIS_PIN_POOLS[_base]) do if s.name == _pinned then _w = s.weight end end
+    -- The source was disabled or left the group after the message was queued.
+    if not _w then return kumo.make_egress_pool { name = pool_name, entries = IRIS_PIN_POOLS[_base] } end
 {% if warmups %}
     if IRIS_PIN_WARMING[_pinned] then
       local _all = {}

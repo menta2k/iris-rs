@@ -5,6 +5,7 @@
 
 pub mod apply;
 pub mod checksum;
+mod default_route;
 pub mod diff;
 pub mod history;
 pub mod lint;

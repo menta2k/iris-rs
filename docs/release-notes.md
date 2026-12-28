@@ -1,5 +1,17 @@
 # Release notes
 
+## v0.10.0: default route
+
+- **A default route for mail that no routing rule matches**: choose a VMTA group or a VMTA under
+  **Routing Rules**. Before, such mail always left from the address and with the name of the
+  machine. Until one is chosen that stays so, and **Self Test** warns about it.
+- **A disabled VMTA no longer gets a share of its group.** Its share left from the address of
+  the machine. Only if you have such a group, the generated policy changes. If **all** VMTAs of
+  a group are disabled, mail that a routing rule sends there now waits, as for a disabled group.
+- **In a cluster, update all nodes before you choose one.** A node with an earlier version
+  keeps its configuration until it is updated.
+- Migration 0039 adds two columns to the global settings.
+
 ## v0.9.0: signed return addresses for the whole cluster
 
 - **Signed return addresses (VERP) are turned on in the UI**, once for all nodes:
