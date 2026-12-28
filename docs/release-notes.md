@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased: signed return addresses for the whole cluster
+## v0.9.0: signed return addresses for the whole cluster
 
 - **Signed return addresses (VERP) are turned on in the UI**, once for all nodes:
   **Operations → Global Settings**. Enter a bounce domain such as `bounce.{domain}`, which gives
