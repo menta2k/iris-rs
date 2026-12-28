@@ -89,6 +89,11 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::outbound::list_routing).post(handlers::outbound::create_routing),
         )
         .route(
+            "/default-route",
+            get(handlers::default_route::get_default_route)
+                .put(handlers::default_route::set_default_route),
+        )
+        .route(
             "/routing-rules/:id",
             patch(handlers::outbound::update_routing),
         )

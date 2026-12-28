@@ -51,6 +51,7 @@ const BODY_TO_RESOURCE: Record<string, string> = {
  */
 const NON_DESCRIPTOR_BODIES = new Set<string>([
   'NewKeyBody', // API Keys page
+  'DefaultRouteBody', // DefaultRoute.vue
   'SuppressionBody', // Suppressions.vue
   'AlertRuleBody', // AlertRules.vue
   'IncidentNoteBody', // Incident.vue

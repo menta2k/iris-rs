@@ -328,6 +328,37 @@ fn the_return_address_belongs_to_the_from_domain() {
     );
 }
 
+/// Spec 027.
+#[test]
+fn mail_without_a_matching_rule_uses_the_default_route() {
+    let mut s = with_redis();
+    let mut m = message();
+    m.headers
+        .retain(|h| !h.name.eq_ignore_ascii_case("X-Mail-Class"));
+    for (route, sources) in [("b", 1), ("bulk", 2)] {
+        s.global.default_route = route.into();
+        let got = run(&s, &m);
+        assert_eq!(got.pool.as_deref(), Some(route), "{got:#?}");
+        assert_eq!(got.sources.len(), sources);
+        assert!(format!("{got:?}").contains("the default route"), "{got:#?}");
+    }
+    // A pinned group keeps each message with one address.
+    s.global.pinned_pools = vec!["bulk".into()];
+    let got = run(&s, &m);
+    assert_eq!(got.pool.as_deref(), Some("bulk"), "{got:#?}");
+    assert!(
+        format!("{got:?}").contains("the default route, bulk."),
+        "{got:#?}"
+    );
+    assert!(got.queue.unwrap().contains("bulk-pin-"));
+
+    // A rule that matches comes first.
+    s.global.default_route = "b".into();
+    let got = run(&s, &with_header("X-Mail-Class", "bulk"));
+    assert_eq!(got.pool.as_deref(), Some("bulk"));
+    assert!(!format!("{got:?}").contains("the default route"));
+}
+
 #[test]
 fn a_pinned_group_shows_all_of_its_shares() {
     let mut s = snapshot();

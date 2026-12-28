@@ -41,6 +41,22 @@ validated and audited.
 
 While Postgres is down, each node keeps using the settings it read last.
 
+## Default route
+
+`GET/PUT /api/v1/default-route` with `{"egress_pool": "name"}`, or **Routing Rules → Default
+route**: the VMTA group or VMTA for outgoing mail that no routing rule matches, on every node.
+It takes effect after Apply config, also for mail that waits in the queue or came through the
+HTTP API of KumoMTA.
+
+- Without one, such mail leaves from the address and with the name of the machine. The
+  self-test warns about that.
+- It follows a rename. Iris refuses to disable it, and to take the last enabled VMTA from it.
+- If it cannot send for another reason, for example after a restore, mail is sent as without
+  one. The page and the self-test say so.
+- Mail that an inbound route forwards to another server does not use it, because that server
+  may be internal.
+- With a group in `throughput.pinned_pools`, waiting mail keeps the group that it was given.
+
 ## Injecting mail (`POST /api/v1/inject`)
 
 Iris submits the message over SMTP, so signing, routing, suppression and the allowed

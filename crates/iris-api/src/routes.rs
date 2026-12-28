@@ -137,6 +137,8 @@ pub async fn health() -> &'static str {
         crate::handlers::operations::get_global_settings,
         crate::handlers::operations::update_global_settings,
         crate::handlers::return_address::return_addresses,
+        crate::handlers::default_route::get_default_route,
+        crate::handlers::default_route::set_default_route,
     )
 )]
 pub struct ApiDoc;

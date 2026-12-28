@@ -257,6 +257,10 @@ pub trait OutboundRepository: Send + Sync {
     async fn update_routing_rule(&self, id: Uuid, new: NewRoutingRule)
         -> DomainResult<RoutingRule>;
 
+    /// `None`: such mail leaves from the address of the machine.
+    async fn default_route(&self) -> DomainResult<Option<DefaultRoute>>;
+    async fn set_default_route(&self, route: Option<&DefaultRoute>) -> DomainResult<()>;
+
     // Delivery blueprints
     async fn list_blueprints(&self) -> DomainResult<Vec<DeliveryBlueprint>>;
     async fn create_blueprint(&self, new: NewBlueprint) -> DomainResult<DeliveryBlueprint>;
@@ -274,6 +278,14 @@ pub trait OutboundRepository: Send + Sync {
         id: Uuid,
         new: NewAutomationRule,
     ) -> DomainResult<AutomationRule>;
+}
+
+/// The VMTA or group for mail that no routing rule matches (spec 027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultRoute {
+    pub id: Uuid,
+    pub name: String,
+    pub is_group: bool,
 }
 
 /// Reads the active configuration (`config_state`), which cluster nodes adopt. It is

@@ -59,6 +59,8 @@ pub struct ConfigCatalog {
     pub bounce_domain: String,
     pub signed_return_addresses: bool,
     pub record_message_events: bool,
+    /// The name of a VMTA or group, or empty.
+    pub default_route: String,
     /// Of enabled VMTAs.
     pub warmups: Vec<WarmupSource>,
     /// Registered cluster nodes. Empty without a cluster.

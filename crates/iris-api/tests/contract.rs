@@ -20,6 +20,8 @@ mod certificates;
 mod cluster;
 #[path = "contract/config_versions.rs"]
 mod config_versions;
+#[path = "contract/default_route.rs"]
+mod default_route;
 #[path = "contract/deliverability.rs"]
 mod deliverability;
 #[path = "contract/domains.rs"]

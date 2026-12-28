@@ -254,9 +254,11 @@ async fn warnings(svc: &Services, w: &WarmupSchedule) -> Result<Vec<Value>, Doma
             && Some(r.egress_pool.as_str()) == name
             && !groups.iter().any(|g| g.name == r.egress_pool)
     };
-    if rules.iter().any(|r| direct(&r)) {
+    let default = svc.outbound.default_route().await?;
+    let only = default.is_some_and(|r| !r.is_group && r.id == vmta);
+    if only || rules.iter().any(|r| direct(&r)) {
         warnings.push(json!({ "code": "ONLY_SOURCE_IN_RULE", "message":
-            "A routing rule sends only through this VMTA. Mail over the day's number waits." }));
+            "A routing rule or the default route sends only through this VMTA. Mail over the day's number waits." }));
     }
     let health = svc.ip_health.list().await?;
     if health
