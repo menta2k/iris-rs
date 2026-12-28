@@ -12,11 +12,12 @@ async-trait = "0.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-tokio = { workspace = true, features = ["fs", "process"] }
+tokio = { workspace = true, features = ["fs", "process", "net", "io-util", "time"] }
 reqwest = { workspace = true }
 lettre = { workspace = true }
 chrono = { workspace = true }
 uuid = { workspace = true }
+rustix = { version = "1", features = ["fs", "process", "param", "time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "fs", "process", "net", "io-util"] }

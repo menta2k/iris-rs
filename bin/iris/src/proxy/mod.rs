@@ -3,7 +3,6 @@
 
 mod args;
 mod cluster;
-mod host;
 mod plan;
 
 use std::net::SocketAddr;
@@ -12,9 +11,9 @@ use std::time::Duration;
 use iris_core::proxy_route::RouteState;
 use iris_selftest::proxy::answers;
 
+use crate::host::{systemctl, Host, Machine};
 use args::{Action, Options, USAGE};
 use cluster::Cluster;
-use host::{systemctl, Host, Machine};
 use plan::{is_ours, listen_of, plan, Plan, MANUAL_UNIT, UNIT, UNIT_PATH};
 
 const STARTS_WITHIN: Duration = Duration::from_secs(10);

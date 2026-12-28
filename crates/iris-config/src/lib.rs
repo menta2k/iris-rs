@@ -107,6 +107,8 @@ pub struct KumoConfig {
     pub reload_url: String,
     pub restart_command: String,
     pub restart_url: String,
+    /// Made by `iris kumomta install`; restarts KumoMTA. Used before `restart_command`.
+    pub restart_socket: String,
     pub log_stream_redis_url: String,
     /// Optional base URL of the `kumo-proxy` egress proxy daemon. When set,
     /// `iris doctor` probes its reachability; empty ⇒ not integrated/managed.
@@ -382,6 +384,7 @@ impl Default for KumoConfig {
             reload_url: String::new(),
             restart_command: String::new(),
             restart_url: String::new(),
+            restart_socket: "/run/iris-kumomta-restart.sock".into(),
             log_stream_redis_url: String::new(),
             proxy_url: String::new(),
             tsa_url: String::new(),
@@ -566,6 +569,9 @@ impl Config {
         }
         if let Ok(v) = var("IRIS_KUMOMTA_RESTART_URL") {
             self.kumomta.restart_url = v;
+        }
+        if let Ok(v) = var("IRIS_KUMOMTA_RESTART_SOCKET") {
+            self.kumomta.restart_socket = v;
         }
         if let Ok(v) = var("IRIS_KUMOMTA_BASE_URL") {
             self.kumomta.base_url = v;

@@ -1,14 +1,14 @@
 //! What the cluster knows about this node, for `iris proxy`.
 
-use iris_config::Config;
 use iris_core::proxy_route::RouteState;
 use iris_core::repo::NewAuditEntry;
 use iris_core::{AuditRepository, NodeRegistryRepository, OutboundRepository};
 use iris_db::{PgAuditRepository, PgNodeRegistryRepository, PgOutboundRepository};
 use iris_selftest::proxy;
 
-use super::args::{env_file, Options};
-use super::host::Host;
+use super::args::Options;
+use crate::host::Host;
+use crate::service_config;
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
@@ -23,27 +23,15 @@ pub struct Cluster {
     audit: PgAuditRepository,
 }
 
-fn config(host: &dyn Host, options: &Options) -> Result<Config, String> {
-    // The secrets of the service are there, not in the configuration.
-    if let Some(text) = host.read(&options.env_file)? {
-        for (name, value) in env_file(&text) {
-            if std::env::var_os(&name).is_none() {
-                std::env::set_var(name, value);
-            }
-        }
-    }
-    if !host.exists(&options.config) {
-        return Err(format!(
-            "{} does not exist; on a host without Iris use --no-register",
-            options.config
-        ));
-    }
-    Config::load(Some(&options.config)).map_err(|e| e.message)
-}
-
 impl Cluster {
     pub async fn load(host: &dyn Host, options: &Options) -> Result<Self, String> {
-        let cfg = config(host, options)?;
+        if !host.exists(&options.config) {
+            return Err(format!(
+                "{} does not exist; on a host without Iris use --no-register",
+                options.config
+            ));
+        }
+        let cfg = service_config::load(host, &options.config, &options.env_file)?;
         if !cfg.cluster.enabled {
             return Err(
                 "this Iris is not in a cluster, so no other node needs the proxy; to set \

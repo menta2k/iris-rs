@@ -1,5 +1,22 @@
 # Release notes
 
+## v0.7.0: KumoMTA and rspamd on every node (spec 022)
+
+- **Run `sudo iris kumomta install` on every node, one after the other**, unless you have
+  connected KumoMTA with Iris yourself. A packaged KumoMTA loads its own policy, not that of
+  Iris, and Iris could neither write the policy nor restart KumoMTA; until now nothing said
+  so. The command sets this up, and `--dry-run` shows it first. Then apply the configuration.
+  See [kumomta-config.md](./kumomta-config.md#how-kumomta-gets-the-configuration).
+- **From the first Apply after that, KumoMTA runs what you have configured in Iris.** Check
+  the preview before: listeners, relay addresses and routes of the old policy no longer count.
+- **The dashboard shows KumoMTA, rspamd and kumo-proxy of every node**, with the reason and
+  what to do. Self Test checks KumoMTA and rspamd too, so it may show new problems.
+- Changed SMTP AUTH passwords and webhook secrets take effect with Apply, which restarts
+  KumoMTA for them. Before, it kept the old ones until somebody restarted it.
+- DKIM and TLS keys, and files with passwords, are written as `0640` if their folder shares its group (setgid), because
+  KumoMTA runs as another user. Otherwise they stay `0600`.
+- Update all nodes. Migration 0036 adds a table. The generated policy does not change.
+
 ## v0.6.0: routes between nodes, and DKIM import (spec 021)
 
 - **You may get an alert after the update.** In a cluster, nodes send from the addresses of

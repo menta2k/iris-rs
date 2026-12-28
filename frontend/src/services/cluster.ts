@@ -66,3 +66,21 @@ export interface ProxyRoute {
 
 export const fetchProxyRoutes = async (): Promise<ProxyRoute[]> =>
   (await apiFetch<{ data: ProxyRoute[] }>('/cluster/proxy-routes')).data
+
+/** A program that Iris needs on a node (spec 022). */
+export interface NodeService {
+  service: 'kumomta' | 'rspamd' | 'kumo_proxy'
+  /** null: it is not needed there. */
+  level: ProxyRoute['level'] | null
+  detail: string
+  advice: string
+}
+
+export interface NodeServices {
+  node_id: string
+  checked_at: string | null
+  services: NodeService[]
+}
+
+export const fetchNodeServices = async (): Promise<NodeServices[]> =>
+  (await apiFetch<{ data: NodeServices[] }>('/cluster/services')).data

@@ -104,3 +104,23 @@ fn undecryptable_token_errors_without_leaking_plaintext() {
     assert!(!path.exists(), "no key file is written on failure");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_with_a_shared_group_lets_that_group_read_the_key() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("iris-shared-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let c = cipher();
+    let token = c.encrypt(b"key").unwrap();
+    // The last one lets everybody write.
+    for (folder, key) in [(0o2770, 0o640), (0o770, 0o600), (0o2777, 0o600)] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(folder)).unwrap();
+        let path = dir.join("k.key");
+        write_key_file(&c, &token, &path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, key, "{folder:o}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -3,7 +3,7 @@
 use std::net::{IpAddr, SocketAddr};
 
 use super::args::Options;
-use super::host::Host;
+use crate::host::Host;
 
 pub const BINARY: &str = "/opt/kumomta/sbin/proxy-server";
 pub const UNIT: &str = "iris-kumo-proxy.service";

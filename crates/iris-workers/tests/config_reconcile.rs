@@ -126,6 +126,7 @@ impl NodeRegistryRepository for FakeRegistry {
 struct RecordingMta {
     installs: Mutex<Vec<(String, bool)>>, // (init_checksum, restart)
     contents: Mutex<Vec<String>>,
+    needs_restart: std::sync::atomic::AtomicBool,
 }
 #[async_trait]
 impl MtaAdapter for RecordingMta {
@@ -141,6 +142,9 @@ impl MtaAdapter for RecordingMta {
             manual_restart_required: false,
             summary: "recorded".into(),
         })
+    }
+    fn needs_restart(&self) -> bool {
+        self.needs_restart.load(std::sync::atomic::Ordering::SeqCst)
     }
     async fn execute(&self, _: MtaCommand) -> DomainResult<String> {
         Err(DomainError::internal("unused"))
@@ -458,6 +462,29 @@ async fn restart_halts_when_a_peer_is_down() {
         0,
         "no restart during a halted rollout"
     );
+}
+
+/// Spec 022: KumoMTA reads passwords only when it starts.
+#[tokio::test]
+async fn changed_passwords_restart_and_wait_for_their_turn() {
+    let cs = Arc::new(FakeConfigState::default());
+    let reg = Arc::new(FakeRegistry::with_node(node("iris-1")));
+    let mta = Arc::new(RecordingMta::default());
+    cs.publish_epoch(&ConfigSnapshot::default(), 1, 1);
+    let mut r = reconciler(cs.clone(), reg.clone(), mta.clone());
+    r.reconcile_once().await.unwrap();
+
+    mta.needs_restart
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    reg.nodes.lock().unwrap().push(peer("iris-2", "restarting"));
+    cs.publish_epoch(&ConfigSnapshot::default(), 2, 1);
+    r.reconcile_once().await.unwrap();
+    assert_eq!(mta.installs.lock().unwrap().len(), 1, "a peer restarts");
+    reg.nodes.lock().unwrap().pop();
+    r.reconcile_once().await.unwrap();
+    let installs = mta.installs.lock().unwrap().clone();
+    assert_eq!(installs.len(), 2);
+    assert!(installs[1].1, "restarted");
 }
 
 #[tokio::test]

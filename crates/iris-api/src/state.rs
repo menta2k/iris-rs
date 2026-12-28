@@ -90,6 +90,7 @@ pub struct Services {
     /// drift visibility (003 US1/US2). `None` in single-node mode.
     pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
     /// What the nodes report about their routes (spec 021).
+    pub node_services: Arc<dyn iris_core::NodeServicesRepository>,
     pub proxy_routes: Arc<dyn iris_core::ProxyRouteRepository>,
     pub maintenance: Arc<dyn iris_core::MaintenanceRepository>,
     pub deployments: Arc<dyn iris_core::DeploymentRepository>,

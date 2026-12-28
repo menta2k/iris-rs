@@ -23,6 +23,7 @@ mod ip_health;
 mod mail;
 mod messages;
 mod monitoring;
+mod node_services;
 mod notifications;
 mod operations;
 mod outbound;
@@ -63,6 +64,7 @@ pub use ip_health::PgIpHealthRepository;
 pub use mail::PgMailRepository;
 pub use messages::PgMessageRepository;
 pub use monitoring::PgMonitoringRepository;
+pub use node_services::PgNodeServicesRepository;
 pub use notifications::PgNotificationRepository;
 pub use operations::{
     PgClassificationRepository, PgEventProcessorRepository, PgGlobalSettingsRepository,

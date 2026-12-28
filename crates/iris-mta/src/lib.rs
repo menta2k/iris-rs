@@ -9,11 +9,13 @@
 use std::sync::Mutex;
 
 use async_trait::async_trait;
+use iris_core::node_services::MtaState;
 use iris_core::{DomainResult, RenderedPolicy};
 use uuid::Uuid;
 
 mod admin;
 mod compose;
+pub mod inspect;
 mod live;
 mod metrics;
 mod submit;
@@ -104,6 +106,20 @@ pub trait MtaAdapter: Send + Sync {
     /// The suspensions of queues that are in force.
     async fn suspensions(&self) -> DomainResult<Vec<ActiveSuspension>> {
         Ok(Vec::new())
+    }
+
+    /// Whether the MTA needs a restart whatever has changed in the policy: it has never
+    /// loaded a generated one, or passwords changed since it started.
+    fn needs_restart(&self) -> bool {
+        false
+    }
+
+    /// What is known about KumoMTA on this host. It never fails: problems are the result.
+    async fn state(&self) -> MtaState {
+        MtaState {
+            stub: true,
+            ..MtaState::default()
+        }
     }
 
     /// Execute a queue/service control command. Returns a human-readable summary.

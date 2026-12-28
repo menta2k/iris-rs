@@ -5,7 +5,7 @@ import PageHeader from '../../components/PageHeader.vue'
 
 type CheckStatus = 'pass' | 'warn' | 'fail' | 'unknown'
 type AggregateVerdict = 'healthy' | 'warnings' | 'failures'
-type CheckCategory = 'dns' | 'dkim' | 'spf' | 'dmarc' | 'tls' | 'routing'
+type CheckCategory = 'dns' | 'dkim' | 'spf' | 'dmarc' | 'tls' | 'routing' | 'services'
 
 interface CheckResult {
   category: CheckCategory
@@ -48,6 +48,7 @@ const CATEGORY_LABELS: Record<CheckCategory, string> = {
   dmarc: 'DMARC',
   tls: 'TLS',
   routing: 'Routes between nodes',
+  services: 'KumoMTA and rspamd on each node',
 }
 
 const VERDICT_LABELS: Record<AggregateVerdict, string> = {

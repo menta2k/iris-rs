@@ -13,7 +13,8 @@ use crate::report::{verdict_of, CheckCategory, CheckGroup, CheckResult, Counts, 
 use crate::target::{CheckTarget, SelfTestOptions};
 use crate::{dns, tls};
 
-const CATEGORIES: [CheckCategory; 6] = [
+const CATEGORIES: [CheckCategory; 7] = [
+    CheckCategory::Services,
     CheckCategory::Dns,
     CheckCategory::Dkim,
     CheckCategory::Spf,
