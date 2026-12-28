@@ -31,6 +31,10 @@ Checked against the code and kumod 2026.12.14:
 - The bounce total on the dashboard is always 0 (013).
 - "Retry now" through `kcli` can hide the later delivery (012).
 
+## To be decided
+
+- KumoMTA TSA for warm-up: keep the warm-up of Iris and add TSA as a brake? See [docs/tsa-warmup-eval.md](../docs/tsa-warmup-eval.md).
+
 ## Decisions
 
 - **Multi-tenant**: dropped by the owner on 2026-12-26. No spec should add tenant fields.
