@@ -57,6 +57,10 @@ pub fn is_ours(text: &str) -> bool {
     text.lines().next().is_some_and(|l| l.ends_with(MARK))
 }
 
+/// Where the Proxmox installer let Iris put the policy as long as there was no KumoMTA.
+pub const UNCONNECTED: &str = "/var/lib/iris/iris_generated.lua";
+pub const GENERATED: &str = "/opt/kumomta/etc/policy/iris_generated.lua";
+
 /// The folder below [`ETC`]. Root changes the rights of this folder, so it cannot be any.
 fn folder_of(config_path: &str) -> Result<String, String> {
     let plain = |t: &str| {
@@ -76,7 +80,7 @@ fn folder_of(config_path: &str) -> Result<String, String> {
         }
         _ => Err(format!(
             "kumomta.config_path is {config_path}. It must be like \
-             {ETC}/policy/iris_generated.lua, because KumoMTA notices changes only there"
+             {GENERATED}, because KumoMTA notices changes only there"
         )),
     }
 }
@@ -240,8 +244,13 @@ Environment=IRIS_KUMOMTA_CONFIG_PATH={}
 /// The environment file wins over what `install` writes.
 fn check_env(text: &str, path: &str) -> Result<(), String> {
     let vars = env_file(text);
-    let stub = vars.iter().rev().find(|(n, _)| n == "IRIS_KUMOMTA_STUB");
-    match stub {
+    let last = |name: &str| vars.iter().rev().find(|(n, _)| n == name);
+    if last("IRIS_KUMOMTA_CONFIG_PATH").is_some_and(|(_, v)| v == UNCONNECTED) {
+        return Err(format!(
+            "{path} has IRIS_KUMOMTA_CONFIG_PATH={UNCONNECTED}: remove this line first"
+        ));
+    }
+    match last("IRIS_KUMOMTA_STUB") {
         Some((_, v)) if !matches!(v.to_ascii_lowercase().as_str(), "false" | "0" | "no") => Err(
             format!("{path} has IRIS_KUMOMTA_STUB={v}: change it to false first"),
         ),

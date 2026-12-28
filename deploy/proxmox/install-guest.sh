@@ -453,8 +453,8 @@ step_config() {
 		  dev_bypass: false
 		kumomta:
 		  base_url: "http://localhost:8000"
-		  stub: true                 # control plane only; point at a real kumod later
-		  config_path: "/var/lib/iris/iris_generated.lua"
+		  stub: true                 # control plane only, until `iris kumomta install`
+		  config_path: "/opt/kumomta/etc/policy/iris_generated.lua"
 		rspamd:
 		  base_url: "http://localhost:11334"
 		  stub: true
@@ -497,8 +497,8 @@ step_config() {
 step_firewall() {
 	local cluster='' datastore='' mta=''
 	if [[ $MODE == cluster ]]; then
-		# Node-to-node Raft RPC, from cluster peers on the private net only.
-		cluster="iifname \"$CLUSTER_IF\" ip saddr $CLUSTER_NET tcp dport ${CLUSTER_BIND##*:} accept"
+		# Raft RPC and kumo-proxy (5000, no login), from cluster peers on the private net only.
+		cluster="iifname \"$CLUSTER_IF\" ip saddr $CLUSTER_NET tcp dport { ${CLUSTER_BIND##*:}, 5000 } accept"
 		# The datastore node also exports Postgres and Redis on the private net.
 		[[ $ROLE == datastore ]] &&
 			datastore="iifname \"$CLUSTER_IF\" ip saddr $CLUSTER_NET tcp dport { 5432, 6379 } accept"

@@ -18,8 +18,8 @@ use crate::service_config;
 use args::{Action, Options, USAGE};
 use files::{id_of, Folder};
 use plan::{
-    is_ours, plan, Installed, Plan, BEFORE, ETC, SECRETS, SHIPPED, SOCKET, SOCKET_PATH,
-    SOCKET_UNIT, UNITS,
+    is_ours, plan, Installed, Plan, BEFORE, ETC, GENERATED, SECRETS, SHIPPED, SOCKET, SOCKET_PATH,
+    SOCKET_UNIT, UNCONNECTED, UNITS,
 };
 
 const KUMOMTA: &str = "kumomta.service";
@@ -75,6 +75,9 @@ pub async fn command() -> Option<i32> {
 /// Iris as its service will be, not as it is now.
 fn connected(mut cfg: Config) -> Config {
     cfg.kumomta.stub = false;
+    if cfg.kumomta.config_path == UNCONNECTED {
+        cfg.kumomta.config_path = GENERATED.into();
+    }
     cfg
 }
 
@@ -252,7 +255,8 @@ async fn status(host: &dyn Host, options: &Options) -> Result<bool, String> {
     // What `install` has set for the service.
     let ours = host.read(plan::IRIS_PATH)?.is_some_and(|t| is_ours(&t));
     let stub = cfg.kumomta.stub && !ours;
-    let state = crate::mta::live(&connected(cfg)).state().await;
+    let cfg = if ours { connected(cfg) } else { cfg };
+    let state = crate::mta::live(&cfg).state().await;
     let good = tell(host, &state);
     if stub {
         println!("✗ Iris is in stub mode (IRIS_KUMOMTA_STUB)");
@@ -308,4 +312,21 @@ fn uninstall(host: &dyn Host, options: &Options) -> Result<bool, String> {
     systemctl(&["try-restart", IRIS])?;
     println!("✓ KumoMTA works without Iris again");
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_path_of_the_proxmox_installer_is_replaced_and_others_stay() {
+        let with = |path: &str| {
+            let mut cfg = Config::default();
+            cfg.kumomta.config_path = path.into();
+            connected(cfg).kumomta
+        };
+        let k = with(UNCONNECTED);
+        assert_eq!((k.config_path.as_str(), k.stub), (GENERATED, false));
+        assert_eq!(with("/srv/x.lua").config_path, "/srv/x.lua");
+    }
 }

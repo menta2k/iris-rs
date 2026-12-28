@@ -1,5 +1,18 @@
 # Release notes
 
+## v0.7.1: nodes from the Proxmox installer
+
+- `iris kumomta install` works on nodes from the Proxmox installer. It refused their
+  `kumomta.config_path`, `/var/lib/iris/iris_generated.lua`; now it uses
+  `/opt/kumomta/etc/policy/iris_generated.lua` instead. No file has to be edited.
+- The Proxmox installer sets the right path, and its firewall lets the other nodes reach
+  kumo-proxy (port 5000). **Nodes that exist already need that rule by hand:** see
+  [cluster-egress-kumo-proxy.md](./cluster-egress-kumo-proxy.md). `iris proxy install` also
+  shows what to add to nftables.
+- If Iris may not write DKIM keys or passwords, the message names the folder and the command
+  that helps, instead of "create key dir: Read-only file system".
+- No migration. The generated policy does not change.
+
 ## v0.7.0: KumoMTA and rspamd on every node (spec 022)
 
 - **Run `sudo iris kumomta install` on every node, one after the other**, unless you have

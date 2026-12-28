@@ -56,6 +56,18 @@ it, and only enter its address under Cluster Health.
 > of the host. Allow only the other nodes. kumo-proxy can ask for a login if it is set up with
 > a policy of its own, but the policy that Iris generates has no credentials for it.
 
+> A node from the Proxmox installer before v0.7.1 lets nobody reach the proxy; the others see
+> "no answer". On each node with a proxy:
+>
+> ```sh
+> sudo cp -p /etc/nftables.conf /etc/nftables.conf.bak
+> sudo sed -i -E '/ip saddr/ s/tcp dport ([0-9]+) accept/tcp dport { \1, 5000 } accept/' /etc/nftables.conf
+> sudo diff /etc/nftables.conf.bak /etc/nftables.conf   # one line: the Raft port, now with 5000
+> sudo nft -c -f /etc/nftables.conf && sudo systemctl restart nftables
+> ```
+>
+> This loads all rules of the file again, so rules that were only added by hand are lost.
+
 > **Names as endpoints.** KumoMTA before 2026.09.22 takes only IP addresses for a proxy.
 
 ## Is it working?
