@@ -60,17 +60,37 @@ pub fn signals(table: &StatsTable, health: Option<&IpHealth>, source: &str) -> S
     }
 }
 
-impl WarmupJob {
-    /// How many parts a day's number is divided into. A node in maintenance still sends
-    /// what it has, so it counts.
-    async fn parts(&self, snapshot: &Value) -> DomainResult<usize> {
-        let shared = snapshot["global"]["cluster_throttles"] == true;
-        match &self.nodes {
-            Some(nodes) if !shared => Ok(nodes.list().await?.len()),
-            _ => Ok(1),
-        }
-    }
+fn shares_limits(snapshot: &Value) -> bool {
+    snapshot["global"]["cluster_throttles"] == true
+}
 
+/// How many parts a day's number is divided into. A node in maintenance still sends
+/// what it has, so it counts. The nodes follow a new configuration one after the other, and
+/// one that still counts for itself must not get the number of all.
+///
+/// # Errors
+/// If the nodes cannot be read.
+pub async fn limit_parts(
+    active: &Value,
+    nodes: Option<&dyn NodeRegistryRepository>,
+) -> DomainResult<usize> {
+    let Some(registry) = nodes else {
+        return Ok(1);
+    };
+    let nodes = registry.list().await?;
+    let mut shared = shares_limits(active);
+    for node in &nodes {
+        if !shared {
+            break;
+        }
+        let uses = registry.adopted(&node.node_id).await?;
+        let uses = uses.and_then(|c| serde_json::from_str(&c.snapshot).ok());
+        shared = uses.is_some_and(|s| shares_limits(&s));
+    }
+    Ok(if shared { 1 } else { nodes.len().max(1) })
+}
+
+impl WarmupJob {
     /// The schedule as it is after this check.
     async fn step(
         &self,
@@ -154,7 +174,7 @@ impl Job for WarmupJob {
         if running.is_empty() && applied.is_empty() {
             return Ok(());
         }
-        let parts = self.parts(&snapshot).await?;
+        let parts = limit_parts(&snapshot, self.nodes.as_deref()).await?;
         let health = self.health.list().await?;
         let mut result = Ok(());
         for schedule in running {

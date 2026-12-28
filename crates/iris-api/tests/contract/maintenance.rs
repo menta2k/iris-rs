@@ -166,7 +166,11 @@ impl Cluster {
 
     /// Which nodes use the changed configuration.
     fn have(&self, name: &str) -> [bool; 3] {
-        [0, 1, 2].map(|i| self.policy(i).contains(name))
+        self.contain(&format!("'{name}'"))
+    }
+
+    fn contain(&self, text: &str) -> [bool; 3] {
+        [0, 1, 2].map(|i| self.policy(i).contains(text))
     }
 
     fn policy(&self, node: usize) -> String {
@@ -346,7 +350,7 @@ async fn after_cancelling_the_nodes_keep_what_they_have() {
     assert_eq!(c.maintenance("n2", json!({ "enabled": true })).await.0, 200);
     c.round().await;
     assert_eq!(c.have("second"), [true, false, false]);
-    assert_eq!(c.have("in maintenance"), [false, true, false]);
+    assert_eq!(c.contain("in maintenance"), [false, true, false]);
     let (_, r) = c.send("GET", "/api/v1/cluster/status", json!({})).await;
     let states = r["data"]["config_nodes"]
         .as_array()
@@ -706,6 +710,6 @@ async fn a_node_that_waits_can_refuse_mail_without_the_present_secrets() {
     c.nodes[2].1 = reconciler(&c.h, mta, "n3").with_materializer(Arc::new(NoSecret));
     assert_eq!(c.maintenance("n3", json!({ "enabled": true })).await.0, 200);
     c.reconcile(2).await.unwrap();
-    assert_eq!(c.have("in maintenance"), [false, false, true]);
+    assert_eq!(c.contain("in maintenance"), [false, false, true]);
     assert!(!c.have("second")[2]);
 }

@@ -20,6 +20,7 @@ const saved = {
   soft_bounce_threshold: 5,
   fbl_require_verification: true,
   record_message_events: false,
+  cluster_throttles: false,
 }
 const applies = {
   bounce_domain: 'apply',
@@ -29,6 +30,7 @@ const applies = {
   soft_bounce_threshold: 'live',
   fbl_require_verification: 'live',
   record_message_events: 'apply',
+  cluster_throttles: 'apply',
 }
 
 const domain = (from: string) => ({
@@ -38,6 +40,7 @@ const domain = (from: string) => ({
   spf: 'v=spf1 ip4:203.0.113.1 -all',
 })
 let records: ReturnAddresses
+let shared_limits: { clustered: boolean; from_file: boolean }
 
 async function open(): Promise<VueWrapper> {
   const wrapper = mount(Operations)
@@ -53,13 +56,14 @@ async function save(wrapper: VueWrapper): Promise<string> {
 
 describe('Global settings', () => {
   beforeEach(() => {
+    shared_limits = { clustered: true, from_file: false }
     records = { enabled: false, from_file: false, problem: null, domains: [] }
     setActivePinia(createPinia())
     useAuthStore().user = {id:'owner',email:'owner@example.test',roles:[],permissions:['settings:read','settings:write']}
     vi.clearAllMocks()
     vi.mocked(apiFetch).mockImplementation(async (path: string, options?: { body?: unknown }) => {
       if (path.endsWith('/return-addresses')) return { data: records }
-      return { data: { ...saved, ...(options?.body as object | undefined) }, applies }
+      return { data: { ...saved, ...(options?.body as object | undefined) }, applies, shared_limits }
     })
   })
 
@@ -98,6 +102,25 @@ describe('Global settings', () => {
       'bounce.jobs.test. IN MX 10 mx11.example.net.',
       'bounce.jobs.test. IN TXT "v=spf1 ip4:203.0.113.1 -all"',
     ])
+  })
+
+  it('shares sending limits after Apply config', async () => {
+    const wrapper = await open()
+    await wrapper.get('[data-setting="cluster_throttles"] input').setValue(true)
+    expect(await save(wrapper)).toContain('Apply config to share sending limits between all nodes')
+    await wrapper.get('[data-setting="cluster_throttles"] input').setValue(false)
+    expect(await save(wrapper)).toContain('let each node count')
+  })
+
+  it.each([
+    [{ clustered: false, from_file: true }, 'not a cluster'],
+    [{ clustered: true, from_file: true }, 'configuration file of this node'],
+  ])('says why shared limits do not follow the setting', async (state, reason) => {
+    shared_limits = state
+    const wrapper = await open()
+    expect(wrapper.get('[data-setting="cluster_throttles"]').text()).toContain(reason)
+    await wrapper.get('[data-setting="cluster_throttles"] input').setValue(true)
+    expect(await save(wrapper)).toBe('✓Global settings saved')
   })
 
   it('says why nothing is signed', async () => {

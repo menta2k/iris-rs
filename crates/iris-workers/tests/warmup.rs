@@ -211,13 +211,31 @@ async fn nodes_share_the_number() {
     env.apply(false).await;
     env.job.tick().await.unwrap();
     assert_eq!(env.limit().unwrap(), "24/day,max_burst=1");
+    // Nodes follow one after the other, and until then count for themselves.
+    let adopts = |nodes: &'static str| {
+        format!(
+            "UPDATE cluster_nodes SET adopted_format = 1, adopted_snapshot = '{{\"global\": {{\"cluster_throttles\": true}}}}'
+             WHERE node_id IN ({nodes})"
+        )
+    };
     env.apply(true).await;
+    env.exec(&adopts("'a'")).await;
+    env.job.tick().await.unwrap();
+    assert_eq!(
+        env.limit().unwrap(),
+        "24/day,max_burst=1",
+        "b does not share"
+    );
+    env.exec(&adopts("'a', 'b'")).await;
     env.job.tick().await.unwrap();
     assert_eq!(
         env.limit().unwrap(),
         "48/day,max_burst=2",
         "Redis counts for all"
     );
+    env.apply(false).await;
+    env.job.tick().await.unwrap();
+    assert_eq!(env.limit().unwrap(), "24/day,max_burst=1");
 }
 
 #[tokio::test]

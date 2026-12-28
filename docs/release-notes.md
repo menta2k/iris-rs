@@ -1,5 +1,22 @@
 # Release notes
 
+## Unreleased: shared sending limits
+
+- **One switch for sending limits that all nodes share**, under **Operations → Operations Console**,
+  instead of `throughput.cluster_throttles` in the file of every node, which keeps working. One
+  node alone can then send the whole number of a warm-up day, as soon as all nodes follow.
+  KumoMTA restarts by itself after Apply config, one node at a time. Where Iris cannot restart
+  it (see Self Test), do that yourself, because until then this node counts for itself.
+- **With `cluster_throttles`, mail no longer waits while Redis is down**, except that of a warm-up.
+  KumoMTA counted its connections in Redis too. It still does if you set
+  `max_connections_per_source`. If you use `cluster_throttles` already, use Apply config once.
+- Starting a warm-up warns if each node may send only its part of the number.
+- **Reload works without a hook**: *KumoMTA Config → Reload* failed with "no reload hook is
+  configured". Without one, Iris now asks KumoMTA itself.
+- Without a Redis address, nodes cannot count together. A warm-up then divides its numbers even if
+  `cluster_throttles` is on; before, every node could send the whole number.
+- Migration 0040 adds a column to the global settings.
+
 ## v0.10.0: default route
 
 - **A default route for mail that no routing rule matches**: choose a VMTA group or a VMTA under

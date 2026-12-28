@@ -109,6 +109,7 @@ pub struct PolicyService {
     suppression_redis_url: String,
     suppression_redis_cluster: bool,
     verp: VerpSettings,
+    clustered: bool,
     cluster_throttles: bool,
     pinned_pools: Vec<String>,
     path_tuning: iris_core::EgressPathTuning,
@@ -145,6 +146,7 @@ impl PolicyService {
             suppression_redis_url: String::new(),
             suppression_redis_cluster: false,
             verp: VerpSettings::default(),
+            clustered: false,
             cluster_throttles: false,
             pinned_pools: Vec::new(),
             path_tuning: iris_core::EgressPathTuning::default(),
@@ -176,6 +178,13 @@ impl PolicyService {
     #[must_use]
     pub fn with_log_transport(mut self, transport: iris_core::LogTransport) -> Self {
         self.log_transport = transport;
+        self
+    }
+
+    /// Whether there are other nodes to share sending limits with. Builder-style.
+    #[must_use]
+    pub fn with_cluster(mut self, clustered: bool) -> Self {
+        self.clustered = clustered;
         self
     }
 
@@ -268,6 +277,28 @@ impl PolicyService {
         Ok(crate::default_route::problem(&self.catalog.read().await?))
     }
 
+    /// Whether there is a cluster, and whether the file of this node already asks for
+    /// limits that all nodes share.
+    #[must_use]
+    pub fn shared_limits_source(&self) -> (bool, bool) {
+        (self.clustered, self.cluster_throttles)
+    }
+
+    /// Whether all nodes count together, once the saved configuration is applied.
+    ///
+    /// # Errors
+    /// If the configuration cannot be read.
+    pub async fn limits_shared(&self) -> DomainResult<bool> {
+        Ok(self.shares_limits(&self.catalog.read().await?))
+    }
+
+    /// Without Redis every node counts for itself, so nobody may think otherwise.
+    fn shares_limits(&self, catalog: &ConfigCatalog) -> bool {
+        self.clustered
+            && !self.suppression_redis_url.is_empty()
+            && (self.cluster_throttles || catalog.cluster_throttles)
+    }
+
     /// Whether mail to the bounce domains of `settings` can only be bounces.
     ///
     /// # Errors
@@ -285,7 +316,7 @@ impl PolicyService {
             verp: resolve(&self.verp, catalog),
             record_message_events: catalog.record_message_events,
             default_route: crate::default_route::resolve(catalog),
-            cluster_throttles: self.cluster_throttles,
+            cluster_throttles: self.shares_limits(catalog),
             pinned_pools: self.pinned_pools.clone(),
             path_tuning: self.path_tuning.clone(),
             shaping: self.shaping.clone(),

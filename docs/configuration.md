@@ -38,6 +38,7 @@ validated and audited.
 | `fbl_require_verification` | Complaints suppress only if their feedback loop is verified | on | within 10 seconds |
 | `bounce_domain` | Where bounces come back to: a domain, or a pattern such as `bounce.{domain}` for one per sending domain. If only `verp.enabled` turns signing on, it must be a domain, and empty uses `verp.default_bounce_domain` | empty | after Apply config |
 | `signed_return_addresses` | Mail gets a signed return address at the bounce domain, on every node. See [policy-parity-004.md](./policy-parity-004.md#in-the-ui-for-the-whole-cluster) | off | after Apply config |
+| `cluster_throttles` | All nodes count sending limits together, through Redis: the numbers of a [warm-up](./kumomta-config.md#warm-up-of-a-new-address) and, if it is set, `throughput.max_connections_per_source`. Without it, each node gets an equal part. While Redis is down, mail of a warm-up waits; with `max_connections_per_source`, all mail does. Also on if `throughput.cluster_throttles` is; no effect without a cluster | off | after Apply config, which restarts KumoMTA |
 
 While Postgres is down, each node keeps using the settings it read last.
 

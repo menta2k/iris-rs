@@ -219,8 +219,8 @@ a number of messages for each day (1 to 90 days, never falling); *Propose* makes
   hours if this was chosen. After a person resumed it, earlier problems do not count again.
 - After the last day there is no limit any more. It may stay in the policy until the next Apply.
 - **In a cluster**, every node gets the same part of the number. If one node sends most of the
-  mail of this VMTA, less is sent in total. With `cluster_throttles`, the nodes count together,
-  and each can use the whole number.
+  mail of this VMTA, less is sent in total. With **Share sending limits between all nodes**
+  (Operations Console), the nodes count together, and each can use the whole number.
 - If the VMTA gets **another address**, the warm-up begins again with day 1 for it.
 - In a group of `throughput.pinned_pools`, mail over the number leaves its pinned VMTA for
   another one of the group.

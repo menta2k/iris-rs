@@ -17,12 +17,15 @@ interface GlobalSettings {
   soft_bounce_threshold: number
   fbl_require_verification: boolean
   record_message_events: boolean
+  cluster_throttles: boolean
 }
 /** When a saved setting is followed: by itself, or only after Apply config. */
 type Applies = 'live' | 'apply'
 interface SettingsReply {
   data: GlobalSettings
   applies: Record<keyof GlobalSettings, Applies>
+  /** Whether there are nodes to share limits with, and whether the file of this node does it. */
+  shared_limits: { clustered: boolean; from_file: boolean }
 }
 const auth = useAuthStore()
 
@@ -34,6 +37,7 @@ const settings = reactive<GlobalSettings>({
   soft_bounce_threshold: 5,
   fbl_require_verification: true,
   record_message_events: false,
+  cluster_throttles: false,
 })
 const unit = ref(1)
 const duration = computed({
@@ -48,7 +52,8 @@ useUnsavedChanges(() => dirty.value || monitorDirty.value)
 const saving = ref(false)
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The settings as stored that need Apply config, to tell whether saving changed them. */
-const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false })
+const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false })
+const sharing = ref<SettingsReply['shared_limits'] | null>(null)
 const records = ref<InstanceType<typeof ReturnAddressRecords> | null>(null)
 const diagnoseSender = ref('')
 const message = ref('')
@@ -80,8 +85,9 @@ function assignSettings(reply: SettingsReply): void {
   initial.value = JSON.stringify(settings)
   ready.value = true
   applies.value = reply.applies
-  const { bounce_domain, signed_return_addresses, record_message_events } = reply.data
-  saved.value = { bounce_domain, signed_return_addresses, record_message_events }
+  sharing.value = reply.shared_limits
+  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles } = reply.data
+  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles }
 }
 function appliesText(name: keyof GlobalSettings): string {
   const when = applies.value[name]
@@ -108,6 +114,9 @@ async function saveSettings(): Promise<void> {
     }
     if (saved.value.bounce_domain !== before.bounce_domain) {
       return 'Global settings saved. Use Apply config to start using the new bounce domain. Later bounces to the previous one are then refused, unless the configuration file names it.'
+    }
+    if (saved.value.cluster_throttles !== before.cluster_throttles && sharing.value?.clustered && !sharing.value.from_file) {
+      return `Global settings saved. Use Apply config to ${saved.value.cluster_throttles ? 'share sending limits between all nodes' : 'let each node count its own sending limits'}. KumoMTA restarts once, one node at a time.`
     }
     return saved.value.record_message_events === before.record_message_events
       ? 'Global settings saved'
@@ -198,6 +207,17 @@ function diagnose(): Promise<void> {
             <MessageEventsCost /> In a cluster, first update all nodes.
             {{ appliesText('record_message_events') }}
           </p>
+        </div>
+        <div data-setting="cluster_throttles">
+          <label class="check"><input v-model="settings.cluster_throttles" type="checkbox" /> Share sending limits between all nodes</label>
+          <p class="hint">
+            All nodes count together, so one node alone can send the whole number of a warm-up day.
+            Otherwise each node gets an equal part. They count in Redis: while it is down, mail of a
+            warm-up waits.
+            {{ appliesText('cluster_throttles') }}
+          </p>
+          <p v-if="sharing && !sharing.clustered" class="hint">No effect now: this installation is not a cluster.</p>
+          <p v-else-if="sharing?.from_file" class="hint">Already on through the configuration file of this node.</p>
         </div>
         <div v-if="auth.can('settings:write')" class="row sticky-actions"><span v-if="dirty">Unsaved changes</span><button type="button" @click="saveSettings">Save settings</button></div>
       </fieldset>

@@ -143,6 +143,15 @@ impl Harness {
                 audit.clone(),
                 mta.clone(),
             )
+            .with_cluster(with_registry)
+            .with_suppression_redis(
+                if with_registry {
+                    "redis://127.0.0.1:1/0"
+                } else {
+                    ""
+                },
+                false,
+            )
             .with_log_hook_url("http://127.0.0.1:1/log"),
         );
 

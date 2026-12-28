@@ -41,6 +41,7 @@ const DEFAULT_ADMIN_URL: &str = "http://localhost:8000";
 
 const LIVENESS: &str = "/api/check-liveness/v1";
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(5);
+const RELOAD: &str = "/api/admin/bump-config-epoch";
 const SUSPEND: &str = "/api/admin/suspend/v1";
 const BOUNCE: &str = "/api/admin/bounce/v1";
 const REBIND: &str = "/api/admin/rebind/v1";
@@ -428,7 +429,12 @@ impl MtaAdapter for LiveKumoMta {
 
     async fn execute(&self, command: MtaCommand) -> DomainResult<String> {
         match command {
-            MtaCommand::ReloadService => self.control(&self.reload, "reload").await,
+            MtaCommand::ReloadService if !self.reload.is_configured() => self
+                .admin(Method::POST, RELOAD, None::<&()>)
+                .await?
+                .map(|_| "KumoMTA reads its configuration again".into())
+                .ok_or_else(|| DomainError::dependency(format!("KumoMTA {RELOAD}: HTTP 404"))),
+            MtaCommand::ReloadService => self.run_hook(&self.reload, "reload").await,
             MtaCommand::RestartService if self.can_restart() => self.run_restart().await,
             MtaCommand::RestartService => self.control(&self.restart, "restart").await,
             MtaCommand::SuspendQueue { queue, id, secs } => {

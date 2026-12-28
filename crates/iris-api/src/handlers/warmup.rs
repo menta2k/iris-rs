@@ -260,6 +260,15 @@ async fn warnings(svc: &Services, w: &WarmupSchedule) -> Result<Vec<Value>, Doma
         warnings.push(json!({ "code": "ONLY_SOURCE_IN_RULE", "message":
             "A routing rule or the default route sends only through this VMTA. Mail over the day's number waits." }));
     }
+    let nodes = match &svc.node_registry {
+        Some(registry) => registry.list().await?.len(),
+        None => 1,
+    };
+    if nodes > 1 && !svc.policy.limits_shared().await? {
+        warnings.push(json!({ "code": "SPLIT_BETWEEN_NODES", "message": format!(
+            "Each of the {nodes} nodes may send only its part, 1/{nodes} of the day's number. If mail \
+             does not arrive at all nodes evenly, turn on shared sending limits under Operations.") }));
+    }
     let health = svc.ip_health.list().await?;
     if health
         .iter()
@@ -311,7 +320,7 @@ fn must_be(w: &WarmupSchedule, status: WarmupStatus) -> Result<(), DomainError> 
 #[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/start", responses(
     (status = 200, description = "Started. `warnings` have a `code` (`ONLY_SOURCE_IN_GROUP`, \
         `ONLY_SOURCE_IN_RULE`, \
-        `LISTED`, `NEEDS_APPLY`) and a `message`"),
+        `SPLIT_BETWEEN_NODES`, `LISTED`, `NEEDS_APPLY`) and a `message`"),
     (status = 400, description = "It has no plan, or its VMTA is off"),
     (status = 403, description = "`vmta:write` is missing"),
     (status = 404, description = "No such warm-up"),
