@@ -86,6 +86,24 @@ async fn a_change_is_compared_before_it_is_applied() {
     assert_eq!(got["data"]["results"][0]["result"]["pool"], "one", "{got}");
 }
 
+/// Spec 024: a rule may name a VMTA instead of a group.
+#[tokio::test]
+async fn a_single_vmta_sends() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let path = format!("/routing-rules/{}", seed(&h, &t).await);
+    let change = json!({ "priority": 1, "match_header": "X-Class",
+        "match_conditions": { "equals": "bulk" }, "egress_pool": "a" });
+    assert_eq!(call(&h, &t, "PATCH", &path, change).await.0, 200);
+    let body = json!({ "message": message(), "targets": ["pending"] });
+    let (_, got) = call(&h, &t, "POST", "/simulator/run", body).await;
+    let result = &got["data"]["results"][0]["result"];
+    assert_eq!(result["pool"], "a", "{got}");
+    assert!(result.to_string().contains("192.0.2.1"), "{result}");
+}
+
 #[tokio::test]
 async fn unusable_requests_are_refused() {
     let Some(h) = Harness::setup().await else {

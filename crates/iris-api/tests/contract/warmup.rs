@@ -224,10 +224,17 @@ async fn starting_warns_and_needs_a_plan() {
         "its VMTA is off"
     );
     h.exec("UPDATE vmtas SET enabled = true").await;
+    h.exec("INSERT INTO routing_rules (match_type, match_recipient, egress_pool) VALUES ('recipient_domain', 'x.test', 'old')")
+        .await;
     let (_, body) = call(&h, &t, "POST", &start, Value::Null).await;
     assert_eq!(
         codes(&body),
-        ["ONLY_SOURCE_IN_GROUP", "LISTED", "NEEDS_APPLY"]
+        [
+            "ONLY_SOURCE_IN_GROUP",
+            "ONLY_SOURCE_IN_RULE",
+            "LISTED",
+            "NEEDS_APPLY"
+        ]
     );
     let other = json!({ "vmta_id": new });
     let path = format!(

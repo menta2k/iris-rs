@@ -1,5 +1,14 @@
 # Release notes
 
+## Unreleased: routing rules to a single VMTA
+
+- **A routing rule can send through a single VMTA**, not only through a VMTA group. The form
+  offers both to choose from; before, it was a text field.
+- A rule that is on needs a target that exists. Before, mail for a wrong name stayed in the
+  queue. **Rules made earlier are not checked:** open those with a target "(not found)".
+- A rule that already names a VMTA sends through it from the next Apply. Otherwise the
+  generated policy does not change. No migration.
+
 ## v0.7.1: nodes from the Proxmox installer
 
 - `iris kumomta install` works on nodes from the Proxmox installer. It refused their

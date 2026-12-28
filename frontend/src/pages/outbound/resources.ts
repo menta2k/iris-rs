@@ -17,10 +17,12 @@ export type FieldType =
 export interface SelectOption {
   label: string
   value: string
+  /** Heading that it is listed under. */
+  group?: string
 }
 
 /** Where a `select` gets its choices when the page opens. */
-export type OptionsSource = 'cluster-nodes' | 'monitoring-accounts'
+export type OptionsSource = 'cluster-nodes' | 'monitoring-accounts' | 'egress-targets'
 
 /** What a row action achieved, in words. */
 export interface ActionNote {
@@ -224,7 +226,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   routing: {
     title: 'Routing Rules',
     description:
-      'Pin mail to an egress pool by what it matches: a recipient domain, a full recipient email address, the sender’s IP/CIDR, or a classifying header.',
+      'Send mail through a VMTA group or a single VMTA by what it matches: a recipient domain, a full recipient email address, the sender’s IP/CIDR, or a classifying header.',
     path: '/routing-rules',
     columns: ['priority', 'match_type', 'egress_pool', 'enabled'],
     fields: [
@@ -275,7 +277,14 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         default: 'default',
         showWhen: { field: 'match_type', equals: ['mailclass'] },
       },
-      { key: 'egress_pool', label: 'Egress pool', type: 'text' },
+      {
+        key: 'egress_pool',
+        label: 'Egress pool',
+        type: 'select',
+        optionsSource: 'egress-targets',
+        noneLabel: 'Choose a VMTA group or a VMTA',
+        required: true,
+      },
       { key: 'enabled', label: 'Enabled', type: 'checkbox', default: true },
     ],
     writePermission: 'routing:write',

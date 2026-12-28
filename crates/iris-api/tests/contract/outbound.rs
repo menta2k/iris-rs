@@ -5,6 +5,13 @@ use serde_json::json;
 
 use crate::support::Harness;
 
+async fn add_vmta(h: &Harness, name: &str) {
+    let sql = format!(
+        "INSERT INTO vmtas (name, ip_address, ehlo_domain) VALUES ('{name}', '192.0.2.9', 'x.test')"
+    );
+    h.exec(&sql).await;
+}
+
 #[tokio::test]
 async fn vmta_and_group_crud() {
     let Some(h) = Harness::setup().await else {
@@ -52,6 +59,7 @@ async fn routing_rules_require_routing_permission() {
         return;
     };
     let t = h.owner_token().await;
+    add_vmta(&h, "pool-a").await;
     let (status, body) = h.request("POST", "/api/v1/routing-rules", Some(&t), Some(json!({
         "priority": 10, "match_recipient": "example.com", "mailclass": "bulk", "egress_pool": "pool-a"
     }))).await;
@@ -62,6 +70,34 @@ async fn routing_rules_require_routing_permission() {
         .request("GET", "/api/v1/routing-rules", Some(&t), None)
         .await;
     assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn a_rule_needs_a_target_that_exists() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    add_vmta(&h, "v1").await;
+    let body = |target: &str, enabled: bool| {
+        Some(json!({ "match_recipient": "x.test", "egress_pool": target, "enabled": enabled }))
+    };
+    let path = "/api/v1/routing-rules";
+    let (status, told) = h.request("POST", path, Some(&t), body("typo", true)).await;
+    assert_eq!(status, 400);
+    assert!(told.to_string().contains("'typo'"), "{told}");
+    let (status, _) = h
+        .request("POST", path, Some(&t), body("later", false))
+        .await;
+    assert_eq!(status, 201, "a disabled rule sends nothing");
+    let (status, made) = h.request("POST", path, Some(&t), body(" v1 ", true)).await;
+    assert_eq!(
+        (status.as_u16(), &made["data"]["egress_pool"]),
+        (201, &json!("v1"))
+    );
+    let one = format!("{path}/{}", made["data"]["id"].as_str().unwrap());
+    let (status, _) = h.request("PATCH", &one, Some(&t), body("typo", true)).await;
+    assert_eq!(status, 400);
 }
 
 #[tokio::test]
@@ -398,6 +434,8 @@ async fn routing_match_types_and_validation() {
         return;
     };
     let t = h.owner_token().await;
+    add_vmta(&h, "vip").await;
+    add_vmta(&h, "ip-pool").await;
 
     // A recipient_email rule round-trips its match_type + value.
     let (status, body) = h
@@ -497,6 +535,7 @@ async fn mailclass_rule_accepts_chained_conditions() {
         return;
     };
     let t = h.owner_token().await;
+    add_vmta(&h, "promo").await;
 
     // A mailclass rule with an OR-list of conditions round-trips.
     let (status, body) = h

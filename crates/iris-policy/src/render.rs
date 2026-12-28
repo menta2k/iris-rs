@@ -209,6 +209,7 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             inbound => inbound_view(&snap),
             listeners => snap.listeners,
             vmtas => snap.vmtas,
+            single_vmtas => single_vmtas(&snap),
             vmta_groups => snap.vmta_groups,
             routing_rules => snap.routing_rules,
             dkim_signers => snap.dkim_signers,
@@ -231,6 +232,19 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
         init_checksum,
         lint_issues,
     })
+}
+
+/// VMTAs that a routing rule names directly. A group with the same name comes first.
+fn single_vmtas(snap: &ConfigSnapshot) -> Vec<&str> {
+    let wanted = |name: &str| {
+        let mut rules = snap.routing_rules.iter().filter(|r| r.enabled);
+        rules.any(|r| r.egress_pool == name) && !snap.vmta_groups.iter().any(|g| g.name == name)
+    };
+    let enabled = snap.vmtas.iter().filter(|v| v.enabled);
+    enabled
+        .map(|v| v.name.as_str())
+        .filter(|n| wanted(n))
+        .collect()
 }
 
 /// Whether two bind addresses on the same port would claim the same socket.

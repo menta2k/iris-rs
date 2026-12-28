@@ -530,7 +530,7 @@ impl RoutingBody {
             match_recipient: self.match_recipient,
             match_sender_ip: self.match_sender_ip,
             mailclass: self.mailclass,
-            egress_pool: self.egress_pool,
+            egress_pool: self.egress_pool.trim().into(),
             enabled: self.enabled,
         }
     }
@@ -554,6 +554,7 @@ pub async fn create_routing(
     u.require(Permission::RoutingWrite)?;
     b.validate()?;
     let svc = s.services()?;
+    super::routing_target::check(svc, b.enabled, &b.egress_pool).await?;
     let r = svc.outbound.create_routing_rule(b.into_new()).await?;
     audit(svc, &u, "routing_rule.create", &r.id.to_string()).await;
     Ok((
@@ -570,6 +571,7 @@ pub async fn update_routing(
     u.require(Permission::RoutingWrite)?;
     b.validate()?;
     let svc = s.services()?;
+    super::routing_target::check(svc, b.enabled, &b.egress_pool).await?;
     let r = svc
         .outbound
         .update_routing_rule(id(&pid)?, b.into_new())

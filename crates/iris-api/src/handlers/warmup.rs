@@ -247,6 +247,17 @@ async fn warnings(svc: &Services, w: &WarmupSchedule) -> Result<Vec<Value>, Doma
         warnings.push(json!({ "code": "ONLY_SOURCE_IN_GROUP", "message":
             "A group has no other VMTA without a warm-up. Mail over the day's number waits." }));
     }
+    let name = vmtas.iter().find(|v| v.id == vmta).map(|v| v.name.as_str());
+    let rules = svc.outbound.list_routing_rules().await?;
+    let direct = |r: &&iris_core::entity::RoutingRule| {
+        r.enabled
+            && Some(r.egress_pool.as_str()) == name
+            && !groups.iter().any(|g| g.name == r.egress_pool)
+    };
+    if rules.iter().any(|r| direct(&r)) {
+        warnings.push(json!({ "code": "ONLY_SOURCE_IN_RULE", "message":
+            "A routing rule sends only through this VMTA. Mail over the day's number waits." }));
+    }
     let health = svc.ip_health.list().await?;
     if health
         .iter()
@@ -297,6 +308,7 @@ fn must_be(w: &WarmupSchedule, status: WarmupStatus) -> Result<(), DomainError> 
 
 #[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/start", responses(
     (status = 200, description = "Started. `warnings` have a `code` (`ONLY_SOURCE_IN_GROUP`, \
+        `ONLY_SOURCE_IN_RULE`, \
         `LISTED`, `NEEDS_APPLY`) and a `message`"),
     (status = 400, description = "It has no plan, or its VMTA is off"),
     (status = 403, description = "`vmta:write` is missing"),

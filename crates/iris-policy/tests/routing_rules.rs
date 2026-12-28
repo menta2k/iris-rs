@@ -2,7 +2,7 @@
 //! test in `smtp_server_message_received` that sets the tenant (egress pool),
 //! and the policy must still lint clean.
 
-use iris_core::entity::{RoutingRule, Vmta};
+use iris_core::entity::{RoutingRule, Vmta, VmtaGroup};
 use iris_core::ConfigSnapshot;
 use iris_policy::render;
 use serde_json::json;
@@ -185,4 +185,34 @@ fn mailclass_rule_chains_conditions_as_or() {
         2,
         "both conditions pin the same egress pool:\n{c}"
     );
+}
+
+#[test]
+fn a_rule_can_name_a_single_vmta() {
+    let single = "return kumo.make_egress_pool { name = pool_name, entries = { { name = pool_name";
+    let mut snap = ConfigSnapshot {
+        vmtas: vec![vmta("v1", "10.70.0.31"), vmta("v2", "10.70.0.32")],
+        routing_rules: vec![sender_ip_rule("10.70.0.60", "v1")],
+        ..Default::default()
+    };
+    let rendered = render(&snap).unwrap();
+    assert!(rendered.is_valid(), "{:?}", rendered.lint_issues);
+    assert_eq!(rendered.content.matches(single).count(), 1, "only v1");
+    assert!(rendered.content.contains("if pool_name == 'v1' then"));
+
+    // A group of the same name keeps its meaning.
+    snap.vmta_groups = vec![VmtaGroup {
+        id: Uuid::new_v4(),
+        name: "v1".into(),
+        enabled: true,
+        members: vec![],
+    }];
+    assert!(!render(&snap).unwrap().content.contains(single));
+
+    snap.vmta_groups.clear();
+    snap.vmtas[0].enabled = false;
+    assert!(!render(&snap).unwrap().content.contains(single));
+    snap.vmtas[0].enabled = true;
+    snap.routing_rules[0].enabled = false;
+    assert!(!render(&snap).unwrap().content.contains(single));
 }
