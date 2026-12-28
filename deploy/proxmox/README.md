@@ -84,8 +84,9 @@ disk.
   and set `https://` peer URLs.
 - When a public network is configured, SSH + `:8080` are allowed only on the
   **private** NIC from `ADMIN_NETS`; the public NIC opens the MTA ports
-  (`25`, `465`, `587`) — nothing listens on them until you point the node at a
-  real kumod (`kumomta.stub = false`).
+  (`25`, `465`, `587`) — nothing listens on them until KumoMTA runs there.
+- In a cluster, the private network may reach the Raft port and kumo-proxy (`5000`,
+  which has no login) of every node.
 - Secrets at rest use `IRIS_SECRET_KEY` (AES-256); the session HMAC is
   `IRIS_SESSION_SECRET`. Both are generated once and shared across the cluster so
   encrypted data and sessions are valid cluster-wide. All secrets live only in
@@ -111,9 +112,9 @@ migrations, and the rolling restart order for a cluster — see
 
 iris is the **control plane**: it stores configuration and renders the kumod Lua
 policy. The installed node runs with `kumomta.stub = true` (no live MTA). To
-drive a real KumoMTA, set `kumomta.stub = false` and the `base_url` /
-reload/restart hooks in `/etc/iris/iris.yaml`, then `systemctl restart iris`.
-Installing kumod itself is out of scope.
+send mail, install the package `kumomta`, then run `sudo iris kumomta install`; it also
+turns the stub mode off. See
+[kumomta-config.md](../../docs/kumomta-config.md#how-kumomta-gets-the-configuration).
 
 ## Unattended / scripted installs
 

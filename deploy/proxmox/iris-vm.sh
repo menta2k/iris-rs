@@ -494,7 +494,7 @@ finish() {
 		printf ' in each VM (see /etc/iris/iris-net.env). The default route is on the public NIC.\n'
 	fi
 	printf '\n The shared secrets live only in each VM at /root/iris.env (0600).\n'
-	printf ' Change kumomta.stub to false in /etc/iris/iris.yaml to drive a real kumod.\n'
+	printf ' To send mail, install the package kumomta, then run: sudo iris kumomta install\n'
 }
 
 # --- main -------------------------------------------------------------------

@@ -146,11 +146,9 @@ async fn install(host: &dyn Host, options: &Options) -> Result<bool, String> {
     let others = cluster.map(|c| c.others.join(", "));
     let others = others.filter(|o| !o.is_empty());
     println!(
-        "\nThe proxy has no login. Let only the other nodes{} reach {endpoint}, for example with\n  \
-         ufw allow proto tcp from NODE_IP to {} port {}",
+        "\nThe proxy has no login. Let only the other nodes{} reach {endpoint}, for example with\n{}",
         others.map_or(String::new(), |o| format!(" ({o})")),
-        plan.listen.ip(),
-        plan.listen.port()
+        plan::firewall_hint(host, plan.listen)
     );
     Ok(good)
 }

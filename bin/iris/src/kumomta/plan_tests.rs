@@ -6,7 +6,6 @@ use super::*;
 
 const START: &str = "{ path=/opt/kumomta/sbin/kumod ; argv[]=/opt/kumomta/sbin/kumod --policy \
                      /opt/kumomta/etc/policy/init.lua --user kumod ; ignore_errors=no }";
-const GENERATED: &str = "/opt/kumomta/etc/policy/iris_generated.lua";
 
 struct Fake(HashMap<String, String>);
 
@@ -157,6 +156,9 @@ fn it_refuses_what_would_do_harm_or_have_no_effect() {
     assert!(refused(&foreign, &installed()).contains("not written by Iris"));
     let stub = Fake::new().with("/etc/iris/iris.env", "IRIS_KUMOMTA_STUB=true\n");
     assert!(refused(&stub, &installed()).contains("change it to false"));
+    let path = format!("IRIS_KUMOMTA_CONFIG_PATH={UNCONNECTED}\n");
+    let path = Fake::new().with("/etc/iris/iris.env", &path);
+    assert!(refused(&path, &installed()).contains("remove this line"));
     let real = Fake::new().with("/etc/iris/iris.env", "IRIS_KUMOMTA_STUB=false\n");
     assert!(planned(&real, "install", &installed()).is_ok());
 }

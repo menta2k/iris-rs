@@ -32,6 +32,19 @@ fn key_mode(folder: Option<&Path>) -> u32 {
     }
 }
 
+/// Which folder it is, and what to do if the service may not write there.
+fn unwritable(folder: &Path, e: &std::io::Error) -> DomainError {
+    use std::io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem};
+    let advice = match e.kind() {
+        PermissionDenied | ReadOnlyFilesystem => {
+            ". Run `sudo iris kumomta install` on this node, so that Iris may write there"
+        }
+        _ => "",
+    };
+    let folder = folder.display();
+    DomainError::dependency(format!("Iris cannot write to {folder}: {e}{advice}"))
+}
+
 /// Decrypt `encrypted_token` and write the plaintext key to `path`, readable only for the
 /// owner (or also the group, see `key_mode`), creating parent directories as needed. The write is atomic
 /// (temp file in the same directory + rename) so a concurrent reader never sees a
@@ -49,8 +62,7 @@ pub fn write_key_file(
 
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| DomainError::dependency(format!("create key dir: {e}")))?;
+            std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
         }
     }
 
@@ -73,7 +85,7 @@ pub fn write_key_file(
     }
     let mut f = opts
         .open(&tmp)
-        .map_err(|e| DomainError::dependency(format!("open key tmp: {e}")))?;
+        .map_err(|e| unwritable(dir.unwrap_or(Path::new(".")), &e))?;
     f.write_all(&plaintext)
         .map_err(|e| DomainError::dependency(format!("write key: {e}")))?;
     f.sync_all()
@@ -134,8 +146,7 @@ pub fn write_env_file(
 
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| DomainError::dependency(format!("create env dir: {e}")))?;
+            std::fs::create_dir_all(parent).map_err(|e| unwritable(parent, &e))?;
         }
     }
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
@@ -156,7 +167,7 @@ pub fn write_env_file(
     }
     let mut f = opts
         .open(&tmp)
-        .map_err(|e| DomainError::dependency(format!("open env tmp: {e}")))?;
+        .map_err(|e| unwritable(dir.unwrap_or(Path::new(".")), &e))?;
     f.write_all(&body)
         .map_err(|e| DomainError::dependency(format!("write env: {e}")))?;
     f.sync_all()
@@ -171,4 +182,23 @@ pub fn write_env_file(
     std::fs::rename(&tmp, path)
         .map_err(|e| DomainError::dependency(format!("rename env into place: {e}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_iris_may_not_write_to_is_named_with_the_remedy() {
+        let told = |code| {
+            let e = std::io::Error::from_raw_os_error(code);
+            unwritable(Path::new("/opt/kumomta/etc/dkim"), &e).to_string()
+        };
+        for code in [30, 13] {
+            let text = told(code);
+            assert!(text.contains("/opt/kumomta/etc/dkim"), "{text}");
+            assert!(text.contains("sudo iris kumomta install"), "{text}");
+        }
+        assert!(!told(28).contains("sudo"), "a full disk is something else");
+    }
 }

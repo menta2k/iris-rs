@@ -59,6 +59,20 @@ pub fn is_ours(unit: &str) -> bool {
     unit.starts_with(MARK)
 }
 
+/// How to let another node in, for the firewall of this host.
+pub fn firewall_hint(host: &dyn Host, listen: SocketAddr) -> String {
+    let (ip, port) = (listen.ip(), listen.port());
+    if host.exists("/usr/sbin/ufw") || !host.exists("/etc/nftables.conf") {
+        return format!("  ufw allow proto tcp from NODE_IP to {ip} port {port}");
+    }
+    let family = if ip.is_ipv4() { "ip" } else { "ip6" };
+    format!(
+        "  {family} saddr NODE_IP tcp dport {port} accept\n\
+         in the chain `input` of /etc/nftables.conf, then\n  \
+         nft -c -f /etc/nftables.conf && systemctl restart nftables"
+    )
+}
+
 /// Where a service that we wrote listens.
 pub fn listen_of(unit: &str) -> Option<SocketAddr> {
     let line = unit.lines().find_map(|l| l.strip_prefix(EXEC))?;
@@ -227,6 +241,20 @@ mod tests {
     fn planned(host: &Fake, line: &str, registered: Option<&str>) -> Result<Plan, String> {
         let args: Vec<String> = line.split_whitespace().map(Into::into).collect();
         plan(host, &parse(&args).unwrap(), registered)
+    }
+
+    #[test]
+    fn the_hint_fits_the_firewall_of_the_host() {
+        let listen = "10.0.0.5:5000".parse().unwrap();
+        let mut h = host();
+        assert!(firewall_hint(&h, listen).contains("ufw allow"));
+        h.files.insert("/etc/nftables.conf".into(), String::new());
+        let nft = firewall_hint(&h, listen);
+        assert!(nft.contains("ip saddr NODE_IP tcp dport 5000 accept"));
+        let v6 = firewall_hint(&h, "[fd00::5]:5000".parse().unwrap());
+        assert!(v6.contains("ip6 saddr"));
+        h.files.insert("/usr/sbin/ufw".into(), String::new());
+        assert!(firewall_hint(&h, listen).contains("ufw allow"));
     }
 
     #[test]
