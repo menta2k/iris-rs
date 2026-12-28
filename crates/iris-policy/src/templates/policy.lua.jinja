@@ -86,6 +86,10 @@ local iris_shaper -- set below, used at start
 {% endif %}
 --#iris:init-begin
 kumo.on('init', function()
+{%- if (global.log_transport.RedisStream and global.suppression_redis_url) or global.log_hook_url %}
+
+  --[[ The log hook{% if global.verp.enabled and global.suppression_redis_url %} (with the sender){% endif %} is set up at start: a change of this line restarts KumoMTA. ]]
+{%- endif %}
 {%- for l in listeners %}
 {%- if l.enabled %}
   kumo.start_esmtp_listener {
@@ -577,14 +581,28 @@ kumo.on('smtp_server_message_received', function(msg)
     msg:set_meta('queue', msg:get_meta('tenant') .. '@' .. msg:get_meta('queue'))
   end
 {% endif %}
-{%- for d in dkim_signers %}
-  msg:dkim_sign(kumo.dkim.rsa_sha256_signer {
-    domain = {{ d.domain | lua_str }},
-    selector = {{ d.selector | lua_str }},
-    headers = { 'From', 'To', 'Subject', 'Date', 'MIME-Version' },
-    key = {{ d.key_path | lua_str }},
-  })
-{%- endfor %}
+{%- if dkim_signers %}
+  -- DKIM: sign with the key of the From domain or, if it has none, of its nearest parent.
+  do
+    local _ok, _from = pcall(function() return msg:from_header() end)
+    local _domain = _ok and _from and _from.domain and string.lower(_from.domain) or nil
+    local _signed = false
+    while _domain and not _signed do
+{% for d in dkim_signers %}
+      if _domain == {{ d.domain | lower | lua_str }} then
+        msg:dkim_sign(kumo.dkim.rsa_sha256_signer {
+          domain = {{ d.domain | lua_str }},
+          selector = {{ d.selector | lua_str }},
+          headers = { 'From', 'To', 'Subject', 'Date', 'MIME-Version' },
+          key = {{ d.key_path | lua_str }},
+        })
+        _signed = true
+      end
+{% endfor %}
+      _domain = _domain:match('%.(.+)$')
+    end
+  end
+{% endif %}
 end)
 
 -- Outbound routing: the egress pool is chosen per message in
@@ -660,6 +678,12 @@ kumo.on('get_egress_pool', function(pool_name)
   end
 {%- endif %}
 {%- endfor %}
+{%- for name in single_vmtas %}
+  -- A routing rule names this VMTA instead of a group.
+  if pool_name == {{ name | lua_str }} then
+    return kumo.make_egress_pool { name = pool_name, entries = { { name = pool_name, weight = 1 } } }
+  end
+{%- endfor %}
   return kumo.make_egress_pool { name = pool_name, entries = {} }
 end)
 
@@ -672,6 +696,11 @@ kumo.on('get_egress_source', function(source_name)
   if source_name == {{ v.name | lua_str }} then
     return kumo.make_egress_source {
       name = {{ v.name | lua_str }},
+{%- if global.shaping.enabled %}
+{# The shaper has the path, and does not know this name. #}
+
+      ehlo_domain = {{ v.ehlo_domain | lua_str }},
+{%- endif %}
 {%- if v.proxy_server %}
       socks5_proxy_server = {{ v.proxy_server | lua_str }},
       socks5_proxy_source_address = {{ v.ip_address | lua_str }},

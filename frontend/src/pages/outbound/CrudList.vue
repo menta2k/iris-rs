@@ -135,11 +135,13 @@ function optionsFor(f: FieldSpec): SelectOption[] {
     return [
       { label: f.noneLabel ?? '— none —', value: '' },
       ...loaded,
-      ...(known ? [] : [{ label: current, value: current }]),
+      ...(known ? [] : [{ label: loaded.length ? `${current} (not found)` : current, value: current }]),
     ]
   }
   return f.options ?? []
 }
+
+const groupsOf = (f: FieldSpec): string[] => [...new Set(optionsFor(f).flatMap((o) => o.group ?? []))]
 
 const canWrite = computed(() => !spec.value.readOnly && auth.can(spec.value.writePermission))
 const canRunAction = computed(
@@ -496,7 +498,10 @@ watch(
                 :aria-describedby="fieldErrors[f.key] ? `err-${f.key}` : undefined"
                 @blur="onBlurField(f)"
               >
-                <option v-for="o in optionsFor(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
+                <option v-for="o in optionsFor(f).filter((o) => !o.group)" :key="o.value" :value="o.value">{{ o.label }}</option>
+                <optgroup v-for="g in groupsOf(f)" :key="g" :label="g">
+                  <option v-for="o in optionsFor(f).filter((o) => o.group === g)" :key="o.value" :value="o.value">{{ o.label }}</option>
+                </optgroup>
               </select>
               <textarea
                 v-else-if="f.type === 'secret-text'"

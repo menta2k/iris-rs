@@ -317,7 +317,9 @@ fn encryption_signatures_and_limits_are_shown() {
         ip: "192.0.2.1".into(),
         first_day: 50,
     }];
-    let m = with_header("X-Mail-Class", "bulk");
+    let mut m = with_header("X-Mail-Class", "bulk");
+    m.headers
+        .extend(with_header("From", "a@example.com").headers);
     let got = run(&s, &m);
     assert!(
         got.sources
@@ -335,6 +337,36 @@ fn encryption_signatures_and_limits_are_shown() {
     let got = simulated(&s, &m, &facts);
     assert_eq!(got.sources[0].limits, ["warm-up 200/day,max_burst=8"]);
     assert!(!serde_json::to_string(&got).unwrap().contains("/keys/"));
+}
+
+/// Every message once got a signature of every domain.
+#[test]
+fn only_the_from_domain_signs() {
+    let mut s = snapshot();
+    let signer = |domain: &str, selector: &str| DkimSigner {
+        domain: domain.into(),
+        selector: selector.into(),
+        key_path: format!("/keys/{domain}"),
+    };
+    s.dkim_signers = vec![
+        signer("cars.test", "s1"),
+        signer("jobs.test", "s1"),
+        signer("news.cars.test", "s2"),
+    ];
+    let signed_by = |from: &str| -> Vec<String> {
+        let got = run(&s, &with_header("From", from));
+        assert_eq!(got.decision, Decision::Accepted, "{from}: {got:#?}");
+        got.signatures.into_iter().map(|x| x.domain).collect()
+    };
+    assert_eq!(signed_by("Cars <a@CARS.test>"), ["cars.test"]);
+    assert_eq!(signed_by("a@news.cars.test"), ["news.cars.test"]);
+    assert_eq!(signed_by("a@x.shop.cars.test"), ["cars.test"], "the parent");
+    assert!(signed_by("a@notcars.test").is_empty());
+    assert!(signed_by("a@other.test").is_empty());
+    assert!(
+        signed_by("a@cars.test, b@jobs.test").is_empty(),
+        "not one address"
+    );
 }
 
 /// The variable that is used at start once was declared after it.

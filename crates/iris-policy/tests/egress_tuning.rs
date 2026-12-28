@@ -249,3 +249,31 @@ fn unconfigured_tuning_emits_nothing() {
         .content
         .contains("enable_tls = domain_tls or 'Opportunistic' }"));
 }
+
+/// Without this, mail from a VMTA was announced with the name of the machine.
+#[test]
+fn a_vmta_keeps_its_name_under_shaping() {
+    let mut snap = ConfigSnapshot {
+        vmtas: vec![iris_core::entity::Vmta {
+            name: "v1".into(),
+            ip_address: "192.0.2.1".into(),
+            ehlo_domain: "mx1.example.com".into(),
+            enabled: true,
+            id: uuid::Uuid::nil(),
+            tls_mode: "opportunistic".into(),
+            egress_identity: None,
+            proxy_server: None,
+            owner_node: None,
+        }],
+        ..Default::default()
+    };
+    let source = |snap: &ConfigSnapshot| {
+        let r = render(snap).unwrap();
+        assert!(r.is_valid(), "{:?}", r.lint_issues);
+        let (_, rest) = r.content.split_once("kumo.make_egress_source {").unwrap();
+        rest.split_once('}').unwrap().0.to_string()
+    };
+    assert!(!source(&snap).contains("ehlo_domain"), "the path has it");
+    snap.global.shaping.enabled = true;
+    assert!(source(&snap).contains("ehlo_domain = 'mx1.example.com'"));
+}

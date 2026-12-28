@@ -15,6 +15,21 @@ const LOADERS: Record<OptionsSource, () => Promise<SelectOption[]>> = {
     }>('/monitoring/accounts')
     return reply.data.map((a) => ({ label: `${a.username} (${a.host})`, value: a.id }))
   },
+  // A rule names its target. If both have the same name, it means the group.
+  'egress-targets': async () => {
+    const named = async (path: string): Promise<Array<{ name: string; enabled: boolean }>> =>
+      (await apiFetch<{ data: Array<{ name: string; enabled: boolean }> }>(path)).data
+    const [groups, vmtas] = await Promise.all([named('/vmta-groups'), named('/vmtas')])
+    const option = (group: string) => (t: { name: string; enabled: boolean }) => ({
+      label: t.enabled ? t.name : `${t.name} (disabled)`,
+      value: t.name,
+      group,
+    })
+    return [
+      ...groups.map(option('VMTA groups')),
+      ...vmtas.filter((v) => !groups.some((g) => g.name === v.name)).map(option('Single VMTAs')),
+    ]
+  },
 }
 
 /** The choices, or none if they cannot be loaded. */
