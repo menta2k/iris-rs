@@ -394,3 +394,47 @@ async fn blocklists() {
     repo.clean_up().await.unwrap();
     assert!(unknown(&f.find(kind, Params::default()).await).is_empty());
 }
+
+#[tokio::test]
+async fn proxy_routes() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let kind = AlertKind::ProxyRouteFailing;
+    assert_eq!(f.find(kind, Params::default()).await, Findings::default());
+    f.exec(
+        "INSERT INTO cluster_nodes (node_id, hostname) VALUES ('n1', 'n1'), ('n2', 'n2');
+         INSERT INTO proxy_route_checks (node_id, ip, owner_node, endpoint, state) VALUES
+             ('n1', '192.0.2.2', 'n2', '10.0.0.2:5000', 'unreachable'),
+             ('n1', '192.0.2.3', 'n2', '10.0.0.2:5000', 'unreachable'),
+             ('n2', '192.0.2.1', 'n1', '10.0.0.1:5000', 'works'),
+             ('n1', '192.0.2.4', 'n3', '', 'no_proxy'),
+             ('n1', '192.0.2.1', 'n1', '', 'address_missing'),
+             ('n1', '192.0.2.5', 'n4', '10.0.0.2:5000', 'unreachable');
+         INSERT INTO proxy_route_checks (node_id, ip, endpoint, state, in_use) VALUES
+             ('n1', '192.0.2.8', '10.0.0.8:5000', 'unreachable', false)",
+    )
+    .await;
+    let found = f.find(kind, Params::default()).await;
+    // Its own address is only a warning in Self Test.
+    assert_eq!(subjects(&found), ["10.0.0.2:5000", "n3"]);
+    assert_eq!(
+        found.bad[0].text,
+        "n1 cannot send from 3 addresses of n2, n4: the proxy there does not work for them. \
+         Self Test shows more."
+    );
+    assert!(found.bad[1].text.contains("that node has no proxy"));
+    assert!(unknown(&found).is_empty());
+
+    // Silence is no recovery, unless the node is gone.
+    f.exec(
+        "UPDATE proxy_route_checks SET checked_at = now() - interval '5 minutes';
+         INSERT INTO proxy_route_checks (node_id, ip, owner_node, endpoint, state, checked_at)
+             VALUES ('gone', '192.0.2.9', 'n2', '10.0.0.9:5000', 'unreachable',
+                     now() - interval '5 minutes')",
+    )
+    .await;
+    let found = f.find(kind, Params::default()).await;
+    assert!(found.bad.is_empty());
+    assert_eq!(unknown(&found), ["10.0.0.1:5000", "10.0.0.2:5000", "n3"]);
+}

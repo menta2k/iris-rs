@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use crate::report::CheckResult;
+
 /// What kind of TLS endpoint a `CheckTarget::TlsEndpoint` is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TlsEndpointKind {
@@ -15,6 +17,8 @@ pub enum TlsEndpointKind {
 /// A configured item to check. Produced from repositories; the engine never touches the DB.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckTarget {
+    /// Checked elsewhere, for example by the nodes themselves.
+    Known(CheckResult),
     /// A VMTA: EHLO identity + egress IP (DNS category — A/AAAA, PTR, FCrDNS, MX).
     Vmta {
         ehlo_hostname: String,

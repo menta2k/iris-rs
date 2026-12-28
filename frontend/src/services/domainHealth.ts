@@ -59,8 +59,10 @@ export function checkDomain(name: string): Promise<unknown> {
 export async function fetchDomainChanges(name: string): Promise<DomainChange[]> {
   return (await apiFetch<{ data: DomainChange[] }>(`${domain(name)}/health/changes`)).data
 }
-export function startRotation(id: string, selector: string): Promise<unknown> {
-  return apiFetch(rotation(id), { method: 'POST', body: selector ? { selector } : {} })
+/** With `privateKey` that key is imported, otherwise one is generated. */
+export function startRotation(id: string, selector: string, privateKey = ''): Promise<unknown> {
+  const body = { ...(selector && { selector }), ...(privateKey && { private_key: privateKey }) }
+  return apiFetch(rotation(id), { method: 'POST', body })
 }
 export function switchRotation(id: string): Promise<unknown> {
   return apiFetch(`${rotation(id)}/switch`, { method: 'POST' })

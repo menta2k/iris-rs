@@ -27,6 +27,7 @@ pub mod notify;
 pub mod permission;
 pub mod probe;
 pub mod provider;
+pub mod proxy_route;
 pub mod queue;
 pub mod repo;
 pub mod retention;
@@ -89,6 +90,7 @@ pub use notify::{Destination, Notification, Notifier};
 pub use permission::{builtin_role_permissions, role, Permission, PermissionSet};
 pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
 pub use provider::Provider;
+pub use proxy_route::ProxyRouteRepository;
 pub use queue::{NodeQueueRepository, QueueName, QueueRepository};
 pub use repo::{
     AppliedConfig, AuditRecord, AuditRepository, ClassificationRepository, ConfigStateRepository,

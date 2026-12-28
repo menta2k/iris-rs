@@ -58,6 +58,7 @@ text_enum!(AlertKind {
     IpListed = "ip_listed",
     SuppressionsRising = "suppressions_rising",
     WarmupPaused = "warmup_paused",
+    ProxyRouteFailing = "proxy_route_failing",
 });
 
 text_enum!(Severity {
@@ -211,6 +212,14 @@ impl AlertKind {
                 "Warm-up paused",
                 "Iris paused the warm-up of a sending IP because of a blocklist, or because \
                  receivers refuse its mail.",
+                None,
+                false,
+                false,
+            ),
+            Self::ProxyRouteFailing => (
+                "Proxy route failing",
+                "A node cannot send from an address of another node, because the proxy there is \
+                 missing, does not answer, or does not have the address.",
                 None,
                 false,
                 false,

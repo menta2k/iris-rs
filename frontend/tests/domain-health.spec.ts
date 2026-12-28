@@ -88,6 +88,19 @@ describe('Domain Health', () => {
     expect(wrapper.text()).toContain('p=OTHER')
   })
 
+  it('imports a private key', async () => {
+    data = [domain('a.test', 'ok')]
+    await open()
+    await press('Key and history')
+    await wrapper.find('.rotation input[type=checkbox]').setValue(true)
+    await wrapper.find('.rotation textarea').setValue('-----BEGIN PRIVATE KEY-----')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const call = vi.mocked(apiFetch).mock.calls.find(([path]) => path.endsWith('/rotation'))
+    expect(call?.[1]?.body).toEqual({ private_key: '-----BEGIN PRIVATE KEY-----' })
+    expect(wrapper.find('.rotation textarea').exists()).toBe(false)
+  })
+
   it('asks before it deletes the old key', async () => {
     const switched: Rotation = {
       ...pending, state: 'switched', record: null, old_selector: 'k1',

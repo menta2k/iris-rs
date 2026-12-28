@@ -462,6 +462,60 @@ impl PgAlertConditions {
         })
     }
 
+    /// One problem per proxy, whoever needs it.
+    async fn proxy_routes(&self) -> sqlx::Result<Findings> {
+        let rows = sqlx::query(
+            "SELECT coalesce(nullif(endpoint, ''), owner_node) AS subject, max(endpoint) AS endpoint,
+                    string_agg(DISTINCT owner_node, ', ' ORDER BY owner_node)
+                        FILTER (WHERE failing) AS owners,
+                    string_agg(DISTINCT node_id, ', ' ORDER BY node_id) FILTER (WHERE failing)
+                        AS nodes,
+                    count(DISTINCT ip) FILTER (WHERE failing) AS ips,
+                    bool_or(NOT known) AS partly
+             FROM (SELECT *, fresh AND state NOT IN ('works', 'unknown') AS failing,
+                          fresh AND state <> 'unknown' AS known
+                   FROM (SELECT *, checked_at > now() - make_interval(secs => $1::int) AS fresh
+                         FROM proxy_route_checks) c) r
+             WHERE (endpoint <> '' OR state = 'no_proxy')
+               AND in_use AND (fresh OR node_id IN (SELECT node_id FROM cluster_nodes))
+             GROUP BY 1 ORDER BY 1",
+        )
+        .bind(iris_core::proxy_route::STALE_AFTER_SECS)
+        .fetch_all(&self.pool)
+        .await?;
+        let (bad, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|r| r.get::<i64, _>("ips") > 0);
+        let unknown = rest.into_iter().filter(|r| r.get("partly"));
+        let text = |r: &PgRow| {
+            let nodes: String = r.get("nodes");
+            let ips: i64 = r.get("ips");
+            let addresses = if ips == 1 { "address" } else { "addresses" };
+            let owner: Option<String> = r.get("owners");
+            let of = owner.map_or(String::new(), |o| format!(" of {o}"));
+            let why = if r.get::<&str, _>("endpoint").is_empty() {
+                "that node has no proxy"
+            } else {
+                "the proxy there does not work for them"
+            };
+            format!("{nodes} cannot send from {ips} {addresses}{of}: {why}. Self Test shows more.")
+        };
+        Ok(Findings {
+            bad: bad
+                .into_iter()
+                .map(|r| Bad {
+                    subject: r.get("subject"),
+                    value: None,
+                    text: text(r),
+                    // Only if it is one.
+                    node: r
+                        .get::<Option<String>, _>("owners")
+                        .filter(|o| !o.contains(',')),
+                })
+                .collect(),
+            unknown: unknown.map(|r| r.get("subject")).collect(),
+            incomplete: false,
+        })
+    }
+
     async fn warmups(&self) -> sqlx::Result<Findings> {
         let rows = sqlx::query(
             "SELECT v.name, w.pause_reason FROM warmup_schedules w JOIN vmtas v ON v.id = w.vmta_id
@@ -527,6 +581,7 @@ impl AlertConditions for PgAlertConditions {
             AlertKind::DomainFailing => self.domains().await,
             AlertKind::IpListed => self.listings().await,
             AlertKind::WarmupPaused => self.warmups().await,
+            AlertKind::ProxyRouteFailing => self.proxy_routes().await,
             AlertKind::SuppressionsRising => self.suppressions(limit).await,
         }
         .map_err(map_sqlx)

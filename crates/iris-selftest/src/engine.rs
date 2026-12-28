@@ -13,12 +13,13 @@ use crate::report::{verdict_of, CheckCategory, CheckGroup, CheckResult, Counts, 
 use crate::target::{CheckTarget, SelfTestOptions};
 use crate::{dns, tls};
 
-const CATEGORIES: [CheckCategory; 5] = [
+const CATEGORIES: [CheckCategory; 6] = [
     CheckCategory::Dns,
     CheckCategory::Dkim,
     CheckCategory::Spf,
     CheckCategory::Dmarc,
     CheckCategory::Tls,
+    CheckCategory::Routing,
 ];
 
 /// Run every check for `targets` concurrently and assemble the report.
@@ -94,6 +95,7 @@ async fn produce(
     tls_probe: &dyn TlsProbe,
 ) -> Vec<CheckResult> {
     match target {
+        CheckTarget::Known(result) => vec![result.clone()],
         CheckTarget::Vmta {
             ehlo_hostname,
             egress_ip,
@@ -129,6 +131,7 @@ async fn produce(
 /// The single `unknown` result produced when a target's whole check batch times out.
 fn timeout_result(target: &CheckTarget) -> CheckResult {
     let (cat, label, name) = match target {
+        CheckTarget::Known(result) => return result.clone(),
         CheckTarget::Vmta { ehlo_hostname, .. } => {
             (CheckCategory::Dns, ehlo_hostname.clone(), "ehlo_a")
         }
@@ -162,6 +165,7 @@ pub fn categories_present(targets: &[CheckTarget]) -> Vec<CheckCategory> {
     let mut present = Vec::new();
     for t in targets {
         let c = match t {
+            CheckTarget::Known(result) => result.category,
             CheckTarget::Vmta { .. } => CheckCategory::Dns,
             CheckTarget::DkimDomain { .. } => CheckCategory::Dkim,
             CheckTarget::SendingDomain { .. } => CheckCategory::Spf,

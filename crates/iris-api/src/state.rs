@@ -89,6 +89,8 @@ pub struct Services {
     /// Per-node registry (identity + adopted config epoch) for /cluster/status
     /// drift visibility (003 US1/US2). `None` in single-node mode.
     pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
+    /// What the nodes report about their routes (spec 021).
+    pub proxy_routes: Arc<dyn iris_core::ProxyRouteRepository>,
     pub maintenance: Arc<dyn iris_core::MaintenanceRepository>,
     pub deployments: Arc<dyn iris_core::DeploymentRepository>,
     pub traffic: Arc<crate::handlers::maintenance::TrafficCheck>,

@@ -120,6 +120,7 @@ pub async fn health() -> &'static str {
         crate::handlers::maintenance::current_deployment,
         crate::handlers::maintenance::list_deployments,
         crate::handlers::maintenance::resolve_deployment,
+        crate::handlers::proxy_routes::list,
         crate::handlers::queues::list,
         crate::handlers::queues::errors,
         crate::handlers::queues::action,

@@ -5,7 +5,7 @@ import PageHeader from '../../components/PageHeader.vue'
 
 type CheckStatus = 'pass' | 'warn' | 'fail' | 'unknown'
 type AggregateVerdict = 'healthy' | 'warnings' | 'failures'
-type CheckCategory = 'dns' | 'dkim' | 'spf' | 'dmarc' | 'tls'
+type CheckCategory = 'dns' | 'dkim' | 'spf' | 'dmarc' | 'tls' | 'routing'
 
 interface CheckResult {
   category: CheckCategory
@@ -47,6 +47,7 @@ const CATEGORY_LABELS: Record<CheckCategory, string> = {
   spf: 'SPF',
   dmarc: 'DMARC',
   tls: 'TLS',
+  routing: 'Routes between nodes',
 }
 
 const VERDICT_LABELS: Record<AggregateVerdict, string> = {
@@ -104,7 +105,7 @@ function byTarget(group: CheckGroup): { label: string; results: CheckResult[] }[
   <section>
     <PageHeader
       title="Self Test"
-      description="Run a full, read-only health check of this system's DNS, DKIM, SPF, DMARC and TLS against the current configuration. Nothing is changed."
+      description="Run a full, read-only health check of this system's DNS, DKIM, SPF, DMARC, TLS and routes between nodes against the current configuration. Nothing is changed."
     />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 

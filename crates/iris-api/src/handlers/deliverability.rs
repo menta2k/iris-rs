@@ -9,7 +9,7 @@ use iris_core::dkim_rotation::{dkim_record_value, is_valid_selector};
 use iris_core::model::Pagination;
 use iris_core::repo::NewDkimDomain;
 use iris_core::{is_valid_domain, DomainError, Permission};
-use iris_secrets::generate_dkim_key;
+use iris_secrets::{generate_dkim_key, import_dkim_key, GeneratedDkimKey};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -40,12 +40,26 @@ impl PageQ {
 }
 
 // ---------- DKIM ----------
-#[derive(Debug, Deserialize)]
+// Without `Debug`: it has a private key.
+#[allow(missing_debug_implementations)]
+#[derive(Deserialize)]
 pub struct DkimBody {
     pub domain: String,
     #[serde(default = "default_selector")]
     pub selector: String,
+    /// To import; without it, a key is generated.
+    #[serde(default)]
+    pub private_key: Option<String>,
 }
+
+/// The key to use, and whether it was imported.
+pub(super) fn new_key(private: Option<&str>) -> Result<(GeneratedDkimKey, bool), DomainError> {
+    match private.filter(|k| !k.trim().is_empty()) {
+        Some(pem) => Ok((import_dkim_key(pem)?, true)),
+        None => Ok((generate_dkim_key()?, false)),
+    }
+}
+
 fn default_selector() -> String {
     "default".into()
 }
@@ -76,8 +90,8 @@ pub async fn create_dkim(
     if !is_valid_selector(&b.selector) {
         return Err(DomainError::validation("the selector is not valid").into());
     }
-    // Generate the keypair, encrypt the private key at rest (spec FR-028/FR-046).
-    let key = generate_dkim_key()?;
+    // The private key is encrypted at rest (spec FR-028/FR-046).
+    let (key, imported) = new_key(b.private_key.as_deref())?;
     let txt_record = key.txt_record();
     let enc = svc.auth.cipher().encrypt_str(&key.private_pem)?;
     let d = svc
@@ -90,7 +104,7 @@ pub async fn create_dkim(
         })
         .await?;
     let target = ("dkim_domain", d.domain.clone());
-    let detail = json!({ "selector": d.selector });
+    let detail = json!({ "selector": d.selector, "imported": imported });
     record_action(svc, &u, "dkim.create", target, true, detail).await;
     Ok((
         StatusCode::CREATED,

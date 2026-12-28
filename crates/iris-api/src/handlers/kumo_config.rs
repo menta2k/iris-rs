@@ -64,7 +64,8 @@ async fn own_snapshots(
     responses(
         (status = 200, description = "`content`, `checksum`, `init_checksum`, `lint_issues` and \
             `valid`; `revision`, to send with Apply; `active_version`; `changes` against it; \
-            `restart_required`; and in a cluster `nodes` with `node_id`, `changed` and \
+            `restart_required`; `route_problems`, texts about nodes that cannot send from an \
+            address; and in a cluster `nodes` with `node_id`, `changed` and \
             `restart_required`"),
         (status = 403, description = "`vmta:read` is missing"),
     ))]
@@ -84,6 +85,7 @@ pub async fn preview(State(s): State<AppState>, u: AuthUser) -> Result<Json<Valu
         "active_version": p.active_version,
         "changes": p.changes,
         "restart_required": p.restart_required,
+        "route_problems": super::proxy_routes::route_problems(svc).await?,
     });
     if svc.cluster_enabled {
         body["nodes"] = json!(p.nodes);

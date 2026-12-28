@@ -46,6 +46,8 @@ mod observe;
 mod operations;
 #[path = "contract/outbound.rs"]
 mod outbound;
+#[path = "contract/proxy_routes.rs"]
+mod proxy_routes;
 #[path = "contract/queues.rs"]
 mod queues;
 #[path = "contract/retention.rs"]

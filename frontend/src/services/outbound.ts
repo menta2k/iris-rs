@@ -54,6 +54,8 @@ export interface KumoPreview {
   /** Compared with the active version. */
   changes: Difference[]
   restart_required: boolean
+  /** Nodes that cannot send from an address, a sentence each. */
+  route_problems?: string[]
   /** Only in a cluster. */
   nodes?: NodeEffect[]
 }

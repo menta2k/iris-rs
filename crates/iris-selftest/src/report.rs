@@ -26,6 +26,7 @@ pub enum CheckCategory {
     Spf,
     Dmarc,
     Tls,
+    Routing,
 }
 
 /// Rolled-up system verdict across all results.

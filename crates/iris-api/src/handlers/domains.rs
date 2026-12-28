@@ -9,12 +9,11 @@ use iris_core::dkim_rotation::{
 };
 use iris_core::entity::DkimDomain;
 use iris_core::{DomainError, DomainResult, ErrorKind, Permission};
-use iris_secrets::generate_dkim_key;
 use iris_workers::old_key_users;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::deliverability::id;
+use super::deliverability::{id, new_key};
 use crate::audit::record_action;
 use crate::auth::AuthUser;
 use crate::error::ApiError;
@@ -127,18 +126,24 @@ async fn rotation(svc: &Services, domain: &DkimDomain) -> DomainResult<DkimRotat
         .ok_or_else(|| DomainError::not_found("the key of this domain is not being replaced"))
 }
 
-#[derive(Debug, Default, Deserialize)]
+// Without `Debug`: it has a private key.
+#[allow(missing_debug_implementations)]
+#[derive(Default, Deserialize)]
 pub struct RotationBody {
     #[serde(default)]
     pub selector: Option<String>,
+    /// To import; without it, a key is generated.
+    #[serde(default)]
+    pub private_key: Option<String>,
 }
 
-/// Make a new key. It is not used before [`switch`].
+/// Make or import a new key. It is not used before [`switch`].
 #[utoipa::path(post, path = "/api/v1/dkim-domains/{id}/rotation",
     params(("id" = String, Path)),
     request_body(content = Object, description = "Optional `selector`, by default one with \
-        today's date"),
+        today's date; optional `private_key` to import (RSA, PEM)"),
     responses((status = 201, description = "`record` to publish"),
+        (status = 400, description = "Unusable selector or key"),
         (status = 409, description = "The key is being replaced already"),
         (status = 403, description = "`dkim:write` is missing")))]
 pub async fn start(
@@ -165,13 +170,13 @@ pub async fn start(
     if !is_valid_selector(&selector) {
         return Err(DomainError::validation("the selector is not valid").into());
     }
-    let key = generate_dkim_key()?;
+    let (key, imported) = new_key(b.private_key.as_deref())?;
     let private = svc.auth.cipher().encrypt_str(&key.private_pem)?;
     svc.dkim_rotations
         .start(domain.id, &selector, &private, &key.public_b64)
         .await?;
     let target = ("dkim_domain", domain.domain.clone());
-    let detail = json!({ "selector": selector });
+    let detail = json!({ "selector": selector, "imported": imported });
     record_action(svc, &u, "dkim.rotation_start", target, true, detail).await;
     let made = rotation(svc, &domain).await?;
     Ok((

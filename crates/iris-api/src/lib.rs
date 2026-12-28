@@ -468,6 +468,7 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::cluster::leader_health),
         )
         .route("/cluster/status", get(handlers::cluster::cluster_status))
+        .route("/cluster/proxy-routes", get(handlers::proxy_routes::list))
         .route("/cluster/buffer", get(handlers::cluster::cluster_buffer))
         // 003 US2: node self-registration (leader-only; RBAC cluster:write).
         .route(
