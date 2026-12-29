@@ -360,7 +360,7 @@ backend iris_nodes
   server iris-3 iris-3.mail.example.com:8080
 ```
 
-Only the leader answers `200`, so only it is marked UP; on failover the old
+Only the leader answers `200` (with the text `YES`; the others `503` and `NO`), so only it is marked UP; on failover the old
 leader starts returning `503` and the new one `200`, and HAProxy re-routes within
 a couple of check intervals. Reads on the leader are fine — control-plane read
 volume is tiny. Run HAProxy itself HA (keepalived VIP, or one instance per node)

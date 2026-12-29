@@ -319,14 +319,14 @@ async fn audit(svc: &crate::state::Services, actor: &AuthUser, action: &str, nod
 }
 
 /// Leader-only health probe for an external load balancer (unauthenticated: it
-/// reveals only whether this node is the quorum leader). Returns `200` on the
-/// leader and `503` on a follower/learner or when leadership is unknown, so a
-/// balancer can route writes (apply is leader-only) to the current leader and
-/// re-route automatically on failover.
-pub async fn leader_health(State(s): State<AppState>) -> StatusCode {
+/// reveals only whether this node is the quorum leader). Returns `200` and `YES`
+/// on the leader, and `503` and `NO` on a follower/learner or when leadership is
+/// unknown, as plain text. A balancer can so route writes (apply is leader-only)
+/// to the current leader and re-route automatically on failover.
+pub async fn leader_health(State(s): State<AppState>) -> (StatusCode, &'static str) {
     match s.services() {
-        Ok(svc) if svc.leadership.state().is_leader() => StatusCode::OK,
-        _ => StatusCode::SERVICE_UNAVAILABLE,
+        Ok(svc) if svc.leadership.is_leader() => (StatusCode::OK, "YES"),
+        _ => (StatusCode::SERVICE_UNAVAILABLE, "NO"),
     }
 }
 
