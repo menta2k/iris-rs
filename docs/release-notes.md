@@ -1,6 +1,6 @@
 # Release notes
 
-## Next version: the database switches by itself
+## v0.14.0: the database switches by itself
 
 - **With PostgreSQL on all three nodes, Iris moves the database by itself if the primary is lost**,
   usually within 25 to 50 seconds, and repairs the old server when it comes back. Nothing that Iris
