@@ -1,6 +1,6 @@
 # Release notes
 
-## Next version: a standby copy of the database
+## v0.13.0: a standby copy of the database
 
 - **A second node can keep a copy of the database, and one command makes it the primary**, without
   another service. New: `iris database prepare`, `standby`, `status`, `promote`, `rejoin` and
