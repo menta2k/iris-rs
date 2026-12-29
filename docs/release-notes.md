@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased: names of routing rules
+## v0.12.0: names of routing rules
 
 - **Routing rules have a name**, and **Mail Logs show which rule a message matched**, in the list,
   in the details and in the history of a message. *No rule matched* is mail that used the default
