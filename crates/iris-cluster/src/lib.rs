@@ -29,6 +29,7 @@ pub mod registry;
 pub mod rollout;
 pub mod shim;
 pub mod state;
+pub mod switch;
 
 #[cfg(feature = "raft")]
 pub mod raft;

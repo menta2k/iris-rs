@@ -1,40 +1,42 @@
-//! `prepare`, `standby` and `rejoin`.
+//! `prepare`, and what it and the copies write.
 
 use std::net::IpAddr;
 use std::time::Duration;
 
-use iris_db::follow::Server as Found;
-use sqlx::{ConnectOptions, PgConnection};
-
-use super::args::Action;
 use super::context::Context;
+use super::copy::Needs;
 use super::files::{
-    access, kept, listen, passfile, settings, Settings, AT_LEAST, MAX_KEPT_WAL, ROLE, SLOT,
+    access, check_names, kept, listen, passfile, settings, Settings, MAX_KEPT_WAL, ROLE,
 };
 use super::postgres::{Local, PASSFILE};
-use super::signals::{say, Signals};
+use super::signals::say;
+use super::units;
 
 const OLDEST_VERSION: i64 = 130_000;
-const FOLLOWS_WITHIN: Duration = Duration::from_secs(120);
+/// The first that lets a role change where a standby connects to.
+const OLDEST_FOR_THREE: i64 = 150_000;
+const HINTS: &str = "SELECT current_setting('wal_log_hints')::bool OR \
+    current_setting('data_checksums')::bool";
 const SETTINGS: &str = "conf.d/iris.conf";
-const SYSTEM: &str = "Database system identifier";
-/// Free space beyond the size of the copy.
-const RESERVE: u64 = 1 << 30;
 
 fn login(c: &Context, server: usize) -> Result<(&str, &str), String> {
     let o = &c.servers[server].options;
     let user = o.get_username();
-    Ok((user, o.get_database().unwrap_or(user)))
+    let login = (user, o.get_database().unwrap_or(user));
+    check_names(login)?;
+    Ok(login)
 }
 
 /// Writes the settings, the password and the access. Gives the earlier `pg_hba.conf`.
-fn write_files(
+/// `primary`: the server to follow. `needs`: of a new copy.
+pub fn write_files(
     c: &Context,
     local: &Local,
     listen: Option<String>,
+    primary: usize,
     needs: Option<&Needs>,
 ) -> Result<String, String> {
-    let (here, other) = c.both()?;
+    let here = c.here()?;
     let hba = local.config("pg_hba.conf");
     let before = local.read(&hba)?;
     let text = access(&before, login(c, here)?, &c.ips, &c.nodes)?;
@@ -43,10 +45,11 @@ fn write_files(
     let present = local.read(&file).unwrap_or_default();
     local.write(&password, &passfile(&c.password))?;
     let new = settings(&Settings {
-        other: (c.ips[other], c.servers[other].options.get_port()),
+        other: (!c.three()).then(|| (c.ips[primary], c.servers[primary].options.get_port())),
+        slot: c.slot(here),
+        version: local.version.parse::<i32>().unwrap_or(0) * 10_000,
         passfile: &password,
         listen,
-        require_scram: local.version.parse::<u32>().is_ok_and(|v| v >= 16),
         keep: if needs.is_some() {
             vec![]
         } else {
@@ -62,7 +65,7 @@ fn write_files(
 }
 
 /// `listen_addresses` for our file, and whether PostgreSQL listens there already.
-fn listening(local: &Local, ip: IpAddr) -> (Option<String>, bool) {
+pub fn listening(local: &Local, ip: IpAddr) -> (Option<String>, bool) {
     let present = local.sql("SHOW listen_addresses");
     let present = present.unwrap_or_else(|_| "localhost".into());
     match listen(&present, ip) {
@@ -75,8 +78,42 @@ fn listening(local: &Local, ip: IpAddr) -> (Option<String>, bool) {
     }
 }
 
+/// What three servers need more: the rights of the role to switch and to repair.
+fn rights(c: &Context, local: &Local, here: usize) -> Result<(), String> {
+    let (user, database) = login(c, here)?;
+    let files = "pg_ls_dir(text, boolean, boolean), pg_stat_file(text, boolean), \
+                 pg_read_binary_file(text), pg_read_binary_file(text, bigint, bigint, boolean)";
+    let grants = format!(
+        "GRANT pg_monitor TO {ROLE};\n\
+         GRANT ALTER SYSTEM ON PARAMETER primary_conninfo, synchronous_standby_names TO {ROLE};\n\
+         GRANT EXECUTE ON FUNCTION pg_promote(boolean, integer), pg_reload_conf(), {files} \
+         TO {ROLE};\n"
+    );
+    local.sql(&grants)?;
+    // Rights on functions are per database. The table is not of the login of Iris, which could
+    // add a trigger that runs with the rights of the role.
+    local.sql_in(
+        database,
+        &format!(
+            "DO $$ BEGIN IF EXISTS (SELECT FROM pg_namespace WHERE nspname = 'iris_switch' AND \
+             nspowner <> current_user::regrole) THEN RAISE EXCEPTION \
+             'the schema iris_switch belongs to somebody else'; END IF; END $$;\n\
+             CREATE SCHEMA IF NOT EXISTS iris_switch;\n\
+             CREATE TABLE IF NOT EXISTS iris_switch.primary_server (\
+             one boolean PRIMARY KEY DEFAULT true CHECK (one), timeline integer NOT NULL);\n\
+             INSERT INTO iris_switch.primary_server (timeline) VALUES (0) ON CONFLICT DO NOTHING;\n\
+             GRANT EXECUTE ON FUNCTION pg_promote(boolean, integer), pg_reload_conf() TO {ROLE};\n\
+             GRANT USAGE ON SCHEMA iris_switch TO {ROLE}, \"{user}\";\n\
+             GRANT SELECT ON iris_switch.primary_server TO {ROLE}, \"{user}\";\n\
+             GRANT UPDATE ON iris_switch.primary_server TO {ROLE};"
+        ),
+    )?;
+    Ok(())
+}
+
 pub async fn prepare(c: &Context) -> Result<bool, String> {
-    let (here, other) = c.both()?;
+    let here = c.here()?;
+    let other = c.others()?[0];
     let local = Local::find(c.servers[here].options.get_port())?;
     if !local.answers() {
         return Err("PostgreSQL does not run here".into());
@@ -96,16 +133,24 @@ pub async fn prepare(c: &Context) -> Result<bool, String> {
     if version.parse::<i64>().unwrap_or(0) < OLDEST_VERSION {
         return Err("PostgreSQL 13 or later is needed".into());
     }
+    if c.three() && version.parse::<i64>().unwrap_or(0) < OLDEST_FOR_THREE {
+        return Err("three servers need PostgreSQL 15 or later".into());
+    }
     if local.sql("SHOW wal_level")? == "minimal" {
         return Err("set wal_level = replica in postgresql.conf and restart PostgreSQL".into());
     }
     let (listen, reached) = listening(&local, c.ips[here]);
+    let hints = !c.three() || local.sql(HINTS)? == "t";
     let list = |ips: &[IpAddr]| {
         let all: Vec<_> = ips.iter().map(ToString::to_string).collect();
         all.join(", ")
     };
     let mut plan = vec![
-        format!("make the role {ROLE}, which may only replicate and promote"),
+        if c.three() {
+            format!("make the role {ROLE}, which may read all data, and switch the servers")
+        } else {
+            format!("make the role {ROLE}, which may only replicate and promote")
+        },
         format!("let {} copy everything in this PostgreSQL", list(&c.ips)),
         format!("let {} use the database of Iris", list(&c.nodes)),
         "keep up to 10 GB of changes for the standby while it is away".into(),
@@ -117,6 +162,16 @@ pub async fn prepare(c: &Context) -> Result<bool, String> {
             "make PostgreSQL listen on the network after its next restart".into()
         });
     }
+    if !hints {
+        plan.push(if c.options.restart {
+            "set wal_log_hints, which a repair needs, and restart PostgreSQL".into()
+        } else {
+            "set wal_log_hints, which a repair needs: after the next restart".into()
+        });
+    }
+    if c.three() {
+        plan.push("let Iris repair the database server on this node".into());
+    }
     if !c.agreed(&plan)? {
         return Ok(true);
     }
@@ -127,8 +182,11 @@ pub async fn prepare(c: &Context) -> Result<bool, String> {
          GRANT EXECUTE ON FUNCTION pg_promote(boolean, integer) TO {ROLE};",
         c.password
     ))?;
+    if c.three() {
+        rights(c, &local, here)?;
+    }
     println!("✓ made the role {ROLE}");
-    let before = write_files(c, &local, listen, None)?;
+    let before = write_files(c, &local, listen, other, None)?;
     let wrong = "SELECT coalesce(string_agg(error, '; '), '') FROM pg_hba_file_rules \
                  WHERE error IS NOT NULL";
     let wrong = local.sql(wrong)?;
@@ -138,7 +196,8 @@ pub async fn prepare(c: &Context) -> Result<bool, String> {
             "pg_hba.conf has a mistake, so it was left as it was: {wrong}"
         ));
     }
-    if !reached && c.options.restart {
+    let restart = !reached || !hints;
+    if restart && c.options.restart {
         local.restart()?;
         println!("✓ restarted PostgreSQL");
     } else {
@@ -153,346 +212,25 @@ pub async fn prepare(c: &Context) -> Result<bool, String> {
             local.config(SETTINGS)
         ));
     }
-    if !reached && !c.options.restart {
+    if c.three() {
+        units::install(&c.options)?;
+    }
+    if restart && !c.options.restart {
         println!(
-            "! PostgreSQL does not listen on the network yet. Restart it, or run this again with \
+            "! PostgreSQL does not use all new settings yet. Restart it, or run this again with \
              --restart"
         );
         return Ok(false);
     }
     c.login(here).await?;
+    let others: Vec<&str> = c
+        .others()?
+        .iter()
+        .map(|i| c.servers[*i].address.as_str())
+        .collect();
     println!(
-        "✓ the standby can connect\n\nNow, on {}: sudo iris database standby",
-        c.servers[other].address
+        "✓ the standbys can connect\n\nNow, on {}: sudo iris database standby",
+        others.join(" and then on ")
     );
     Ok(true)
-}
-
-/// What the primary has, and the standby must have too.
-struct Needs {
-    version: i64,
-    bytes: u64,
-    timescaledb: Option<String>,
-    at_least: Vec<(&'static str, i64)>,
-}
-
-async fn needs(c: &Context, primary: usize) -> Result<Needs, String> {
-    let failed = |e: sqlx::Error| format!("{}: {e}", c.servers[primary].address);
-    let mut conn = c.servers[primary].options.connect().await.map_err(failed)?;
-    async fn number(conn: &mut PgConnection, name: &str) -> Result<i64, sqlx::Error> {
-        let sql = "SELECT current_setting($1)::bigint";
-        sqlx::query_scalar(sql).bind(name).fetch_one(conn).await
-    }
-    let mut at_least = vec![];
-    for name in AT_LEAST {
-        at_least.push((name, number(&mut conn, name).await.map_err(failed)?));
-    }
-    let bytes: i64 = sqlx::query_scalar("SELECT pg_database_size(current_database())")
-        .fetch_one(&mut conn)
-        .await
-        .map_err(failed)?;
-    let version = "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'";
-    Ok(Needs {
-        version: number(&mut conn, "server_version_num")
-            .await
-            .map_err(failed)?,
-        bytes: bytes.unsigned_abs(),
-        timescaledb: sqlx::query_scalar(version)
-            .fetch_optional(&mut conn)
-            .await
-            .map_err(failed)?,
-        at_least,
-    })
-}
-
-fn fits(local: &Local, needs: &Needs) -> Result<(), String> {
-    let major = (needs.version / 10_000).to_string();
-    if local.version != major {
-        return Err(format!(
-            "the primary has PostgreSQL {major}, but here is {}: install the same",
-            local.version
-        ));
-    }
-    if let Some(version) = &needs.timescaledb {
-        if !local.has_library(&format!("timescaledb-{version}.so")) {
-            return Err(format!(
-                "the primary uses TimescaleDB {version}: install the same version here"
-            ));
-        }
-    }
-    let disk = rustix::fs::statvfs(local.data.as_str())
-        .map_err(|e| format!("the free space of {}: {e}", local.data))?;
-    let free = disk.f_bavail * disk.f_frsize;
-    let wanted = needs.bytes + needs.bytes / 5 + RESERVE;
-    if free < wanted {
-        return Err(format!(
-            "{} GB are free, but the copy needs {} GB beside the present data",
-            free >> 30,
-            (wanted >> 30) + 1
-        ));
-    }
-    Ok(())
-}
-
-/// What happens with the present data.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Present {
-    /// An older copy of the same database: goes when the new one works.
-    Outdated,
-    /// Something else: stays in another folder.
-    Other,
-}
-
-/// `state` and `timeline` of the files here, `current` of the primary.
-fn judge(
-    rejoin: bool,
-    same: bool,
-    state: &str,
-    timeline: i32,
-    current: i32,
-) -> Result<Present, String> {
-    let standby = state.contains("recovery") && !state.contains("crash");
-    if !same {
-        if rejoin {
-            return Err("PostgreSQL here has no copy of this database: use `standby`".into());
-        }
-        return Ok(Present::Other);
-    }
-    // Also a server that was cloned has the same identifier.
-    if !standby && !rejoin {
-        return Ok(Present::Other);
-    }
-    if timeline > current || (!standby && timeline == current) {
-        return Err(
-            "the data here is not older than that of the primary, so it is not removed. If it \
-             may go, use `standby --replace`, which keeps it in another folder"
-                .into(),
-        );
-    }
-    Ok(Present::Outdated)
-}
-
-fn present(c: &Context, local: &Local, primary: &Found) -> Result<Present, String> {
-    let state = local.control("Database cluster state")?;
-    let timeline = local.control("Latest checkpoint's TimeLineID")?;
-    let timeline = timeline.parse().map_err(|_| "its timeline is not known")?;
-    let same = local.control(SYSTEM)? == primary.system;
-    let rejoin = c.options.action == Action::Rejoin;
-    let current = primary.timeline.ok_or("the primary is gone")?;
-    let present = if c.options.replace {
-        Present::Other
-    } else {
-        judge(rejoin, same, &state, timeline, current)?
-    };
-    if present == Present::Outdated || c.options.replace {
-        return Ok(present);
-    }
-    let own = "SELECT coalesce(string_agg(datname, ', '), '') FROM pg_database \
-               WHERE NOT datistemplate AND datname <> 'postgres'";
-    let own = local.sql(own);
-    let own = own.unwrap_or("unknown ones, because it does not run".into());
-    if !own.is_empty() {
-        return Err(format!(
-            "PostgreSQL here already holds databases: {own}. If this is the old primary, use \
-             `rejoin`. With --replace they are moved to another folder, and are not available then"
-        ));
-    }
-    Ok(Present::Other)
-}
-
-/// Removes the slot, which a new copy makes again.
-async fn drop_slot(c: &Context, primary: usize) -> Result<(), String> {
-    let mut conn = c.login(primary).await?;
-    let drop = format!(
-        "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots \
-         WHERE slot_name = '{SLOT}'"
-    );
-    let mut tries = 0;
-    loop {
-        match sqlx::query(&drop).execute(&mut conn).await {
-            Ok(_) => return Ok(()),
-            // The primary notices a moment later that the standby has stopped.
-            Err(_) if tries < 10 => tries += 1,
-            Err(e) => return Err(format!("a standby still follows the primary: {e}")),
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
-
-/// Waits until the local standby gets the changes of the primary.
-pub async fn follows(local: &Local) -> bool {
-    let end = tokio::time::Instant::now() + FOLLOWS_WITHIN;
-    let sql = "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'";
-    while tokio::time::Instant::now() < end {
-        if local.sql(sql).is_ok_and(|n| n == "1") {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-    false
-}
-
-/// `standby` and `rejoin`: a fresh copy of the primary.
-pub async fn copy(c: &Context) -> Result<bool, String> {
-    let (here, other) = c.both()?;
-    let local = Local::find(c.servers[here].options.get_port())?;
-    let view = c.view().await?;
-    if view.primary()? != other {
-        return Err("this server is the current primary, and stays it".into());
-    }
-    let primary = view.found[other].clone().ok_or("the primary is gone")?;
-    let present = present(c, &local, &primary)?;
-    let runs = local.answers();
-    let is_standby = runs && local.sql("SELECT pg_is_in_recovery()")? == "t";
-    let streaming = "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'";
-    if is_standby && matches!(present, Present::Outdated) && local.sql(streaming)? == "1" {
-        println!(
-            "Nothing to do: this server follows {}",
-            c.servers[other].address
-        );
-        return Ok(true);
-    }
-    let needs = needs(c, other).await?;
-    fits(&local, &needs)?;
-    local.check_folder()?;
-    c.login(other).await.map_err(|e| {
-        format!("{e}\n  Was `sudo iris database prepare` run there, and is the port open?")
-    })?;
-
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-    let (new, old) = (
-        format!("{}.iris-new", local.data),
-        format!("{}.before-iris-{stamp}", local.data),
-    );
-    let last = match present {
-        Present::Outdated => format!(
-            "remove the present data in {} once the copy works",
-            local.data
-        ),
-        Present::Other => format!("keep the present data as {old}"),
-    };
-    if !c.agreed(&[
-        format!(
-            "copy {} MB from {}, which goes on working",
-            needs.bytes >> 20,
-            c.servers[other].address
-        ),
-        "stop PostgreSQL here, and start it with the copy as the standby".into(),
-        last,
-    ])? {
-        return Ok(true);
-    }
-    let _signals = Signals::ignore()?;
-    let (listen, _) = listening(&local, c.ips[here]);
-    let copied = make_copy(c, &local, &new, is_standby, listen, &needs).await;
-    let swapped = copied.and_then(|()| swap(&local, &new, &old));
-    if let Err(problem) = swapped {
-        return Err(undo(c, &local, &new, runs, other, &problem).await);
-    }
-    let started = local.start();
-    if started.is_err() || !follows(&local).await {
-        let why = started.err();
-        let why = why.unwrap_or("it does not follow the primary yet".into());
-        return Err(format!(
-            "{why}\n  The new copy is in place; see /var/log/postgresql. The earlier data is \
-             kept in {old}"
-        ));
-    }
-    say!("✓ this server follows {}", c.servers[other].address);
-    if present == Present::Outdated {
-        local.remove(&old)?;
-        say!("✓ removed the outdated data");
-    }
-    Ok(true)
-}
-
-/// A copy in `new` that can only start as a standby. The present data is not touched.
-async fn make_copy(
-    c: &Context,
-    local: &Local,
-    new: &str,
-    is_standby: bool,
-    listen: Option<String>,
-    needs: &Needs,
-) -> Result<(), String> {
-    let (_, other) = c.both()?;
-    if is_standby {
-        local.stop()?;
-    }
-    // Of a run that was interrupted.
-    local.remove(new)?;
-    drop_slot(c, other).await?;
-    write_files(c, local, listen, Some(needs))?;
-    say!("… copying");
-    let address = c.ips[other].to_string();
-    local.copy((&address, c.servers[other].options.get_port()), new)?;
-    local.mark_as_standby(new)?;
-    say!("✓ copied");
-    Ok(())
-}
-
-fn swap(local: &Local, new: &str, old: &str) -> Result<(), String> {
-    local.stop()?;
-    local.rename(&local.data, old)?;
-    local.rename(new, &local.data).map_err(|problem| {
-        let back = local.rename(old, &local.data);
-        let back = back.map_or_else(
-            |e| format!("; the data is in {old}: {e}"),
-            |()| String::new(),
-        );
-        format!("{problem}{back}")
-    })
-}
-
-/// After a failure before the new copy was in place.
-async fn undo(
-    c: &Context,
-    local: &Local,
-    new: &str,
-    ran: bool,
-    primary: usize,
-    problem: &str,
-) -> String {
-    let mut text = format!("{problem}\n  Nothing was replaced.");
-    if !ran {
-        text += " PostgreSQL stays off here, as before.";
-    } else if !local.answers() {
-        text += &match local.start() {
-            Ok(()) => " PostgreSQL runs here as before.".to_string(),
-            Err(e) => format!(" PostgreSQL is off here, and does not start: {e}"),
-        };
-    }
-    if let Err(e) = local.remove(new) {
-        text += &format!("\n  {new} can be removed: {e}");
-    }
-    if let Err(e) = drop_slot(c, primary).await {
-        text += &format!(
-            "\n  The primary keeps up to 10 GB for this server until the next try or until \
-             `SELECT pg_drop_replication_slot('{SLOT}')` there: {e}"
-        );
-    }
-    text
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_older_data_of_the_same_database_is_removed() {
-        let of = |rejoin, same, state, timeline| judge(rejoin, same, state, timeline, 2).ok();
-        let (primary, off, standby) = ("in production", "shut down", "in archive recovery");
-        assert!(of(true, true, primary, 1) == Some(Present::Outdated));
-        assert!(of(true, true, off, 1) == Some(Present::Outdated));
-        assert!(of(true, true, standby, 2) == Some(Present::Outdated));
-        assert!(of(false, true, "shut down in recovery", 2) == Some(Present::Outdated));
-        // As new as the primary, or newer.
-        assert!(of(true, true, primary, 2).is_none());
-        assert!(of(true, true, "in crash recovery", 2).is_none());
-        assert!(of(true, true, standby, 3).is_none());
-        // Another database, or a server that was cloned.
-        assert!(of(true, false, off, 1).is_none());
-        assert!(of(false, false, off, 1) == Some(Present::Other));
-        assert!(of(false, true, primary, 1) == Some(Present::Other));
-    }
 }

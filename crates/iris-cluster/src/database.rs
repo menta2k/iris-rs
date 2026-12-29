@@ -166,6 +166,12 @@ pub struct PeerAnswer {
     pub timeline: i32,
     /// The timeline of the primary that it reaches now.
     pub reaches: Option<i32>,
+    /// Whether the node knows the entries of the log for the automatic switch (spec 033).
+    #[serde(default)]
+    pub switches: bool,
+    /// Whether the node can repair its database server by itself.
+    #[serde(default)]
+    pub helper: bool,
 }
 
 #[async_trait]
@@ -252,6 +258,8 @@ mod tests {
             let answer = t.map(|timeline| PeerAnswer {
                 timeline,
                 reaches: None,
+                switches: true,
+                helper: true,
             });
             (String::new(), answer)
         };

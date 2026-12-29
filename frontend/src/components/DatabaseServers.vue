@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { fetchDatabaseServers, type DatabaseServer } from '../services/cluster'
+import { fetchDatabaseServers, type AutoSwitch, type DatabaseServer } from '../services/cluster'
 import { ApiError } from '../services/http'
 
-/** The primary database and its standby. Nothing with only one server. `version` changes to reload. */
+/** The primary database and its standbys. Nothing with only one server. `version` changes to reload. */
 const props = defineProps<{ version: number }>()
 
 const servers = ref<DatabaseServer[]>([])
+const auto = ref<AutoSwitch | null>(null)
 const error = ref('')
 
 const ROLES: Record<DatabaseServer['role'], string> = {
@@ -28,7 +29,9 @@ const parts = (text: string): { text: string; code: boolean }[] =>
 
 async function load(): Promise<void> {
   try {
-    servers.value = await fetchDatabaseServers()
+    const found = await fetchDatabaseServers()
+    servers.value = found.data
+    auto.value = found.auto ?? null
     error.value = ''
   } catch (e: unknown) {
     error.value = e instanceof ApiError ? e.message : 'The state of the database could not be loaded'
@@ -42,6 +45,14 @@ watch(() => props.version, load)
   <section v-if="servers.length || error" aria-labelledby="database-servers">
     <h3 id="database-servers" class="title">Database</h3>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="auto" class="auto">
+      Automatic switch
+      <span :class="['badge', auto.on ? BADGES[auto.level][1] : 'badge-off']">{{ auto.on ? BADGES[auto.level][0] : 'off' }}</span>
+      <component :is="part.code ? 'code' : 'span'" v-for="(part, i) in parts(auto.detail)" :key="i">{{ part.text }}</component>
+      <span v-if="auto.advice" class="note">
+        <component :is="part.code ? 'code' : 'span'" v-for="(part, i) in parts(auto.advice)" :key="i">{{ part.text }}</component>
+      </span>
+    </p>
     <div v-if="servers.length" class="card table-card">
       <table>
         <thead>
@@ -68,6 +79,7 @@ watch(() => props.version, load)
 <style scoped>
 section { margin-bottom: 1rem; }
 .title { margin: 1.25rem 0 0.6rem; }
+.auto { margin: 0 0 0.6rem; overflow-wrap: anywhere; }
 .note { display: block; margin-top: 0.25rem; color: var(--color-ink-soft); font-size: 0.8125rem; overflow-wrap: anywhere; }
 tbody th { padding: 0.6rem 0.85rem; font-weight: 600; text-align: left; }
 tbody tr:not(:last-child) th { border-bottom: 1px solid var(--color-line); }

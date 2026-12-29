@@ -516,6 +516,43 @@ impl PgAlertConditions {
         })
     }
 
+    /// Spec 033. The problem of a repair is not in the text, because it may name files.
+    async fn database(&self) -> sqlx::Result<Findings> {
+        let moved = sqlx::query(
+            "SELECT number, server, switched_at FROM database_switches
+             WHERE switched_at > now() - interval '1 hour' ORDER BY number",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let failed = sqlx::query(
+            "SELECT server, node_id, tried_at FROM database_repairs
+             WHERE problem <> '' ORDER BY server",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let moved = moved.iter().map(|r| {
+            let server: String = r.get("server");
+            Bad {
+                subject: format!("switch {}", r.get::<i64, _>("number")),
+                value: None,
+                text: format!(
+                    "{server} is the primary since {}.",
+                    time(r.get("switched_at"))
+                ),
+                node: None,
+            }
+        });
+        let failed = failed.iter().map(|r| {
+            let text = format!(
+                "It does not follow the primary, and the repair failed at {}. The log of Iris on \
+                 this node shows why.",
+                time(r.get("tried_at"))
+            );
+            about_node(r, r.get("server"), text)
+        });
+        Ok(found(moved.chain(failed).collect()))
+    }
+
     async fn warmups(&self) -> sqlx::Result<Findings> {
         let rows = sqlx::query(
             "SELECT v.name, w.pause_reason FROM warmup_schedules w JOIN vmtas v ON v.id = w.vmta_id
@@ -582,6 +619,7 @@ impl AlertConditions for PgAlertConditions {
             AlertKind::IpListed => self.listings().await,
             AlertKind::WarmupPaused => self.warmups().await,
             AlertKind::ProxyRouteFailing => self.proxy_routes().await,
+            AlertKind::DatabaseMoved => self.database().await,
             AlertKind::SuppressionsRising => self.suppressions(limit).await,
         }
         .map_err(map_sqlx)

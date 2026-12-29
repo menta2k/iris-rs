@@ -26,10 +26,22 @@ pub struct DatabaseServer {
     pub behind_bytes: Option<i64>,
 }
 
+/// The automatic switch (spec 033).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AutoSwitch {
+    pub on: bool,
+    /// How often the database has moved by itself.
+    pub switches: u64,
+    /// The server to which it moves now.
+    pub pending: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct DatabaseState {
     /// Empty if Iris was given only one server.
     pub servers: Vec<DatabaseServer>,
     /// Why Iris uses none of them.
     pub problem: Option<String>,
+    /// Only with three servers.
+    pub auto: Option<AutoSwitch>,
 }

@@ -3,10 +3,8 @@
 
 use std::net::IpAddr;
 
-/// The login of the standby, and of the remote promotion in `switchover`.
-pub const ROLE: &str = "iris_replication";
-/// Keeps the WAL that the standby still needs.
-pub const SLOT: &str = "iris_standby";
+use iris_db::switch::conninfo;
+pub use iris_db::switch::ROLE;
 
 const START: &str = "# iris database: start. Written by `iris database`; do not change.";
 const END: &str = "# iris database: end";
@@ -24,13 +22,17 @@ pub const AT_LEAST: [&str; 5] = [
 ];
 
 pub struct Settings<'a> {
-    pub other: (IpAddr, u16),
+    /// The primary to follow. `None` with three servers: then it changes, and is set in the
+    /// data folder.
+    pub other: Option<(IpAddr, u16)>,
+    /// The name of this server as a standby, and of its slot.
+    pub slot: &'a str,
+    /// The version as `server_version_num` gives it.
+    pub version: i32,
     /// The file with the password. Not the password: PostgreSQL logs changed settings.
     pub passfile: &'a str,
     /// If PostgreSQL does not listen to the network without it.
     pub listen: Option<String>,
-    /// libpq 16 and later can insist on it, so that nobody can ask for the password in clear.
-    pub require_scram: bool,
     /// Lines of the present file that stay.
     pub keep: Vec<String>,
     pub at_least: Vec<(&'static str, i64)>,
@@ -39,22 +41,21 @@ pub struct Settings<'a> {
 
 /// `conf.d/iris.conf`.
 pub fn settings(s: &Settings) -> String {
-    let (host, port) = s.other;
     let mut text = format!(
         "# Written by `iris database`; do not change.\n\
-         max_slot_wal_keep_size = '{MAX_KEPT_WAL}'\n\
-         # Used only while this server is the standby.\n\
-         primary_conninfo = 'host={host} port={port} user={ROLE} passfile={} \
-         application_name={SLOT} connect_timeout=5 keepalives_idle=10 keepalives_interval=5 \
-         keepalives_count=3{}'\n\
-         primary_slot_name = '{SLOT}'\n",
-        s.passfile,
-        if s.require_scram {
-            " require_auth=scram-sha-256"
-        } else {
-            ""
-        }
+         max_slot_wal_keep_size = '{MAX_KEPT_WAL}'\n"
     );
+    match &s.other {
+        Some((ip, port)) => {
+            let to = conninfo((ip, *port), s.passfile, s.slot, s.version);
+            text += &format!(
+                "# Used only while this server is the standby.\nprimary_conninfo = '{to}'\n"
+            );
+        }
+        // So that `pg_rewind` can repair a lost primary.
+        None => text += "wal_log_hints = on\nwal_keep_size = '1GB'\n",
+    }
+    text += &format!("primary_slot_name = '{}'\n", s.slot);
     if let Some(listen) = &s.listen {
         text += &format!("listen_addresses = '{}'\n", listen.replace('\'', ""));
     }
@@ -80,7 +81,18 @@ fn network(ip: &IpAddr) -> String {
 }
 
 /// `pg_hba.conf` with the lines of Iris at the top, where the first match counts.
-/// `servers`: both database servers; `nodes`: all nodes of Iris.
+/// `servers`: the database servers; `nodes`: all nodes of Iris. With three servers each node
+/// may have to switch them.
+/// `(user, database)`: they get into files, and into commands of `psql`.
+pub fn check_names(login: (&str, &str)) -> Result<(), String> {
+    // PostgreSQL gives some characters a meaning also between quotes.
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    if [login.0, login.1].iter().all(|n| n.chars().all(plain)) {
+        return Ok(());
+    }
+    Err("the name of the database or its user has a character that is not allowed".into())
+}
+
 pub fn access(
     text: &str,
     login: (&str, &str),
@@ -88,17 +100,16 @@ pub fn access(
     nodes: &[IpAddr],
 ) -> Result<String, String> {
     let (user, database) = login;
-    // PostgreSQL gives some characters a meaning also between quotes.
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-    if [user, database].iter().any(|n| !n.chars().all(plain)) {
-        return Err(
-            "the name of the database or its user has a character that is not allowed".into(),
-        );
-    }
+    check_names(login)?;
     let mut lines = vec![START.to_string()];
     for ip in servers.iter().map(network) {
         lines.push(format!("host replication {ROLE} {ip} scram-sha-256"));
         lines.push(format!("host postgres {ROLE} {ip} scram-sha-256"));
+    }
+    if servers.len() > 2 {
+        for ip in nodes.iter().map(network) {
+            lines.push(format!("host \"{database}\" {ROLE} {ip} scram-sha-256"));
+        }
     }
     // Despite its name, `md5` also accepts passwords that are stored for SCRAM.
     for ip in nodes.iter().map(network) {
@@ -128,6 +139,27 @@ pub fn kept(text: &str) -> Vec<String> {
         name.is_some_and(|n| names.contains(&n))
     };
     text.lines().filter(ours).map(Into::into).collect()
+}
+
+/// `postgresql.auto.conf` with another primary to follow.
+pub fn following(text: &str, conninfo: &str) -> String {
+    let other = |l: &&str| {
+        let name = l.split('=').next().unwrap_or_default();
+        name.trim() != "primary_conninfo"
+    };
+    let mut lines: Vec<&str> = text.lines().filter(other).collect();
+    let own = format!("primary_conninfo = '{}'", conninfo.replace('\'', "''"));
+    lines.push(&own);
+    lines.join("\n") + "\n"
+}
+
+/// Whether this standby was cut off for a switch.
+pub fn is_detached(auto_conf: &str) -> bool {
+    let set = auto_conf.lines().filter_map(|l| l.split_once('='));
+    let last = set
+        .rev()
+        .find(|(name, _)| name.trim() == "primary_conninfo");
+    last.is_some_and(|(_, value)| value.trim() == "''")
 }
 
 /// `listen_addresses` with `ip`. `None` if PostgreSQL listens there already.
@@ -183,10 +215,11 @@ mod tests {
     #[test]
     fn settings_of_a_standby() {
         let text = settings(&Settings {
-            other: ("10.0.0.2".parse().unwrap(), 5433),
+            other: Some(("10.0.0.2".parse().unwrap(), 5433)),
+            slot: "iris_standby",
+            version: 160_000,
             passfile: "/etc/p",
             listen: listen("localhost", "10.0.0.1".parse().unwrap()),
-            require_scram: true,
             keep: vec![],
             at_least: vec![("max_connections", 200)],
             timescaledb: true,
@@ -206,6 +239,41 @@ mod tests {
             assert_eq!(listen(there, "10.0.0.1".parse().unwrap()), None);
         }
         assert!(text.contains("'host=10.0.0.2 port=5433 user=iris_replication passfile=/etc/p "));
+    }
+
+    #[test]
+    fn three_servers() {
+        let text = settings(&Settings {
+            other: None,
+            slot: "iris_a",
+            version: 160_000,
+            passfile: "/etc/p",
+            listen: None,
+            keep: vec![],
+            at_least: vec![],
+            timescaledb: false,
+        });
+        assert!(text.contains("wal_log_hints = on\n"));
+        assert!(text.contains("primary_slot_name = 'iris_a'\n"));
+        assert!(!text.contains("primary_conninfo"), "it is set elsewhere");
+        let ip = |t: &str| t.parse::<IpAddr>().unwrap();
+        let servers = [ip("10.0.0.1"), ip("10.0.0.2"), ip("10.0.0.3")];
+        let of =
+            |servers: &[IpAddr]| access("", ("iris", "mail"), servers, &[ip("10.0.0.4")]).unwrap();
+        let line = "host \"mail\" iris_replication 10.0.0.4/32 scram-sha-256\n";
+        assert!(of(&servers).contains(line));
+        assert!(!of(&servers[..2]).contains(line), "as before with two");
+    }
+
+    #[test]
+    fn the_primary_to_follow() {
+        let text = "# x\nprimary_conninfo = 'host=a'\nsynchronous_standby_names = 'q'\n";
+        let new = following(text, "host=b");
+        assert!(new.contains("synchronous_standby_names = 'q'\n") && !new.contains("host=a"));
+        assert!(new.ends_with("primary_conninfo = 'host=b'\n"));
+        assert!(!is_detached(&new) && !is_detached(""));
+        assert!(is_detached(&following(&new, "")));
+        assert!(!is_detached(&following(&following(&new, ""), "host=c")));
     }
 
     #[test]

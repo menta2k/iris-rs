@@ -107,3 +107,129 @@ async fn store_reopens_after_restart() {
 #[tokio::test]
 #[ignore = "requires a live multi-node cluster (e2e harness)"]
 async fn multi_node_failover_placeholder() {}
+
+/// Decisions about the database survive a restart, and an old one is refused.
+#[tokio::test]
+async fn decisions_about_the_database_are_kept() {
+    use iris_cluster::switch::Change;
+    let dir = unique_data_dir("decisions");
+    let cfg = single_node_config(&dir);
+    let promote = |number| Change::Promote {
+        number,
+        server: "10.0.0.2:5432".into(),
+        base: 1,
+    };
+    let node = RaftNode::start(&cfg).await.unwrap();
+    node.initialize().await.unwrap();
+    let decisions = node.decisions();
+    let end = Instant::now() + Duration::from_secs(15);
+    while !node.leadership().is_leader() {
+        assert!(Instant::now() < end);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(decisions.add(Change::Auto(true)).await.unwrap());
+    assert!(decisions.add(promote(1)).await.unwrap());
+    assert!(!decisions.add(promote(1)).await.unwrap());
+    let sure = decisions.sure().await.unwrap();
+    assert_eq!(sure.pending(), Some("10.0.0.2:5432"));
+    drop(decisions);
+    node.shutdown().await.unwrap();
+    drop(node);
+    let store = iris_cluster::raft::RedbStore::open(dir.join("raft.redb"));
+    let again = store.unwrap().decisions().unwrap();
+    assert_eq!(again, sure);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Three nodes in this process.
+async fn three(tag: &str) -> (Vec<RaftNode>, Vec<ClusterConfig>) {
+    let mut listeners = vec![];
+    for _ in 0..3 {
+        listeners.push(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap());
+    }
+    let peers: Vec<String> = listeners
+        .iter()
+        .enumerate()
+        .map(|(i, l)| format!("n{i}@{}", l.local_addr().unwrap()))
+        .collect();
+    let (mut nodes, mut configs) = (vec![], vec![]);
+    for (i, listener) in listeners.into_iter().enumerate() {
+        let mut cfg = single_node_config(&unique_data_dir(&format!("{tag}{i}")));
+        cfg.node_id = format!("n{i}");
+        cfg.peers = peers.clone();
+        let node = RaftNode::start(&cfg).await.unwrap();
+        let app = node.rpc_router();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        nodes.push(node);
+        configs.push(cfg);
+    }
+    nodes[0].initialize().await.unwrap();
+    (nodes, configs)
+}
+
+async fn leader(nodes: &[RaftNode]) -> usize {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(i) = nodes.iter().position(|n| n.leadership().is_leader()) {
+            return i;
+        }
+        assert!(Instant::now() < end, "no leader");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_leader_role_can_be_handed_over() {
+    let (nodes, configs) = three("handover").await;
+    for _ in 0..2 {
+        let old = leader(&nodes).await;
+        let to = (old + 1) % 3;
+        assert!(
+            nodes[to].hand_over_to("n0").await.is_err(),
+            "not the leader"
+        );
+        nodes[old].hand_over_to(&format!("n{to}")).await.unwrap();
+        let end = Instant::now() + Duration::from_secs(8);
+        while !nodes[to].leadership().is_leader() {
+            assert!(Instant::now() < end, "n{to} did not become the leader");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // Everything works again, for the next one.
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(leader(&nodes).await, to);
+    }
+    for (node, cfg) in nodes.iter().zip(&configs) {
+        node.shutdown().await.unwrap();
+        std::fs::remove_dir_all(&cfg.data_dir).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn commands_reach_the_leader_through_any_node() {
+    use iris_cluster::raft::{Ask, NodePeers};
+    use iris_cluster::switch::Change;
+    let (nodes, configs) = three("commands").await;
+    let lead = leader(&nodes).await;
+    let all = NodePeers::all(&configs[(lead + 1) % 3]).unwrap();
+    let on = all.ask_leader(&Ask::Add(Change::Auto(true))).await.unwrap();
+    assert!(on.auto);
+    let promote = Ask::Add(Change::Promote {
+        number: 1,
+        server: "b".into(),
+        base: 1,
+    });
+    assert!(all.ask_leader(&promote).await.unwrap().pending().is_some());
+    assert!(all.ask_leader(&promote).await.is_err(), "refused");
+    assert_eq!(all.newest().await.unwrap().number, 1);
+    assert!(!nodes[lead].decisions().asked());
+    all.ask_leader(&Ask::Switch).await.unwrap();
+    assert!(nodes[lead].decisions().asked() && !nodes[lead].decisions().asked());
+    let mut wrong = configs[0].clone();
+    wrong.secret = "another-secret-of-the-same-length".into();
+    let wrong = NodePeers::all(&wrong).unwrap();
+    assert!(wrong.newest().await.is_none(), "another secret");
+    for (node, cfg) in nodes.iter().zip(&configs) {
+        node.shutdown().await.unwrap();
+        std::fs::remove_dir_all(&cfg.data_dir).unwrap();
+    }
+}

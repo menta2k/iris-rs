@@ -438,3 +438,26 @@ async fn proxy_routes() {
     assert!(found.bad.is_empty());
     assert_eq!(unknown(&found), ["10.0.0.1:5000", "10.0.0.2:5000", "n3"]);
 }
+
+#[tokio::test]
+async fn database_switches_and_repairs() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let kind = AlertKind::DatabaseMoved;
+    assert_eq!(f.find(kind, Params::default()).await, Findings::default());
+    f.exec(
+        "INSERT INTO database_switches (number, server, switched_at) VALUES
+             (1, 'a:5432', now() - interval '2 hours'), (2, 'b:5432', now());
+         INSERT INTO database_repairs (server, node_id, problem) VALUES
+             ('a:5432', 'n1', 'no space in /var'), ('c:5432', 'n3', '')",
+    )
+    .await;
+    let found = f.find(kind, Params::default()).await;
+    assert_eq!(subjects(&found), ["switch 2", "a:5432"]);
+    assert!(found.bad[0]
+        .text
+        .starts_with("b:5432 is the primary since "));
+    assert_eq!(found.bad[1].node.as_deref(), Some("n1"));
+    assert!(!found.bad[1].text.contains("/var"));
+}

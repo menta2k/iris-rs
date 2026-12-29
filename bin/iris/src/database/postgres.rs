@@ -7,13 +7,13 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::files::control;
-use crate::host::systemctl;
+use crate::host::{systemctl, unit_property};
 
 const RUNUSER: &str = "/usr/sbin/runuser";
 const LIST: &str = "/usr/bin/pg_lsclusters";
+const START: &str = "start.conf";
 const PSQL: &str = "/usr/bin/psql";
-/// With the password for the replication, beside `pg_hba.conf`.
-pub const PASSFILE: &str = "iris.pgpass";
+pub use iris_db::switch::PASSFILE;
 
 /// So that the password is in no log of the server.
 const QUIET: &str = "SET log_statement = 'none'; SET log_min_duration_statement = -1; \
@@ -106,16 +106,46 @@ impl Local {
         std::path::Path::new(&path).exists()
     }
 
+    /// Whether somebody has stopped it. `false` if it runs, or ended by itself.
+    pub fn was_stopped(&self) -> bool {
+        if run("/usr/bin/test", &["-e", &self.stopped()], "").is_ok() {
+            return false;
+        }
+        !matches!(
+            unit_property(&self.unit(), "ActiveState").as_str(),
+            "active" | "failed"
+        )
+    }
+
     fn unit(&self) -> String {
         format!("postgresql@{}-{}.service", self.version, self.name)
     }
 
     pub fn start(&self) -> Result<(), String> {
-        systemctl(&["start", &self.unit()])
+        systemctl(&["start", &self.unit()])?;
+        self.remove(&self.stopped())
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.write(&self.stopped(), "")?;
         systemctl(&["stop", &self.unit()])
+    }
+
+    /// There while a command of Iris has stopped PostgreSQL, so that the next one can go on if
+    /// this one is killed.
+    fn stopped(&self) -> String {
+        format!("{}.iris-stopped", self.data)
+    }
+
+    /// Goes on where an earlier command was killed between two folders: the new copy was
+    /// complete then.
+    pub fn end_swap(&self, new: &str) -> Result<(), String> {
+        let there = |path: &str| run("/usr/bin/test", &["-e", path], "").is_ok();
+        if there(&self.data) || !there(new) {
+            return Ok(());
+        }
+        self.rename(new, &self.data)?;
+        self.unmix()
     }
 
     pub fn restart(&self) -> Result<(), String> {
@@ -141,6 +171,11 @@ impl Local {
             "-",
         ];
         run(PSQL, &args, &format!("{QUIET}{text}"))
+    }
+
+    /// As the administrator, in another database than `postgres`.
+    pub fn sql_in(&self, database: &str, text: &str) -> Result<String, String> {
+        self.sql(&format!("\\connect \"{database}\"\n{QUIET}{text}"))
     }
 
     pub fn answers(&self) -> bool {
@@ -178,6 +213,63 @@ impl Local {
         self.write(&format!("{folder}/standby.signal"), "")
     }
 
+    /// The settings in `folder` that were changed with SQL.
+    pub fn auto_conf(&self, folder: &str) -> Result<String, String> {
+        self.read(&format!("{folder}/postgresql.auto.conf"))
+    }
+
+    pub fn write_auto_conf(&self, folder: &str, text: &str) -> Result<(), String> {
+        self.write(&format!("{folder}/postgresql.auto.conf"), text)
+    }
+
+    /// Beside the data, which `pg_rewind` changes. While it is there, the data may be a mix of
+    /// two servers, and can only be replaced.
+    pub fn mixed(&self) -> String {
+        format!("{}.iris-mixed", self.data)
+    }
+
+    pub fn is_mixed(&self) -> bool {
+        run("/usr/bin/test", &["-e", &self.mixed()], "").is_ok()
+    }
+
+    /// Fetches what differs from the server `from` (address, port).
+    pub fn rewind(&self, from: (&str, u16)) -> Result<(), String> {
+        let source = format!(
+            "host={} port={} user={} dbname=postgres connect_timeout=5",
+            from.0,
+            from.1,
+            super::files::ROLE
+        );
+        // Not even after a restart of the machine may such data start.
+        let start = self.config(START);
+        let before = self.read(&start).unwrap_or_else(|_| "auto\n".into());
+        self.write(&self.mixed(), &before)?;
+        self.write(&start, "disabled\n")?;
+        let config = self.config("postgresql.conf");
+        let done = as_postgres(&self.program("pg_rewind"))
+            .args(["-D", &self.data, "--config-file", &config])
+            .args(["--source-server", &source])
+            .env("PGPASSFILE", self.config(PASSFILE))
+            // Since version 16: no server gets the password itself.
+            .env("PGREQUIREAUTH", "scram-sha-256")
+            .stdin(Stdio::null())
+            .process_group(0)
+            .status()
+            .map_err(|e| format!("pg_rewind could not be started: {e}"))?;
+        if done.success() {
+            return self.unmix();
+        }
+        Err("the differences could not be fetched: see the message above".into())
+    }
+
+    /// The data is complete, and may start again.
+    pub fn unmix(&self) -> Result<(), String> {
+        if self.is_mixed() {
+            self.write(&self.config(START), &self.read(&self.mixed())?)?;
+        }
+        self.remove(&self.mixed())
+    }
+
     /// Whether the data can be moved to another folder and removed later.
     pub fn check_folder(&self) -> Result<(), String> {
         let data = std::path::Path::new(&self.data);
@@ -199,13 +291,15 @@ impl Local {
     }
 
     /// Copies the server `from` (address, port), and makes the slot there.
-    pub fn copy(&self, from: (&str, u16), to: &str) -> Result<(), String> {
+    pub fn copy(&self, from: (&str, u16), slot: &str, to: &str) -> Result<(), String> {
         let port = from.1.to_string();
         let done = as_postgres(&self.program("pg_basebackup"))
             .args(["-h", from.0, "-p", &port, "-U", super::files::ROLE, "-w"])
             .args(["-D", to, "-X", "stream", "-c", "fast"])
-            .args(["-C", "-S", super::files::SLOT])
+            .args(["-C", "-S", slot])
             .env("PGPASSFILE", self.config(PASSFILE))
+            // Since version 16: no server gets the password itself.
+            .env("PGREQUIREAUTH", "scram-sha-256")
             .stdin(Stdio::null())
             .status()
             .map_err(|e| format!("pg_basebackup could not be started: {e}"))?;

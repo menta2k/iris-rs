@@ -11,6 +11,7 @@ use sqlx::PgPool;
 pub mod epoch;
 pub mod follow;
 pub mod repo;
+pub mod switch;
 
 pub use epoch::PgEpochStore;
 

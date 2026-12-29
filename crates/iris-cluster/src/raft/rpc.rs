@@ -109,12 +109,21 @@ pub(super) fn signed_post(
         .body(body)
 }
 
+/// Whether an answer without a signature is refused. Versions before 0.14 do not sign.
+pub type Signed = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// The path in the signature of an answer.
+fn answer_path(path: &str) -> String {
+    format!("{path}#answer")
+}
+
 /// A [`RaftNetwork`] to a single peer, created per target by [`NetworkFactory`].
 pub struct NetworkClient {
     client: reqwest::Client,
     base_url: String,
     target: NodeId,
     signer: Signer,
+    signed: Signed,
 }
 
 impl std::fmt::Debug for NetworkClient {
@@ -139,15 +148,25 @@ impl NetworkClient {
     {
         let body = serde_json::to_vec(req).map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
         let to = (self.base_url.as_str(), self.target);
-        let resp = signed_post(&self.client, &self.signer, to, path, body)
-            .send()
-            .await
-            .map_err(|e| RPCError::Unreachable(Unreachable::new(&e)))?;
+        let unreachable = |e: reqwest::Error| RPCError::Unreachable(Unreachable::new(&e));
+        let request = signed_post(&self.client, &self.signer, to, path, body);
+        let request = request.build().map_err(unreachable)?;
+        let sent = request.headers().clone();
+        let resp = self.client.execute(request).await.map_err(unreachable)?;
+        let tag = resp.headers().get(AUTH_HEADER).cloned();
 
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| RPCError::Unreachable(Unreachable::new(&e)))?;
+        let bytes = resp.bytes().await.map_err(unreachable)?;
+        let genuine = match tag.as_ref().map(|t| t.to_str().unwrap_or_default()) {
+            Some(tag) => {
+                let path = answer_path(path);
+                answer_is_from(&self.signer, self.target, &path, &sent, &bytes, tag)
+            }
+            None => !(self.signed)(),
+        };
+        if !genuine {
+            let problem = std::io::Error::other("the answer is not from this node");
+            return Err(RPCError::Network(NetworkError::new(&problem)));
+        }
 
         // The server serializes `Result<Resp, RaftError>`: reconstruct it, mapping
         // a remote Raft error into `RemoteError`.
@@ -192,6 +211,7 @@ impl RaftNetwork<TypeConfig> for NetworkClient {
 pub struct NetworkFactory {
     client: reqwest::Client,
     signer: Signer,
+    signed: Signed,
 }
 
 impl std::fmt::Debug for NetworkFactory {
@@ -203,10 +223,11 @@ impl std::fmt::Debug for NetworkFactory {
 impl NetworkFactory {
     /// Create the factory with the shared signer.
     #[must_use]
-    pub fn new(signer: Signer) -> Self {
+    pub fn new(signer: Signer, signed: Signed) -> Self {
         Self {
             client: reqwest::Client::new(),
             signer,
+            signed,
         }
     }
 }
@@ -220,6 +241,7 @@ impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
             base_url: node.addr.clone(),
             target,
             signer: self.signer.clone(),
+            signed: self.signed.clone(),
         }
     }
 }
@@ -366,18 +388,28 @@ pub(super) fn decode_err(path: &str, e: &serde_json::Error) -> Response {
 }
 
 /// Serialize a `Result<Resp, RaftError>` outcome to a JSON response.
-fn json_outcome<Resp, E>(outcome: Result<Resp, RaftError<NodeId, E>>) -> Response
+fn json_outcome<Resp, E>(
+    guard: &Guard,
+    path: &str,
+    sent: &HeaderMap,
+    outcome: Result<Resp, RaftError<NodeId, E>>,
+) -> Response
 where
     Resp: serde::Serialize,
     E: std::error::Error + serde::Serialize,
 {
     match serde_json::to_vec(&outcome) {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [(axum::http::header::CONTENT_TYPE, "application/json")],
-            bytes,
-        )
-            .into_response(),
+        Ok(bytes) => match guard.sign_answer(&answer_path(path), sent, &bytes) {
+            Some(tag) => {
+                let json = "application/json".to_string();
+                let headers = [
+                    (axum::http::header::CONTENT_TYPE.as_str(), json),
+                    (AUTH_HEADER, tag),
+                ];
+                (StatusCode::OK, headers, bytes).into_response()
+            }
+            None => StatusCode::BAD_REQUEST.into_response(),
+        },
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("encode response: {e}"),
@@ -399,7 +431,8 @@ async fn handle_append(
         Ok(r) => r,
         Err(e) => return decode_err(PATH_APPEND, &e),
     };
-    json_outcome(server.raft.append_entries(req).await)
+    let outcome = server.raft.append_entries(req).await;
+    json_outcome(&server.guard, PATH_APPEND, &headers, outcome)
 }
 
 async fn handle_vote(
@@ -415,7 +448,8 @@ async fn handle_vote(
         Ok(r) => r,
         Err(e) => return decode_err(PATH_VOTE, &e),
     };
-    json_outcome(server.raft.vote(req).await)
+    let outcome = server.raft.vote(req).await;
+    json_outcome(&server.guard, PATH_VOTE, &headers, outcome)
 }
 
 async fn handle_snapshot(
@@ -431,5 +465,59 @@ async fn handle_snapshot(
         Ok(r) => r,
         Err(e) => return decode_err(PATH_SNAPSHOT, &e),
     };
-    json_outcome(server.raft.install_snapshot(req).await)
+    let outcome = server.raft.install_snapshot(req).await;
+    json_outcome(&server.guard, PATH_SNAPSHOT, &headers, outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    /// Gives its vote to everybody, with the tag that `tag` makes.
+    async fn vote_from(tag: fn(&Guard, &HeaderMap, &[u8]) -> Option<String>, signed: bool) -> bool {
+        let guard = Arc::new(Guard::new(Signer::new(SECRET).unwrap(), 2));
+        let answer = move |headers: HeaderMap| async move {
+            let vote = VoteResponse::<NodeId> {
+                vote: openraft::Vote::new(9, 1),
+                vote_granted: true,
+                last_log_id: None,
+            };
+            let body = serde_json::to_vec(&Ok::<_, RaftError<NodeId>>(vote)).unwrap();
+            let tag = tag(&guard, &headers, &body);
+            let tag = tag.map(|t| (AUTH_HEADER, t));
+            (axum::response::AppendHeaders(tag), body)
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route(PATH_VOTE, post(answer));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut factory =
+            NetworkFactory::new(Signer::new(SECRET).unwrap(), Arc::new(move || signed));
+        let mut client = factory.new_client(2, &BasicNode { addr }).await;
+        let request = VoteRequest::new(openraft::Vote::new(9, 1), None);
+        let option = RPCOption::new(std::time::Duration::from_secs(5));
+        let accepted = client.vote(request, option).await.is_ok();
+        server.abort();
+        accepted
+    }
+
+    #[tokio::test]
+    async fn an_answer_must_come_from_the_node_that_was_asked() {
+        let genuine =
+            |g: &Guard, h: &HeaderMap, b: &[u8]| g.sign_answer(&answer_path(PATH_VOTE), h, b);
+        assert!(vote_from(genuine, true).await);
+        assert!(vote_from(genuine, false).await);
+        let changed = |g: &Guard, h: &HeaderMap, _: &[u8]| {
+            g.sign_answer(&answer_path(PATH_VOTE), h, b"another answer")
+        };
+        assert!(!vote_from(changed, false).await);
+        let other_path = |g: &Guard, h: &HeaderMap, b: &[u8]| g.sign_answer(PATH_VOTE, h, b);
+        assert!(!vote_from(other_path, false).await);
+        // An older version does not sign.
+        let none = |_: &Guard, _: &HeaderMap, _: &[u8]| None;
+        assert!(vote_from(none, false).await);
+        assert!(!vote_from(none, true).await);
+    }
 }

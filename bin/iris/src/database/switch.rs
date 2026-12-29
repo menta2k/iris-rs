@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use iris_db::follow::Server as Found;
 
+use super::auto;
 use super::context::{Context, View};
-use super::files::{position, SLOT};
+use super::copy::{follow_at_start, follows};
+use super::files::position;
 use super::postgres::Local;
-use super::setup::follows;
 use super::signals::{say, Signals};
 
 const PROMOTES_WITHIN: Duration = Duration::from_secs(60);
@@ -49,16 +50,30 @@ pub async fn status(c: &Context) -> Result<bool, String> {
             println!("! the Iris node {name} does not answer");
         }
     }
+    if c.three() {
+        match c.decisions().await {
+            None => println!("! it is not known whether the automatic switch is on"),
+            Some(d) => match d.pending() {
+                Some(server) => println!("! the database is being switched to {server}"),
+                None if d.auto => println!("✓ the automatic switch is on"),
+                None => println!("  the automatic switch is off"),
+            },
+        }
+    }
     let primary = view.primary()?;
-    let standby = view.found[1 - primary].as_ref();
-    Ok(standby.is_some_and(|s| s.timeline.is_none()))
+    let others = view.found.iter().enumerate().filter(|(i, _)| *i != primary);
+    let follows = |s: &Option<Found>| s.as_ref().is_some_and(|s| s.timeline.is_none());
+    Ok(others.map(|(_, s)| s).all(follows))
 }
 
 /// Why it is not safe to promote this server.
-fn danger(c: &Context, view: &View, other: usize) -> Option<String> {
-    let address = &c.servers[other].address;
-    let current = view.found[other].as_ref().and_then(|s| s.timeline);
-    if current.is_some_and(|t| t >= view.known) {
+fn danger(c: &Context, view: &View, others: &[usize]) -> Option<String> {
+    let works = |i: &&usize| {
+        let current = view.found[**i].as_ref().and_then(|s| s.timeline);
+        current.is_some_and(|t| t >= view.known)
+    };
+    if let Some(i) = others.iter().find(works) {
+        let address = &c.servers[*i].address;
         return Some(format!(
             "{address} still works as the primary. To swap both, run `sudo iris database \
              switchover` there"
@@ -94,7 +109,15 @@ async fn until_primary(c: &Context, server: usize) -> Option<Found> {
 }
 
 pub async fn promote(c: &Context) -> Result<bool, String> {
-    let (here, other) = c.both()?;
+    let here = c.here()?;
+    let others = c.others()?;
+    if c.three() && c.decisions().await.is_some_and(|d| d.auto) {
+        return Err(
+            "Iris switches by itself. To do it yourself, turn that off first: `sudo iris \
+                    database auto off --force`"
+                .into(),
+        );
+    }
     let local = Local::find(c.servers[here].options.get_port())?;
     if !local.answers() {
         return Err("PostgreSQL does not run here".into());
@@ -108,7 +131,12 @@ pub async fn promote(c: &Context) -> Result<bool, String> {
     if is_primary && !newest {
         return Err("this server is an outdated primary: use `sudo iris database rejoin`".into());
     }
-    let danger = danger(c, &view, other);
+    let danger = danger(c, &view, &others);
+    let names: Vec<&str> = others
+        .iter()
+        .map(|i| c.servers[*i].address.as_str())
+        .collect();
+    let names = names.join(" and ");
     if let Some(danger) = &danger {
         if !c.options.force {
             return Err(format!(
@@ -127,13 +155,19 @@ pub async fn promote(c: &Context) -> Result<bool, String> {
         plan.push(format!(
             "make this server the primary. Its last change is from {last}"
         ));
-        plan.push(format!(
-            "leave {} out until `rejoin` was run there",
-            c.servers[other].address
-        ));
+        plan.push(if c.three() {
+            format!("let {names} follow this server, if it is a standby that answers")
+        } else {
+            format!("leave {names} out until `rejoin` was run there")
+        });
     }
     if !c.agreed(&plan)? {
         return Ok(true);
+    }
+    if c.three() {
+        // Nothing may follow yet, so no write could be confirmed.
+        local.sql("ALTER SYSTEM SET synchronous_standby_names = ''")?;
+        local.sql("SELECT pg_reload_conf()")?;
     }
     if !is_primary {
         local.sql("SELECT pg_promote(true, 60)")?;
@@ -144,10 +178,15 @@ pub async fn promote(c: &Context) -> Result<bool, String> {
     c.announce(&found, true).await.map_err(|e| {
         format!("this server is the primary now, but Iris could not store it: {e}. Run this again")
     })?;
+    if c.three() {
+        println!("✓ {} is the primary", c.servers[here].address);
+        others_follow(c, here).await;
+        return Ok(true);
+    }
     println!(
-        "✓ {} is the primary. Iris uses it within seconds\n\nThere is no standby now. When {} is \
-         back, run there: sudo iris database rejoin",
-        c.servers[here].address, c.servers[other].address
+        "✓ {} is the primary. Iris uses it within seconds\n\nThere is no standby now. When {names} \
+         answers again, run there: sudo iris database rejoin",
+        c.servers[here].address
     );
     Ok(true)
 }
@@ -177,22 +216,42 @@ fn go_back(local: &Local, problem: &str) -> String {
     }
 }
 
+/// The standby with the most data.
+fn best(view: &View, others: &[usize]) -> Result<usize, String> {
+    let position = |i: &usize| {
+        let standby = view.found[*i].as_ref().filter(|s| s.timeline.is_none())?;
+        Some((standby.position, *i))
+    };
+    let best = others.iter().filter_map(position).max();
+    best.map(|(_, i)| i).ok_or("no standby answers".into())
+}
+
 pub async fn switchover(c: &Context) -> Result<bool, String> {
-    let (here, other) = c.both()?;
+    if c.three() {
+        let now = c.decisions().await;
+        let now = now.ok_or("fewer than half of the Iris nodes answer")?;
+        if now.auto {
+            return auto::switchover(c, now.number).await;
+        }
+    }
+    let here = c.here()?;
     let local = Local::find(c.servers[here].options.get_port())?;
     let view = c.view().await?;
-    if view.primary()? != here {
+    let primary = view.primary()?;
+    if primary != here {
         return Err(format!(
             "{} is the primary: run `switchover` there",
-            c.servers[other].address
+            c.servers[primary].address
         ));
     }
+    let other = best(&view, &c.others()?)?;
     let (Some(own), Some(standby)) = (&view.found[here], &view.found[other]) else {
         return Err("the standby does not answer".into());
     };
     let streaming = format!(
         "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming' \
-         AND application_name = '{SLOT}'"
+         AND application_name = '{}'",
+        c.slot(other)
     );
     let behind = own.position - standby.position;
     if local.sql(&streaming)? != "1" || behind > MOST_BEHIND {
@@ -206,7 +265,7 @@ pub async fn switchover(c: &Context) -> Result<bool, String> {
     // Everything that can fail is tried before anything stops.
     let mut there = c.login(other).await?;
     let settings = local.config("conf.d/iris.conf");
-    if !local.read(&settings)?.contains("primary_conninfo") {
+    if !local.read(&settings)?.contains("primary_slot_name") {
         return Err("run `sudo iris database prepare` first".into());
     }
     if !c.agreed(&[
@@ -256,6 +315,9 @@ pub async fn switchover(c: &Context) -> Result<bool, String> {
         format!("{e}\n  The new primary works. Run here: sudo iris database rejoin")
     })?;
     say!("✓ this server follows it");
+    if c.three() {
+        others_follow(c, other).await;
+    }
     if !announced.is_ok_and(|sure| sure) {
         say!(
             "! Fewer than half of the Iris nodes know of the switch. Do not restart this server \
@@ -267,17 +329,48 @@ pub async fn switchover(c: &Context) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The other standbys follow the new primary too.
+async fn others_follow(c: &Context, primary: usize) {
+    for i in c.others().unwrap_or_default() {
+        let follows = async {
+            let look = c.all.look(i).await?;
+            if look.server.timeline.is_some() {
+                return Err(format!("{} is no standby", c.servers[i].address));
+            }
+            c.all
+                .follow(i, &look, primary, std::future::ready(Ok(())))
+                .await
+        };
+        if i != primary {
+            match follows.await {
+                Ok(()) => say!("✓ {} follows it", c.servers[i].address),
+                Err(e) => say!("! {e}\n  Run there: sudo iris database rejoin"),
+            }
+        }
+    }
+}
+
 async fn become_standby(c: &Context, local: &Local, primary: usize) -> Result<(), String> {
     let mut there = c.login(primary).await?;
-    let slot = format!("SELECT pg_create_physical_replication_slot('{SLOT}', true)");
+    let name = c.slot(c.here()?);
+    let slot = format!(
+        "SELECT pg_create_physical_replication_slot('{name}', true) WHERE NOT EXISTS \
+         (SELECT FROM pg_replication_slots WHERE slot_name = '{name}')"
+    );
     let made = sqlx::query(&slot).execute(&mut there).await;
     made.map_err(|e| format!("the slot for this server: {e}"))?;
-    local.mark_as_standby(&local.data)?;
+    follow_at_start(c, local, &local.data, primary)?;
     local.start()?;
-    // The slot for the other server would keep all WAL here for ever.
+    // The slots for the other servers would keep all WAL here for ever.
+    let names: Vec<String> = c
+        .others()?
+        .iter()
+        .map(|i| format!("'{}'", c.slot(*i)))
+        .collect();
     local.sql(&format!(
         "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots \
-         WHERE slot_name = '{SLOT}'"
+         WHERE slot_name IN ({}) AND NOT active",
+        names.join(", ")
     ))?;
     if follows(local).await {
         return Ok(());

@@ -15,6 +15,7 @@ embed-ui = ["iris-api/embed-ui"]
 iris-config = { workspace = true }
 iris-cluster = { workspace = true, features = ["raft"] }
 iris-db = { workspace = true }
+futures = { workspace = true }
 iris-core = { workspace = true }
 iris-api = { workspace = true }
 iris-auth = { workspace = true }

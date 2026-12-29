@@ -19,14 +19,20 @@ use openraft::{BasicNode, Config, Raft};
 use iris_config::ClusterConfig;
 use iris_core::DomainError;
 
+use super::database::NodePeers;
+use super::decisions::{stand_back, Ask, Asked, Desk, Told};
 use super::rpc::{router, Guard, NetworkFactory, RaftRpcServer};
 use super::store::RedbStore;
 use super::transport::Signer;
-use super::type_config::{RaftNodeId, TypeConfig};
+use super::type_config::{ClusterRequest, RaftNodeId, TypeConfig};
 
 pub(super) use super::type_config::node_key;
 use crate::database::Timelines;
 use crate::state::{Leadership, LeadershipState, NodeId, Role, Term};
+use crate::switch::{Change, DatabaseDecisions, Decisions};
+
+/// An entry that takes longer may still be stored, see [`DatabaseDecisions::sure`].
+const WRITTEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A member of the cluster: its stable name and reachable RPC base URL.
 #[derive(Debug, Clone)]
@@ -45,6 +51,10 @@ pub struct RaftNode {
     this_name: String,
     store: RedbStore,
     timelines: Arc<Timelines>,
+    /// For the other nodes, with this one left out.
+    peers: Arc<NodePeers>,
+    /// Whether somebody has asked for a planned switch.
+    asked: Asked,
 }
 
 impl std::fmt::Debug for RaftNode {
@@ -130,7 +140,12 @@ impl RaftNode {
         .validate()
         .map_err(|e| DomainError::validation(format!("invalid raft config: {e}")))?;
 
-        let network = NetworkFactory::new(signer.clone());
+        let network = {
+            let store = store.clone();
+            // With decisions in the log, all nodes have a version that signs its answers.
+            let signed = move || store.decisions().map_or(true, |d| d.entry > 0);
+            NetworkFactory::new(signer.clone(), Arc::new(signed))
+        };
 
         let raft = Raft::new(
             this_id,
@@ -176,6 +191,8 @@ impl RaftNode {
             this_name,
             store,
             timelines,
+            peers: Arc::new(NodePeers::new(cfg)?),
+            asked: Asked::default(),
         })
     }
 
@@ -183,6 +200,12 @@ impl RaftNode {
     #[must_use]
     pub fn timelines(&self) -> Arc<Timelines> {
         self.timelines.clone()
+    }
+
+    /// The decisions about the database (spec 033).
+    #[must_use]
+    pub fn decisions(&self) -> Arc<dyn DatabaseDecisions> {
+        Arc::new(self.clone())
     }
 
     /// The axum router of node-to-node Raft RPC endpoints (HMAC-authenticated).
@@ -193,7 +216,39 @@ impl RaftNode {
             node_key(&self.this_name),
         ));
         let guard = Guard::new(self.signer.clone(), node_key(&self.this_name));
-        router(server).merge(super::database::router(guard, self.timelines.clone()))
+        let desk = Desk {
+            raft: self.raft.clone(),
+            decisions: self.decisions(),
+            asked: self.asked.clone(),
+        };
+        let guard_of_desk = Guard::new(self.signer.clone(), node_key(&self.this_name));
+        router(server)
+            .merge(super::database::router(guard, self.timelines.clone()))
+            .merge(super::decisions::router(guard_of_desk, desk))
+    }
+
+    /// Lets the node `to` become the leader instead of this one. Nobody leads for some seconds.
+    ///
+    /// # Errors
+    /// Returns an error, before anything changes, if this node does not lead or `to` does not
+    /// answer.
+    pub async fn hand_over_to(&self, to: &str) -> Result<(), DomainError> {
+        if !self.leadership().is_leader() {
+            return Err(DomainError::conflict("this node is not the leader"));
+        }
+        let others = self.members.values().map(|m| m.name.as_str());
+        for other in others.filter(|n| *n != to && *n != self.this_name) {
+            // One that does not answer cannot win anyway.
+            self.peers.ask_one(other, &Ask::Wait).await;
+        }
+        if !matches!(
+            self.peers.ask_one(to, &Ask::Lead).await,
+            Some(Told::Decisions(_))
+        ) {
+            return Err(DomainError::dependency(format!("{to} does not answer")));
+        }
+        stand_back(&self.raft);
+        Ok(())
     }
 
     /// Initialize the cluster membership if this node has not yet been
@@ -256,6 +311,30 @@ impl RaftNode {
     #[must_use]
     pub fn store(&self) -> &RedbStore {
         &self.store
+    }
+}
+
+#[async_trait::async_trait]
+impl DatabaseDecisions for RaftNode {
+    fn now(&self) -> Result<Decisions, DomainError> {
+        self.store.decisions()
+    }
+
+    async fn add(&self, change: Change) -> Result<bool, DomainError> {
+        let entry = ClusterRequest::Database(change);
+        let written = tokio::time::timeout(WRITTEN_WITHIN, self.raft.client_write(entry)).await;
+        let written = written
+            .map_err(|_| DomainError::dependency("fewer than half of the nodes answer"))?
+            .map_err(|e| DomainError::dependency(format!("the log of the cluster: {e}")))?;
+        Ok(!written.data.refused)
+    }
+
+    async fn hand_over(&self, to: &str) -> Result<(), DomainError> {
+        self.hand_over_to(to).await
+    }
+
+    fn asked(&self) -> bool {
+        self.asked.take()
     }
 }
 

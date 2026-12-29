@@ -59,6 +59,7 @@ text_enum!(AlertKind {
     SuppressionsRising = "suppressions_rising",
     WarmupPaused = "warmup_paused",
     ProxyRouteFailing = "proxy_route_failing",
+    DatabaseMoved = "database_moved",
 });
 
 text_enum!(Severity {
@@ -220,6 +221,14 @@ impl AlertKind {
                 "Proxy route failing",
                 "A node cannot send from an address of another node, because the proxy there is \
                  missing, does not answer, or does not have the address.",
+                None,
+                false,
+                false,
+            ),
+            Self::DatabaseMoved => (
+                "Database moved",
+                "The database has moved to another server within the last hour, or Iris could \
+                 not repair a database server.",
                 None,
                 false,
                 false,

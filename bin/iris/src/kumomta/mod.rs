@@ -13,7 +13,7 @@ use iris_core::node_services::{MtaState, PolicyUse, RestartWay};
 use iris_mta::inspect::{DEFAULT_POLICY, KUMOD};
 use iris_mta::MtaAdapter;
 
-use crate::host::{systemctl, unit_property, Host, Machine};
+use crate::host::{systemctl, unit_property, write_unit, Host, Machine};
 use crate::service_config;
 use args::{Action, Options, USAGE};
 use files::{id_of, Folder};
@@ -90,18 +90,6 @@ fn policy_folder(folder: &str) -> Result<Folder, String> {
         etc.shared(name, uid, gid, 0o2770)?;
     }
     etc.shared(folder, uid, gid, 0o2775)
-}
-
-fn write_unit(path: &str, text: &str) -> Result<(), String> {
-    let failed = |e: std::io::Error| format!("{path} cannot be written: {e}");
-    if let Some(folder) = Path::new(path).parent() {
-        std::fs::create_dir_all(folder).map_err(failed)?;
-    }
-    let new = format!("{path}.new");
-    std::fs::write(&new, text).map_err(failed)?;
-    std::fs::rename(&new, path).map_err(failed)?;
-    println!("✓ wrote {path}");
-    Ok(())
 }
 
 fn apply(plan: &Plan) -> Result<(), String> {
