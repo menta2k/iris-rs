@@ -9,6 +9,7 @@ settings that change at runtime live in the database (`global-settings`).
 | Concern | YAML | Env override |
 |---------|------|--------------|
 | Database DSN | `database.dsn` | `IRIS_DATABASE_DSN` / `IRIS_DATABASE_URL` |
+| Database servers: the primary and its [standby](standby-database.md), separated by a comma | `database.hosts` | `IRIS_DATABASE_HOSTS` |
 | Redis address | `redis.addr` | `IRIS_REDIS_ADDR` / `IRIS_REDIS_URL` |
 | Session secret | `auth.session_token_secret` | `IRIS_SESSION_SECRET` |
 | Secrets cipher key (AES-GCM, 32 bytes) | — | `IRIS_CIPHER_KEY` / `IRIS_MONITORING_KEY` |

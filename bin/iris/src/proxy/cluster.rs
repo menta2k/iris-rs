@@ -40,8 +40,7 @@ impl Cluster {
             );
         }
         let node_id = cfg.cluster.node_id.trim().to_string();
-        let db = &cfg.data.database;
-        let connect = iris_db::connect(&db.dsn, 1, 0, db.conn_max_lifetime);
+        let connect = crate::database::connect(&cfg, 1, 0);
         let pool = tokio::time::timeout(CONNECT_TIMEOUT, connect)
             .await
             .map_err(|_| "the database does not answer".to_string())?

@@ -5,6 +5,7 @@
 //! Deployment-level *global settings* (stored in the DB, edited in the UI) are a
 //! separate layer resolved at render time — see [`global`].
 
+pub mod database;
 pub mod global;
 mod integrations;
 mod tuning;
@@ -63,6 +64,9 @@ pub struct DataConfig {
 #[serde(default)]
 pub struct DatabaseConfig {
     pub dsn: String,
+    /// The primary and its standby, in any order, as `host[:port]`. They replace the host in
+    /// `dsn`; Iris finds out which one is the primary (spec 032). Empty: only the host in `dsn`.
+    pub hosts: Vec<String>,
     pub max_conns: u32,
     pub min_conns: u32,
     #[serde(with = "humantime_serde")]
@@ -289,6 +293,7 @@ impl std::fmt::Debug for DatabaseConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DatabaseConfig")
             .field("dsn", &"<redacted>")
+            .field("hosts", &self.hosts)
             .field("max_conns", &self.max_conns)
             .field("min_conns", &self.min_conns)
             .field("conn_max_lifetime", &self.conn_max_lifetime)
@@ -345,6 +350,7 @@ impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
             dsn: "postgres://iris:iris@localhost:5432/iris?sslmode=disable".into(),
+            hosts: Vec::new(),
             max_conns: 10,
             min_conns: 2,
             conn_max_lifetime: Duration::from_secs(3600),
@@ -483,6 +489,10 @@ impl Config {
         use std::env::var;
         if let Ok(v) = var("IRIS_DATABASE_DSN") {
             self.data.database.dsn = v;
+        }
+        if let Ok(v) = var("IRIS_DATABASE_HOSTS") {
+            let hosts = v.split(',').map(str::trim).filter(|h| !h.is_empty());
+            self.data.database.hosts = hosts.map(Into::into).collect();
         }
         if let Ok(v) = var("IRIS_REDIS_ADDR") {
             self.data.redis.addr = v;
@@ -667,6 +677,7 @@ impl Config {
                 "data.database.min_conns exceeds max_conns",
             ));
         }
+        database::validate_hosts(&self.data.database.hosts)?;
         self.verp.validate().map_err(DomainError::validation)?;
         self.throughput
             .validate()

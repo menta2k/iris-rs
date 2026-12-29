@@ -48,7 +48,7 @@ pub async fn run(cfg: &Config, json: bool) -> i32 {
     let db = &cfg.data.database;
     let pool_res = match tokio::time::timeout(
         CONNECT_TIMEOUT,
-        iris_db::connect(&db.dsn, db.max_conns, db.min_conns, db.conn_max_lifetime),
+        crate::database::connect(cfg, db.max_conns, db.min_conns),
     )
     .await
     {

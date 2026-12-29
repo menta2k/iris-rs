@@ -90,6 +90,8 @@ pub struct Services {
     /// Per-node registry (identity + adopted config epoch) for /cluster/status
     /// drift visibility (003 US1/US2). `None` in single-node mode.
     pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
+    /// The database servers, as this node finds them (spec 032).
+    pub database: tokio::sync::watch::Receiver<iris_core::database_state::DatabaseState>,
     /// What the nodes report about their routes (spec 021).
     pub node_services: Arc<dyn iris_core::NodeServicesRepository>,
     pub proxy_routes: Arc<dyn iris_core::ProxyRouteRepository>,

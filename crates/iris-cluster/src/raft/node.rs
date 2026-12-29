@@ -19,17 +19,20 @@ use openraft::{BasicNode, Config, Raft};
 use iris_config::ClusterConfig;
 use iris_core::DomainError;
 
-use super::rpc::{router, NetworkFactory, RaftRpcServer};
+use super::rpc::{router, Guard, NetworkFactory, RaftRpcServer};
 use super::store::RedbStore;
 use super::transport::Signer;
-use super::type_config::{node_key, RaftNodeId, TypeConfig};
+use super::type_config::{RaftNodeId, TypeConfig};
+
+pub(super) use super::type_config::node_key;
+use crate::database::Timelines;
 use crate::state::{Leadership, LeadershipState, NodeId, Role, Term};
 
 /// A member of the cluster: its stable name and reachable RPC base URL.
 #[derive(Debug, Clone)]
-struct Member {
-    name: String,
-    addr: String,
+pub(super) struct Member {
+    pub(super) name: String,
+    pub(super) addr: String,
 }
 
 /// Running openraft node for this process.
@@ -41,6 +44,7 @@ pub struct RaftNode {
     members: Arc<BTreeMap<RaftNodeId, Member>>,
     this_name: String,
     store: RedbStore,
+    timelines: Arc<Timelines>,
 }
 
 impl std::fmt::Debug for RaftNode {
@@ -64,7 +68,7 @@ fn base_url(addr: &str) -> String {
 
 /// Parse `cluster.peers` (`name@addr`) plus this node into the member map.
 /// If this node's id is absent from `peers`, it is added using `bind`'s address.
-fn build_members(
+pub(super) fn build_members(
     cfg: &ClusterConfig,
 ) -> Result<(RaftNodeId, String, BTreeMap<RaftNodeId, Member>), DomainError> {
     let this_name = cfg.node_id.trim().to_string();
@@ -111,6 +115,7 @@ impl RaftNode {
         let signer = Signer::new(&cfg.secret)?;
         let (this_id, this_name, members) = build_members(cfg)?;
 
+        let timelines = Arc::new(Timelines::open(&cfg.resolved_data_dir())?);
         let store = RedbStore::open(cfg.resolved_data_dir().join("raft.redb"))?;
 
         // Election/heartbeat tuned well under the 60s failover target (SC-004);
@@ -170,7 +175,14 @@ impl RaftNode {
             members: Arc::new(members),
             this_name,
             store,
+            timelines,
         })
+    }
+
+    /// The timelines of the database that this node knows (spec 032).
+    #[must_use]
+    pub fn timelines(&self) -> Arc<Timelines> {
+        self.timelines.clone()
     }
 
     /// The axum router of node-to-node Raft RPC endpoints (HMAC-authenticated).
@@ -180,7 +192,8 @@ impl RaftNode {
             self.signer.clone(),
             node_key(&self.this_name),
         ));
-        router(server)
+        let guard = Guard::new(self.signer.clone(), node_key(&self.this_name));
+        router(server).merge(super::database::router(guard, self.timelines.clone()))
     }
 
     /// Initialize the cluster membership if this node has not yet been

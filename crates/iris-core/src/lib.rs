@@ -10,6 +10,7 @@ pub mod bounce_fault;
 pub mod bounce_rule;
 pub mod certificate;
 pub mod config_history;
+pub mod database_state;
 pub mod deliverability;
 pub mod deployment;
 pub mod dkim_rotation;

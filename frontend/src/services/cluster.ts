@@ -84,3 +84,18 @@ export interface NodeServices {
 
 export const fetchNodeServices = async (): Promise<NodeServices[]> =>
   (await apiFetch<{ data: NodeServices[] }>('/cluster/services')).data
+
+/** A server that holds a copy of the database (spec 032). */
+export interface DatabaseServer {
+  address: string
+  role: 'primary' | 'unconfirmed' | 'standby' | 'outdated' | 'foreign' | 'unreachable'
+  behind_secs: number | null
+  behind_bytes: number | null
+  level: 'ok' | 'warning' | 'failed'
+  detail: string
+  advice: string
+}
+
+/** Empty if Iris was given only one server. */
+export const fetchDatabaseServers = async (): Promise<DatabaseServer[]> =>
+  (await apiFetch<{ data: DatabaseServer[] }>('/cluster/database')).data

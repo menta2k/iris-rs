@@ -22,6 +22,7 @@
 pub const CONFIG_PROPAGATION_TARGET: &str = "iris::config_propagation";
 
 pub mod apply_guard;
+pub mod database;
 pub mod deployment;
 pub mod reconcile;
 pub mod registry;

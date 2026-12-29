@@ -7,6 +7,9 @@ server:
 data:
   database:
     dsn: "postgres://iris:iris@localhost:5432/iris?sslmode=disable"
+    # The primary and its standby: Iris uses the one that is the primary. See
+    # docs/standby-database.md. They replace the host in `dsn`.
+    # hosts: ["10.0.0.11:5432", "10.0.0.12:5432"]
     max_conns: 10
     min_conns: 2
     conn_max_lifetime: 1h

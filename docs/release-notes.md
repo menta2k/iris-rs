@@ -1,5 +1,18 @@
 # Release notes
 
+## Next version: a standby copy of the database
+
+- **A second node can keep a copy of the database, and one command makes it the primary**, without
+  another service. New: `iris database prepare`, `standby`, `status`, `promote`, `rejoin` and
+  `switchover`. See [A standby copy of the database](standby-database.md).
+- **Iris finds the primary by itself** if `IRIS_DATABASE_HOSTS` names both servers. An old primary
+  that comes back is ignored, also by a node that was off during the switch.
+- The dashboard and Self Test warn if the standby is missing or behind.
+- [From one node to a standby database](upgrade-single-node.md) leads through the upgrade of an
+  installation with one node.
+- Nothing changes with one server. Update all nodes before you set `IRIS_DATABASE_HOSTS`.
+- API: `/cluster/database`.
+
 ## v0.12.1
 
 - `/api/v1/cluster/leader-health` answers `YES` on the leader and `NO` on every other node, as
