@@ -39,6 +39,7 @@ pub mod simulation;
 pub mod snapshot;
 pub mod suppression_import;
 pub mod suppression_list;
+pub mod valkey_state;
 pub mod warmup;
 pub mod worker_status;
 

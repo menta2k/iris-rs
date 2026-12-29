@@ -11,6 +11,7 @@ pub mod kick;
 pub mod scan;
 pub mod streams;
 pub mod throttle;
+pub mod topology;
 pub mod warmup;
 
 use std::time::Duration;

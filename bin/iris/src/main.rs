@@ -387,6 +387,7 @@ async fn main() -> anyhow::Result<()> {
         ip_health: ip_health.clone(),
         ip_checks: ip_checks.clone(),
         database,
+        valkey: workers::spawn_valkey(&cfg, &supervisor, leadership.clone()),
         node_services: Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone())),
         api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
         proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),

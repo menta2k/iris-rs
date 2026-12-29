@@ -78,6 +78,8 @@ mod simulator;
 mod suppressions;
 #[path = "contract/users.rs"]
 mod users;
+#[path = "contract/valkey.rs"]
+mod valkey;
 #[path = "contract/warmup.rs"]
 mod warmup;
 #[path = "contract/workers.rs"]

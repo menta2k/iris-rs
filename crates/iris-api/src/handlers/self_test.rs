@@ -104,6 +104,10 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     let database = super::database::checks(svc);
     targets.extend(database.into_iter().map(CheckTarget::Known));
 
+    // Whether Valkey would survive the loss of a node (spec 034).
+    let valkey = super::valkey::checks(svc);
+    targets.extend(valkey.into_iter().map(CheckTarget::Known));
+
     let report = iris_selftest::run(
         targets,
         SelfTestOptions::default(),

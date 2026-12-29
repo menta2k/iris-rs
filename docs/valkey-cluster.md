@@ -136,12 +136,13 @@ If it lists only this command: `systemctl disable --now valkey-server`
 
 ## After a node was away
 
-Valkey goes on by itself after about 10 seconds. But then one node has two of the three main instances, and if exactly that one is lost next, Valkey stops. So when the lost node is back, run **there**, as root:
+Valkey goes on by itself after about 10 seconds. But then one node has two of the three main instances, and if exactly that one is lost next, Valkey stops. So once the lost node is back and every member has answered for a minute, Iris gives it a main instance again. Nothing is lost by this.
+
+**Operations → Cluster Health** shows each member, and *works* next to **Cluster** when everything is in order. Self Test checks the same.
+
+v0.14.0 and older versions do not do this. There, run on the returned node, as root:
 
 ```sh
 export REDISCLI_AUTH=$(sed -n 's/^IRIS_REDIS_PASSWORD=//p' /etc/iris/iris.env | tr -d "\"'")
 valkey-cli -p 7379 cluster failover
-sleep 4; valkey-cli -p 7379 cluster nodes | awk '{print $2, $3}'
 ```
-
-Each `:7379` should be `master` and each `:7380` `slave`. *You should send CLUSTER FAILOVER to a replica* means that it is so already.

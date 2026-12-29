@@ -2,8 +2,10 @@
 import { ask } from '../../services/feedback'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
+import DatabaseServers from '../../components/DatabaseServers.vue'
 import DeploymentPanel from '../../components/DeploymentPanel.vue'
 import ProxyRoutes from '../../components/ProxyRoutes.vue'
+import ValkeyCluster from '../../components/ValkeyCluster.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import { setMaintenance, type Maintenance } from '../../services/cluster'
 import { useAuthStore } from '../../stores/auth'
@@ -152,7 +154,10 @@ async function changeMaintenance(nodeId: string, enabled: boolean, last = false)
   }
 }
 
+/** The database servers and Valkey are loaded again when it changes. */
+const version = ref(0)
 const timer = setInterval(() => {
+  version.value += 1
   if (status.value?.config_nodes?.some((n) => n.maintenance)) void load()
 }, REFRESH_MS)
 onBeforeUnmount(() => clearInterval(timer))
@@ -178,7 +183,7 @@ onMounted(load)
   <section>
     <PageHeader
       title="Cluster Health"
-      description="Leadership, quorum and the event-sync backlog across the cluster. In single-node mode this node is its own permanent leader."
+      description="Leadership, quorum, the database servers, Valkey and the event-sync backlog across the cluster. In single-node mode this node is its own permanent leader."
     />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
@@ -371,6 +376,9 @@ onMounted(load)
         </div>
         <ProxyRoutes v-if="hasOthers" :endpoints="endpoints" />
       </template>
+
+      <DatabaseServers :version="version" />
+      <ValkeyCluster :version="version" />
 
       <h3 class="section">Event buffer</h3>
       <div v-if="buffer" class="grid">

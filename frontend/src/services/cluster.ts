@@ -114,3 +114,22 @@ export interface DatabaseServers {
 }
 
 export const fetchDatabaseServers = (): Promise<DatabaseServers> => apiFetch<DatabaseServers>('/cluster/database')
+
+/** A member of the Valkey cluster (spec 034). */
+export interface ValkeyMember {
+  address: string
+  role: 'main' | 'copy'
+  copy_of: string | null
+  level: DatabaseServer['level']
+  detail: string
+  advice: string
+}
+
+export interface ValkeyMembers {
+  /** Empty with a single Valkey. */
+  data: ValkeyMember[]
+  /** The cluster as a whole. */
+  state: Pick<ValkeyMember, 'level' | 'detail' | 'advice'> | null
+}
+
+export const fetchValkeyMembers = (): Promise<ValkeyMembers> => apiFetch<ValkeyMembers>('/cluster/valkey')

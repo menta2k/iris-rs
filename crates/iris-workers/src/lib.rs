@@ -30,6 +30,7 @@ pub mod status;
 pub mod stream_loop;
 pub mod supervisor;
 pub mod suppression_sync;
+pub mod valkey;
 pub mod warmup;
 
 pub use alerts::{AlertSenderJob, AlertsJob};
@@ -67,4 +68,5 @@ pub use supervisor::{
     WorkerSnapshot, WorkerState,
 };
 pub use suppression_sync::SuppressionSyncWorker;
+pub use valkey::{ValkeyCluster, ValkeyJob};
 pub use warmup::{applied_warmups, limit_parts, signals as warmup_signals, WarmupJob};
