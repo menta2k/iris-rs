@@ -2,7 +2,7 @@
 //! (specs 032 and 033). All repositories keep the one pool that this makes.
 
 use std::str::FromStr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use iris_cluster::database::{confirmed, DatabasePeers, Known, PeerAnswer, Timelines};
@@ -19,9 +19,9 @@ const EVERY: Duration = Duration::from_secs(3);
 /// How long a request waits for a connection. Without a primary there is none.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_WAITING_EVERY: u32 = 10;
-/// With the automatic switch, a node without the others stops using the database after this,
-/// which is before they switch.
-const ALONE_FOR: Duration = Duration::from_secs(10);
+/// With the automatic switch, a node stops using the database this long after it last asked more
+/// than half of the nodes successfully. The others switch later than that, see `LOST_FOR`.
+const USES_FOR: Duration = Duration::from_secs(14);
 
 /// The timeline is the first part of the name of a WAL file. A standby gives none.
 /// With `pg_catalog`, so that no function of a user can stand in for these.
@@ -72,7 +72,7 @@ pub async fn probe(options: &PgConnectOptions) -> Option<Server> {
 async fn marked(options: &PgConnectOptions) -> Option<i32> {
     let answer = async {
         let mut conn = options.connect().await?;
-        let sql = "SELECT timeline FROM public.database_primary";
+        let sql = "SELECT timeline FROM iris_switch.primary_server";
         sqlx::query_scalar(sql).fetch_one(&mut conn).await
     };
     let answer: Result<i32, sqlx::Error> =
@@ -190,17 +190,30 @@ struct Accepted {
 }
 
 #[derive(Debug)]
-struct Gate(Mutex<(Option<Accepted>, Instant)>);
+struct Gate {
+    accepted: Mutex<(Option<Accepted>, Instant)>,
+    /// Checked at each use, because one look at the servers can take longer than allowed.
+    until: Mutex<Option<Instant>>,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self {
+            accepted: Mutex::new((None, Instant::now())),
+            until: Mutex::new(None),
+        }
+    }
+}
 
 impl Gate {
     fn now(&self) -> (Option<Accepted>, Instant) {
-        let gate = self.0.lock();
+        let gate = self.accepted.lock();
         gate.map_or_else(|e| e.into_inner().clone(), |g| g.clone())
     }
 
     /// Whether it changed. Then connections from before are not used again.
     fn set(&self, next: Option<Accepted>) -> bool {
-        let mut gate = match self.0.lock() {
+        let mut gate = match self.accepted.lock() {
             Ok(g) => g,
             Err(e) => e.into_inner(),
         };
@@ -211,10 +224,19 @@ impl Gate {
         true
     }
 
+    fn use_until(&self, end: Option<Instant>) {
+        *self.until.lock().unwrap_or_else(PoisonError::into_inner) = end;
+    }
+
+    fn is_over(&self) -> bool {
+        let end = *self.until.lock().unwrap_or_else(PoisonError::into_inner);
+        end.is_some_and(|end| Instant::now() > end)
+    }
+
     async fn check(&self, conn: &mut PgConnection) -> Result<(), sqlx::Error> {
         let refused = |why: &str| Err(sqlx::Error::Configuration(why.into()));
         let before = self.now();
-        let Some(accepted) = &before.0 else {
+        let Some(accepted) = before.0.as_ref().filter(|_| !self.is_over()) else {
             return refused("no database server is confirmed as the primary");
         };
         let server = ask(conn).await?;
@@ -273,11 +295,10 @@ pub struct Follower {
     peers: Option<Arc<dyn DatabasePeers>>,
     /// With the automatic switch (spec 033).
     decisions: Option<Arc<dyn DatabaseDecisions>>,
-    /// Since when fewer than half of the nodes confirm the primary.
-    alone: Option<Instant>,
     pool: PgPool,
     gate: Arc<Gate>,
-    lag: Lag,
+    /// Of each server.
+    lag: Vec<Lag>,
     /// The database that was seen last.
     system: Option<String>,
     state: watch::Sender<DatabaseState>,
@@ -299,7 +320,7 @@ impl Follower {
         peers: Option<Arc<dyn DatabasePeers>>,
         limits: Limits,
     ) -> Self {
-        let gate = Arc::new(Gate(Mutex::new((None, Instant::now()))));
+        let gate = Arc::new(Gate::default());
         let (at_connect, at_use) = (gate.clone(), gate.clone());
         let pool = PgPoolOptions::new()
             .max_connections(limits.max)
@@ -312,19 +333,18 @@ impl Follower {
             })
             .before_acquire(move |_, about| {
                 let (accepted, since) = at_use.now();
-                let usable = accepted.is_some() && about.age < since.elapsed();
+                let usable = accepted.is_some() && !at_use.is_over() && about.age < since.elapsed();
                 Box::pin(async move { Ok(usable) })
             })
             .connect_lazy_with(hosts[0].options.clone());
         Self {
+            lag: hosts.iter().map(|_| Lag::default()).collect(),
             hosts,
             timelines,
             peers,
             decisions: None,
-            alone: None,
             pool,
             gate,
-            lag: Lag::default(),
             system: None,
             state: watch::Sender::new(DatabaseState::default()),
         }
@@ -407,14 +427,15 @@ impl Follower {
     }
 
     /// The rules of the automatic switch for a primary that this node would use.
-    async fn may_use(&mut self, next: &Accepted, sure: bool) -> Result<(), String> {
+    async fn may_use(&mut self, next: &Accepted, sure: bool, asked: Instant) -> Result<(), String> {
         let now = self.decided()?;
         if !now.auto {
+            self.gate.use_until(None);
             return Ok(());
         }
         if sure {
-            self.alone = None;
-        } else if self.alone.get_or_insert_with(Instant::now).elapsed() > ALONE_FOR {
+            self.gate.use_until(Some(asked + USES_FOR));
+        } else if self.gate.is_over() {
             self.gate.set(None);
             return Err("fewer than half of the Iris nodes answer".into());
         }
@@ -448,6 +469,7 @@ impl Follower {
             ours(found, used, &self.timelines).inspect_err(|_| self.timelines.set_seen(None))?;
         self.system = Some(system.clone());
         let highest = found.iter().flatten().filter_map(|s| s.timeline).max();
+        let asked = Instant::now();
         let (known, answers) = match self.agree(&system, highest.unwrap_or(0)).await {
             Ok(agreed) => agreed,
             Err(problem) => {
@@ -490,7 +512,9 @@ impl Follower {
             timeline: known.timeline,
         };
         if !known.decided {
-            self.may_use(&next, sure).await?;
+            self.may_use(&next, sure, asked).await?;
+        } else {
+            self.gate.use_until(None);
         }
         if current.as_ref() == Some(&next) {
             return Ok(());
@@ -504,7 +528,7 @@ impl Follower {
         }
         self.pool.set_connect_options(self.hosts[i].options.clone());
         self.gate.set(Some(next));
-        self.lag = Lag::default();
+        self.lag = self.hosts.iter().map(|_| Lag::default()).collect();
         tracing::info!(
             "database: using {}, timeline {}",
             self.hosts[i].address,
@@ -547,7 +571,7 @@ impl Follower {
                     (Some(t), None) if Some(t) != highest => ServerRole::Outdated,
                     (Some(_), None) => ServerRole::Unconfirmed,
                     (None, _) => {
-                        behind = primary.map(|p| lag.update(p, s.position, Instant::now()));
+                        behind = primary.map(|p| lag[i].update(p, s.position, Instant::now()));
                         ServerRole::Standby
                     }
                 },
@@ -632,7 +656,8 @@ mod tests {
             system: server.system.clone(),
             timeline: server.timeline.unwrap(),
         };
-        let gate = Gate(Mutex::new((Some(accepted(0)), Instant::now())));
+        let gate = Gate::default();
+        gate.set(Some(accepted(0)));
         gate.check(&mut conn).await.unwrap();
         // The check has started and waits for the server; then the primary changes.
         let mut check = Box::pin(gate.check(&mut conn));
@@ -666,5 +691,34 @@ mod tests {
         assert_eq!(lag.update(400, 210, at(9)), (6, 190));
         assert_eq!(lag.update(500, 210, at(66)), (63, 290), "it stands still");
         assert_eq!(lag.update(500, 500, at(69)), (0, 0));
+    }
+
+    #[test]
+    fn a_node_alone_stops_in_time() {
+        let gate = Gate::default();
+        assert!(!gate.is_over(), "without the automatic switch");
+        gate.use_until(Some(Instant::now() + USES_FOR));
+        assert!(!gate.is_over());
+        gate.use_until(Instant::now().checked_sub(Duration::from_millis(1)));
+        assert!(gate.is_over());
+        gate.use_until(None);
+        assert!(!gate.is_over());
+        assert!(USES_FOR < iris_cluster::switch::LOST_FOR);
+    }
+
+    #[test]
+    fn a_standby_that_stands_still_does_not_hide_behind_the_other() {
+        let start = Instant::now();
+        let mut lags = [Lag::default(), Lag::default()];
+        let mut last = [(0, 0); 2];
+        for i in 0..100_i64 {
+            let now = start + Duration::from_secs(i.unsigned_abs());
+            last = [
+                lags[0].update(i * 10, i * 10, now),
+                lags[1].update(i * 10, 5, now),
+            ];
+        }
+        assert_eq!(last[0], (0, 0));
+        assert!(last[1].0 > 60, "{last:?}");
     }
 }

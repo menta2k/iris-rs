@@ -12,7 +12,6 @@
 //! [`Leadership`].
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use openraft::{BasicNode, Config, Raft};
@@ -21,7 +20,7 @@ use iris_config::ClusterConfig;
 use iris_core::DomainError;
 
 use super::database::NodePeers;
-use super::decisions::{stand_back, Ask, Desk, Told};
+use super::decisions::{stand_back, Ask, Asked, Desk, Told};
 use super::rpc::{router, Guard, NetworkFactory, RaftRpcServer};
 use super::store::RedbStore;
 use super::transport::Signer;
@@ -55,7 +54,7 @@ pub struct RaftNode {
     /// For the other nodes, with this one left out.
     peers: Arc<NodePeers>,
     /// Whether somebody has asked for a planned switch.
-    asked: Arc<AtomicBool>,
+    asked: Asked,
 }
 
 impl std::fmt::Debug for RaftNode {
@@ -141,7 +140,12 @@ impl RaftNode {
         .validate()
         .map_err(|e| DomainError::validation(format!("invalid raft config: {e}")))?;
 
-        let network = NetworkFactory::new(signer.clone());
+        let network = {
+            let store = store.clone();
+            // With decisions in the log, all nodes have a version that signs its answers.
+            let signed = move || store.decisions().map_or(true, |d| d.entry > 0);
+            NetworkFactory::new(signer.clone(), Arc::new(signed))
+        };
 
         let raft = Raft::new(
             this_id,
@@ -188,7 +192,7 @@ impl RaftNode {
             store,
             timelines,
             peers: Arc::new(NodePeers::new(cfg)?),
-            asked: Arc::default(),
+            asked: Asked::default(),
         })
     }
 
@@ -330,7 +334,7 @@ impl DatabaseDecisions for RaftNode {
     }
 
     fn asked(&self) -> bool {
-        self.asked.swap(false, Ordering::AcqRel)
+        self.asked.take()
     }
 }
 

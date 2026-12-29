@@ -11,6 +11,7 @@ use crate::host::{systemctl, unit_property};
 
 const RUNUSER: &str = "/usr/sbin/runuser";
 const LIST: &str = "/usr/bin/pg_lsclusters";
+const START: &str = "start.conf";
 const PSQL: &str = "/usr/bin/psql";
 pub use iris_db::switch::PASSFILE;
 
@@ -107,6 +108,9 @@ impl Local {
 
     /// Whether somebody has stopped it. `false` if it runs, or ended by itself.
     pub fn was_stopped(&self) -> bool {
+        if run("/usr/bin/test", &["-e", &self.stopped()], "").is_ok() {
+            return false;
+        }
         !matches!(
             unit_property(&self.unit(), "ActiveState").as_str(),
             "active" | "failed"
@@ -118,11 +122,30 @@ impl Local {
     }
 
     pub fn start(&self) -> Result<(), String> {
-        systemctl(&["start", &self.unit()])
+        systemctl(&["start", &self.unit()])?;
+        self.remove(&self.stopped())
     }
 
     pub fn stop(&self) -> Result<(), String> {
+        self.write(&self.stopped(), "")?;
         systemctl(&["stop", &self.unit()])
+    }
+
+    /// There while a command of Iris has stopped PostgreSQL, so that the next one can go on if
+    /// this one is killed.
+    fn stopped(&self) -> String {
+        format!("{}.iris-stopped", self.data)
+    }
+
+    /// Goes on where an earlier command was killed between two folders: the new copy was
+    /// complete then.
+    pub fn end_swap(&self, new: &str) -> Result<(), String> {
+        let there = |path: &str| run("/usr/bin/test", &["-e", path], "").is_ok();
+        if there(&self.data) || !there(new) {
+            return Ok(());
+        }
+        self.rename(new, &self.data)?;
+        self.unmix()
     }
 
     pub fn restart(&self) -> Result<(), String> {
@@ -217,20 +240,34 @@ impl Local {
             from.1,
             super::files::ROLE
         );
-        self.write(&self.mixed(), "")?;
+        // Not even after a restart of the machine may such data start.
+        let start = self.config(START);
+        let before = self.read(&start).unwrap_or_else(|_| "auto\n".into());
+        self.write(&self.mixed(), &before)?;
+        self.write(&start, "disabled\n")?;
         let config = self.config("postgresql.conf");
         let done = as_postgres(&self.program("pg_rewind"))
             .args(["-D", &self.data, "--config-file", &config])
             .args(["--source-server", &source])
             .env("PGPASSFILE", self.config(PASSFILE))
+            // Since version 16: no server gets the password itself.
+            .env("PGREQUIREAUTH", "scram-sha-256")
             .stdin(Stdio::null())
             .process_group(0)
             .status()
             .map_err(|e| format!("pg_rewind could not be started: {e}"))?;
         if done.success() {
-            return self.remove(&self.mixed());
+            return self.unmix();
         }
         Err("the differences could not be fetched: see the message above".into())
+    }
+
+    /// The data is complete, and may start again.
+    pub fn unmix(&self) -> Result<(), String> {
+        if self.is_mixed() {
+            self.write(&self.config(START), &self.read(&self.mixed())?)?;
+        }
+        self.remove(&self.mixed())
     }
 
     /// Whether the data can be moved to another folder and removed later.
@@ -261,6 +298,8 @@ impl Local {
             .args(["-D", to, "-X", "stream", "-c", "fast"])
             .args(["-C", "-S", slot])
             .env("PGPASSFILE", self.config(PASSFILE))
+            // Since version 16: no server gets the password itself.
+            .env("PGREQUIREAUTH", "scram-sha-256")
             .stdin(Stdio::null())
             .status()
             .map_err(|e| format!("pg_basebackup could not be started: {e}"))?;

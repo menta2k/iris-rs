@@ -245,7 +245,8 @@ impl Context {
         let options = options
             .username(ROLE)
             .password(&self.password)
-            .database("postgres");
+            .database("postgres")
+            .options([("search_path", "pg_catalog")]);
         let failed = |e: String| {
             format!(
                 "{ROLE} cannot connect to {}: {e}",

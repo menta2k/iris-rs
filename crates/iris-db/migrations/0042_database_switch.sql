@@ -1,13 +1,5 @@
 -- The automatic switch of the database (spec 033).
 
--- The timeline of the last primary whose data a server has. A new primary writes it, and Iris
--- uses the server only once a standby has it too.
-CREATE TABLE database_primary (
-    one      boolean PRIMARY KEY DEFAULT true CHECK (one),
-    timeline integer NOT NULL
-);
-INSERT INTO database_primary (timeline) VALUES (0);
-
 CREATE TABLE database_switches (
     number      bigint PRIMARY KEY,
     server      text NOT NULL,

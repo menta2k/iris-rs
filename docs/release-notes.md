@@ -3,7 +3,7 @@
 ## Next version: the database switches by itself
 
 - **With PostgreSQL on all three nodes, Iris moves the database by itself if the primary is lost**,
-  usually within 20 to 35 seconds, and repairs the old server when it comes back. Nothing that Iris
+  usually within 25 to 50 seconds, and repairs the old server when it comes back. Nothing that Iris
   has confirmed is lost. It is off until `sudo iris database auto on`. See
   [The automatic switch](standby-database.md#the-automatic-switch-with-three-servers).
 - The leader role of Iris moves to the node with the primary.
@@ -13,7 +13,8 @@
 - Nothing changes with one or two database servers.
 - **Once the automatic switch was on, an older version cannot start on these nodes.**
 - API: `/cluster/database` also gives `auto`.
-- Migration 0042 adds three small tables.
+- The nodes of a cluster also sign their answers in the election of the leader now.
+- Migration 0042 adds two small tables.
 
 ## v0.13.0: a standby copy of the database
 

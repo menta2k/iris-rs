@@ -97,7 +97,7 @@ fn judge_auto(auto: &AutoSwitch, servers: &[DatabaseServer]) -> (Level, String, 
             "To let Iris do it, run `sudo iris database auto on`.",
         );
     }
-    let follows = |s: &&DatabaseServer| s.role == ServerRole::Standby && s.behind_secs.is_some();
+    let follows = |s: &&DatabaseServer| s.role == ServerRole::Standby && judge(s).0 == Level::Ok;
     match servers.iter().filter(follows).count() {
         0 => (
             Level::Failed,

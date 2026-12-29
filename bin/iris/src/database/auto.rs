@@ -11,6 +11,8 @@ use sqlx::ConnectOptions;
 use super::context::{Context, View};
 
 const OLDEST_VERSION: i32 = 150_000;
+/// `pg_promote` takes a second or two.
+const SETTLES_WITHIN: Duration = Duration::from_secs(10);
 const SWITCHES_WITHIN: Duration = Duration::from_secs(90);
 
 /// Whether each node with a database server can switch and repair.
@@ -121,14 +123,51 @@ pub async fn on(c: &Context) -> Result<bool, String> {
         println!("✓ the automatic switch is on");
         return Ok(true);
     }
-    // It may be on all the same if only the answer was lost.
-    if c.decisions().await.is_some_and(|d| !d.auto) {
+    // It may be on all the same if only the answer was lost. After this nothing can come late.
+    let sure = c.cluster.ask_leader(&Ask::Add(Change::Check)).await;
+    if sure.is_ok_and(|d| !d.auto) {
         problems.extend(synchronous(c, false).await);
     }
     Err(problems.join("\n  "))
 }
 
+/// No write waits any more, and standbys that were cut off for a switch follow again.
+async fn leave(c: &Context) -> Vec<String> {
+    let primary = match c.view().await.and_then(|v| v.primary()) {
+        Ok(primary) => primary,
+        Err(problem) => return vec![problem],
+    };
+    let mut problems = vec![];
+    for i in 0..c.servers.len() {
+        let done = async {
+            let look = c.all.look(i).await?;
+            if look.server.timeline.is_some() && i != primary {
+                // An outdated primary would tell its clients that waiting writes are safe.
+                return Ok(());
+            }
+            c.all.set_synchronous(i, false).await?;
+            if i != primary && look.conninfo.is_empty() {
+                let yes = std::future::ready(Ok(()));
+                c.all.follow(i, &look, primary, yes).await?;
+            }
+            Ok(())
+        };
+        problems.extend(done.await.err());
+    }
+    problems
+}
+
 pub async fn off(c: &Context) -> Result<bool, String> {
+    if !c.three() {
+        return Err("the automatic switch is only for three database servers".into());
+    }
+    let now = c.decisions().await;
+    if now.as_ref().is_some_and(|d| d.entry == 0) {
+        // Older nodes could not read an entry about it.
+        println!("Nothing to do: the automatic switch was never on");
+        return Ok(true);
+    }
+    let moving = now.is_some_and(|d| d.pending().is_some());
     if !c.agreed(&[
         "leave the primary where it is; when it is lost, use `iris database promote`".into(),
         "let no write wait for a standby any more".into(),
@@ -148,7 +187,12 @@ pub async fn off(c: &Context) -> Result<bool, String> {
         )
     })?;
     println!("✓ the automatic switch is off");
-    let problems = synchronous(c, false).await;
+    if moving {
+        // The leader may just have told a standby to become the primary.
+        println!("… a switch was under way: waiting until nothing changes any more");
+        tokio::time::sleep(SETTLES_WITHIN).await;
+    }
+    let problems = leave(c).await;
     for problem in &problems {
         println!("! {problem}");
     }

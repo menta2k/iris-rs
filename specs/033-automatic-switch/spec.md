@@ -39,17 +39,19 @@ The database does not follow every change of the leader: a restart of Iris also 
 - **FR-001** Three servers at most, one per Iris node. With two servers only the manual switch.
 - **FR-002** With the automatic switch on, a write is confirmed only when one standby has stored it.
 - **FR-003** Only the leader switches, and only with a majority. The decision is an entry in the election log with a number that rises by one, before anything is promoted. A new leader finishes a decision that it finds; it never makes another one for the same number.
-- **FR-004** Order of a switch: disconnect **both** standbys from the old primary; wait until both have applied what they have; compare; decide; promote; let the other one follow. If one of the two does not answer, nothing is switched.
-- **FR-005** Standbys are compared first by the timeline of their data, then by position. The timeline is a row that each new primary writes, and that a standby has confirmed, before Iris uses the server.
+- **FR-004** Order of a switch: disconnect **both** standbys from the old primary; wait until both have applied everything that they have **stored**, because a stored write may be confirmed; compare; decide; promote; let the other one follow. If one of the two does not answer, nothing is switched.
+- **FR-005** Standbys are compared first by the timeline of their data, then by position. The timeline is a row that each new primary writes, and that a standby has confirmed, before Iris uses the server. It is in a schema that the login of Iris cannot change.
 - **FR-006** An outdated primary is not used, as in spec 032, and is repaired only once the new primary works.
 - **FR-007** After a planned or automatic switch the leader role moves to the node of the primary, if that node is healthy. This never triggers a switch.
-- **FR-008** The repair runs as root through a systemd socket with a fixed task and without arguments. The new primary is read from the decision that the node has stored, not from the caller.
+- **FR-008** The repair runs as root through a systemd socket with a fixed task and without arguments. The new primary is read from the decision that the node has stored, not from the caller. It reads a copy of the configuration that only root can change.
 - **FR-009** A cluster whose nodes do not all have this version cannot turn it on, because an older node cannot read the new entries of the log.
 - **FR-010** The generated KumoMTA policy does not change.
 
 - **FR-011** While a decided switch is not complete, no node uses any server.
-- **FR-012** With the automatic switch on, a node that has had no majority for some seconds stops using the database, also its own.
-- **FR-013** Before the leader changes a server, it writes an entry into the log, so that no earlier decision can still be stored later.
+- **FR-012** With the automatic switch on, a node that last had a majority 14 seconds ago stops using the database, also its own. This is checked at each use of a connection.
+- **FR-013** Before the leader changes a server, it writes an entry into the log, so that no earlier decision can still be stored later. It does this after it has connected to the standby, and the next leader first ends all such sessions. So a leader that was frozen cannot change a standby later.
+- **FR-014** The decision names the timeline of the primary before. A server is promoted only while it is detached and has the data of that timeline. If somebody has promoted another server meanwhile, the automatic switch goes off instead.
+- **FR-015** A repair that was interrupted at any step is continued. Data that is a mix of two servers cannot be started.
 
 ## Prototype
 

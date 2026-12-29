@@ -24,6 +24,9 @@ pub struct Decisions {
     pub number: u64,
     /// The address of the server that became the primary with `number`.
     pub server: String,
+    /// The timeline of the primary before that. Only a server with its data may be promoted.
+    #[serde(default)]
+    pub base: i32,
     /// The last switch that is complete.
     pub done: u64,
     /// Rises with each change, so that of two states the newer one is known.
@@ -57,12 +60,17 @@ impl Decisions {
                 self.auto = *on;
                 true
             }
-            Change::Promote { number, server } => {
+            Change::Promote {
+                number,
+                server,
+                base,
+            } => {
                 if !self.auto || self.pending().is_some() || *number != self.number + 1 {
                     return false;
                 }
                 self.number = *number;
                 self.server.clone_from(server);
+                self.base = *base;
                 true
             }
             Change::Off => {
@@ -89,6 +97,7 @@ pub enum Change {
     Promote {
         number: u64,
         server: String,
+        base: i32,
     },
     Done(u64),
     /// Off, also in the middle of a switch: a person decides from now on.
@@ -187,6 +196,7 @@ mod tests {
         Change::Promote {
             number,
             server: server.into(),
+            base: 1,
         }
     }
 

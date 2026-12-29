@@ -142,7 +142,17 @@ pub async fn command() -> Option<i32> {
     }
     let action = options.action;
     let done = async {
-        let context = Context::load(&host, options).await?;
+        let context = Context::load(&host, options).await;
+        let context = context.map_err(|problem| {
+            if action != Action::Repair {
+                return problem;
+            }
+            // Iris gets the answer, and could learn from it what only root can read.
+            eprintln!("✗ {problem}");
+            "the configuration in /etc/iris-database cannot be used: see the journal of \
+             iris-database-repair"
+                .into()
+        })?;
         match action {
             Action::Status => switch::status(&context).await,
             Action::Prepare => setup::prepare(&context).await,

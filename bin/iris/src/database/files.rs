@@ -83,6 +83,16 @@ fn network(ip: &IpAddr) -> String {
 /// `pg_hba.conf` with the lines of Iris at the top, where the first match counts.
 /// `servers`: the database servers; `nodes`: all nodes of Iris. With three servers each node
 /// may have to switch them.
+/// `(user, database)`: they get into files, and into commands of `psql`.
+pub fn check_names(login: (&str, &str)) -> Result<(), String> {
+    // PostgreSQL gives some characters a meaning also between quotes.
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    if [login.0, login.1].iter().all(|n| n.chars().all(plain)) {
+        return Ok(());
+    }
+    Err("the name of the database or its user has a character that is not allowed".into())
+}
+
 pub fn access(
     text: &str,
     login: (&str, &str),
@@ -90,13 +100,7 @@ pub fn access(
     nodes: &[IpAddr],
 ) -> Result<String, String> {
     let (user, database) = login;
-    // PostgreSQL gives some characters a meaning also between quotes.
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-    if [user, database].iter().any(|n| !n.chars().all(plain)) {
-        return Err(
-            "the name of the database or its user has a character that is not allowed".into(),
-        );
-    }
+    check_names(login)?;
     let mut lines = vec![START.to_string()];
     for ip in servers.iter().map(network) {
         lines.push(format!("host replication {ROLE} {ip} scram-sha-256"));

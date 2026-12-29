@@ -9,12 +9,10 @@ use iris_cluster::state::Leadership;
 use iris_cluster::switch::{choose, lost, Change, DatabaseDecisions, Decisions, Watch};
 use sqlx::PgPool;
 
-use super::{Look, Servers};
+use super::{note, Look, Servers};
 use crate::follow::{self, ours, Choice, Server};
 
 const EVERY: Duration = Duration::from_secs(1);
-/// A new leader changes no server earlier than this after the old one was last sure to lead.
-const SURE_FOR: Duration = Duration::from_secs(3);
 /// So that the leader role does not move while the servers still change.
 const STABLE_FOR: Duration = Duration::from_secs(60);
 const HAND_OVER_EVERY: Duration = Duration::from_secs(600);
@@ -53,9 +51,8 @@ impl std::fmt::Debug for Leader {
     }
 }
 
-/// The time in which this node is certain to be the only leader.
+/// This node was the only leader at one moment in this term.
 struct Sure {
-    since: Instant,
     term: u64,
 }
 
@@ -93,6 +90,7 @@ impl Leader {
     async fn step(&mut self) -> Result<(), String> {
         let now = self.parts.decisions.now().map_err(|e| e.message)?;
         if !now.auto {
+            self.parts.decisions.asked();
             self.watch = Watch::default();
             return Ok(());
         }
@@ -126,8 +124,8 @@ impl Leader {
             Choice::Use(i) if !gone => {
                 let node = self.parts.nodes[i].clone();
                 let answers = |n: &String| answers.iter().any(|(a, told)| a == n && told.is_some());
-                self.record(&now).await;
                 self.care(i, &looks).await?;
+                self.record(&now).await;
                 self.lead_from(i, node.filter(answers), &looks).await;
                 Ok(())
             }
@@ -147,10 +145,9 @@ impl Leader {
 
     /// Makes certain that this node leads, and that no earlier decision can still turn up.
     async fn sure(&self) -> Result<(Decisions, Sure), String> {
-        let since = Instant::now();
         let term = self.parts.leadership.state().term.get();
         let now = self.parts.decisions.sure().await.map_err(|e| e.message)?;
-        Ok((now, Sure { since, term }))
+        Ok((now, Sure { term }))
     }
 
     fn still(&self, sure: &Sure) -> Result<(), String> {
@@ -159,6 +156,31 @@ impl Leader {
             return Ok(());
         }
         Err("another node leads now".into())
+    }
+
+    /// For `Servers::follow` and `promote`. `number`: of the switch that is to be finished;
+    /// `None`: only if there is none.
+    async fn allowed(&self, number: Option<u64>) -> Result<(), String> {
+        let (now, sure) = self.sure().await?;
+        let same = match number {
+            Some(number) => now.pending().is_some() && now.number == number,
+            None => now.auto && now.pending().is_none(),
+        };
+        if same {
+            return self.still(&sure);
+        }
+        Err("another decision came first".into())
+    }
+
+    /// The highest timeline that any server or node knows.
+    async fn highest(&self, system: &str) -> Result<i32, String> {
+        let looks = self.parts.servers.look_at_all().await;
+        let ours = looks.iter().flatten().filter(|l| l.server.system == system);
+        let seen = ours.filter_map(|l| l.server.timeline).max();
+        let known = self.learn(system, seen.unwrap_or(0))?;
+        let answers = self.parts.peers.tell(system, known).await;
+        let told = answers.iter().flat_map(|(_, a)| a).map(|a| a.timeline);
+        self.learn(system, told.max().unwrap_or(0))
     }
 
     async fn add(&self, change: Change) -> Result<(), String> {
@@ -211,6 +233,7 @@ impl Leader {
         let promote = Change::Promote {
             number: now.number + 1,
             server: servers.0[best].address.clone(),
+            base: known,
         };
         self.add(promote).await?;
         self.watch = Watch::default();
@@ -232,9 +255,18 @@ impl Leader {
             servers.set_synchronous(new, true).await?;
         }
         if look.server.timeline.is_none() {
+            if self.highest(&look.server.system).await? > now.base {
+                self.add(Change::Off).await?;
+                tracing::error!(
+                    "the automatic switch is off: somebody has made another server the primary \
+                     while the database moved to {address}"
+                );
+                return Ok(());
+            }
             servers.detach(new).await?;
             tracing::warn!("the database moves: {address} becomes the primary");
-            servers.promote(new).await?;
+            let allowed = self.allowed(Some(now.number));
+            servers.promote(new, now.base, allowed).await?;
         }
         let server = servers.look(new).await?.server;
         let timeline = server.timeline;
@@ -243,7 +275,7 @@ impl Leader {
         for i in (0..servers.0.len()).filter(|i| *i != new) {
             // One that does not answer, or the old primary, comes back later.
             if let Ok(look) = servers.look(i).await {
-                self.connect(i, &look, new).await?;
+                self.connect(i, &look, new, Some(now.number)).await?;
             }
         }
         servers.mark(new, false).await?;
@@ -253,12 +285,19 @@ impl Leader {
     }
 
     /// Makes a standby follow `primary`, if it does not.
-    async fn connect(&self, i: usize, look: &Look, primary: usize) -> Result<(), String> {
+    async fn connect(
+        &self,
+        i: usize,
+        look: &Look,
+        primary: usize,
+        number: Option<u64>,
+    ) -> Result<(), String> {
         let servers = &self.parts.servers;
         if look.server.timeline.is_some() || look.conninfo == servers.conninfo(i, look, primary) {
             return Ok(());
         }
-        servers.follow(i, look, primary).await?;
+        let allowed = self.allowed(number);
+        servers.follow(i, look, primary, allowed).await?;
         let (standby, to) = (&servers.0[i].address, &servers.0[primary].address);
         tracing::info!("database: {standby} was told to follow {to}");
         Ok(())
@@ -289,31 +328,16 @@ impl Leader {
         if fine {
             return Ok(());
         }
-        let (now, sure) = self.sure().await?;
-        if !now.auto || now.pending().is_some() {
-            return Ok(());
-        }
-        // Another leader may begin a switch soon after this time, and must not be disturbed.
-        let in_time = || {
-            self.still(&sure)?;
-            if sure.since.elapsed() < SURE_FOR {
-                return Ok(());
-            }
-            Err("the servers answer slowly".to_string())
-        };
+        self.allowed(None).await?;
         if at.synchronous != servers.synchronous() {
-            in_time()?;
             servers.set_synchronous(primary, true).await?;
         }
         for (i, look) in standbys {
             if !look.slots.is_empty() {
-                in_time()?;
                 servers.drop_slots(i).await?;
             }
-            in_time()?;
             servers.keep_for(i, primary).await?;
-            in_time()?;
-            self.connect(i, look, primary).await?;
+            self.connect(i, look, primary, None).await?;
         }
         if Some(at.marked) != at.server.timeline {
             servers.mark(primary, false).await?;
@@ -354,8 +378,8 @@ impl Leader {
                    ON CONFLICT (number) DO NOTHING";
         let number = i64::try_from(now.number).unwrap_or(i64::MAX);
         let done = sqlx::query(sql).bind(number).bind(&now.server);
-        match done.execute(&self.parts.pool).await {
-            Ok(_) => self.recorded = now.number,
+        match note(&self.parts.pool, done).await {
+            Ok(()) => self.recorded = now.number,
             // Iris follows the switch some seconds later.
             Err(e) => tracing::debug!("the switch is not recorded yet: {e}"),
         }

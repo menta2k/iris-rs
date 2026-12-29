@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 
-use super::Servers;
+use super::{note, Servers};
 
 const EVERY: Duration = Duration::from_secs(5);
 /// A standby may be away for some time, and comes back without help.
@@ -70,24 +70,46 @@ async fn ask_root() -> Result<(), String> {
     }
 }
 
+enum Seen {
+    Unknown,
+    Well,
+    /// For how long it may stay so.
+    Wrong(Duration),
+}
+
 impl Repairer {
-    async fn wrong(&self) -> Option<Duration> {
+    async fn see(&self) -> Seen {
+        self.look().await.unwrap_or(Seen::Unknown)
+    }
+
+    async fn look(&self) -> Option<Seen> {
         let now = self.decisions.now().ok()?;
         if !now.auto {
-            return None;
+            return Some(Seen::Well);
         }
         let address = &self.servers.0[self.here].address;
         let role = {
             let state = self.state.borrow();
             state.servers.iter().find(|s| s.address == *address)?.role
         };
+        if matches!(role, ServerRole::Unconfirmed | ServerRole::Foreign) {
+            return None;
+        }
         let receives = if role == ServerRole::Standby {
             // One that does not say it is not wrong: it may have just started.
             self.servers.look(self.here).await.ok()?.receives
         } else {
             false
         };
-        patience(role, receives)
+        Some(patience(role, receives).map_or(Seen::Well, Seen::Wrong))
+    }
+
+    /// A problem that is over, also one of before a restart of Iris.
+    async fn clear(&self) -> bool {
+        let sql = "UPDATE database_repairs SET problem = '', tried_at = now() \
+                   WHERE server = $1 AND problem <> ''";
+        let done = sqlx::query(sql).bind(&self.servers.0[self.here].address);
+        note(&self.pool, done).await.is_ok()
     }
 
     async fn record(&self, problem: &str) {
@@ -98,7 +120,7 @@ impl Repairer {
             .bind(&self.servers.0[self.here].address)
             .bind(&self.node_id)
             .bind(problem);
-        if let Err(e) = done.execute(&self.pool).await {
+        if let Err(e) = note(&self.pool, done).await {
             tracing::warn!("the repair of the database server is not recorded: {e}");
         }
     }
@@ -107,14 +129,19 @@ impl Repairer {
     pub async fn run(self) {
         let mut since: Option<Instant> = None;
         let mut failures = 0;
+        let mut cleared = false;
         loop {
             tokio::time::sleep(EVERY).await;
-            let Some(patience) = self.wrong().await else {
-                if failures > 0 {
-                    self.record("").await;
+            let patience = match self.see().await {
+                Seen::Unknown => continue,
+                Seen::Well => {
+                    if !cleared {
+                        cleared = self.clear().await;
+                    }
+                    (since, failures) = (None, 0);
+                    continue;
                 }
-                (since, failures) = (None, 0);
-                continue;
+                Seen::Wrong(patience) => patience,
             };
             if since.get_or_insert_with(Instant::now).elapsed() < patience {
                 continue;
@@ -130,6 +157,7 @@ impl Repairer {
                 }
                 Err(problem) => {
                     tracing::error!("the repair of the database server failed: {problem}");
+                    cleared = false;
                     self.record(&problem).await;
                     tokio::time::sleep(PAUSES[failures.min(PAUSES.len() - 1)]).await;
                     failures += 1;

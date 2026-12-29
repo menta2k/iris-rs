@@ -117,6 +117,7 @@ async fn decisions_about_the_database_are_kept() {
     let promote = |number| Change::Promote {
         number,
         server: "10.0.0.2:5432".into(),
+        base: 1,
     };
     let node = RaftNode::start(&cfg).await.unwrap();
     node.initialize().await.unwrap();
@@ -215,6 +216,7 @@ async fn commands_reach_the_leader_through_any_node() {
     let promote = Ask::Add(Change::Promote {
         number: 1,
         server: "b".into(),
+        base: 1,
     });
     assert!(all.ask_leader(&promote).await.unwrap().pending().is_some());
     assert!(all.ask_leader(&promote).await.is_err(), "refused");

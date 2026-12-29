@@ -150,6 +150,7 @@ async fn no_server_is_used_while_the_database_moves() {
     let promote = Change::Promote {
         number: 1,
         server: "127.0.0.1:9".into(),
+        base: 1,
     };
     assert!(log.add(promote).await.unwrap());
     assert!(follower.step().await.is_some());
@@ -178,7 +179,9 @@ async fn a_server_without_the_role_tells_why() {
     for problem in [
         all.look(0).await.unwrap_err(),
         all.mark(0, true).await.unwrap_err(),
-        all.promote(0).await.unwrap_err(),
+        all.promote(0, 1, std::future::ready(Ok(())))
+            .await
+            .unwrap_err(),
     ] {
         assert!(problem.starts_with(&address), "{problem}");
         assert!(!problem.contains("no such password"), "{problem}");

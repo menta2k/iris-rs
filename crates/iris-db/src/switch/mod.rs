@@ -4,12 +4,13 @@
 mod leader;
 mod repair;
 
+use std::future::Future;
 use std::net::IpAddr;
 use std::time::Duration;
 
 use iris_cluster::switch::Has;
 use sqlx::postgres::{PgConnectOptions, PgConnection};
-use sqlx::{ConnectOptions, Connection};
+use sqlx::{ConnectOptions, Connection, PgPool};
 
 use crate::follow::{Host, Server, PROBE};
 
@@ -23,6 +24,7 @@ pub const PASSFILE: &str = "iris.pgpass";
 /// Keeps the WAL for the standby, if there is only one.
 pub const ONLY_SLOT: &str = "iris_standby";
 const PREFIX: &str = "iris_";
+const SESSION: &str = "iris-switch";
 
 const CONNECTS_WITHIN: Duration = Duration::from_secs(2);
 const STEP_WITHIN: Duration = Duration::from_secs(4);
@@ -95,7 +97,9 @@ impl One {
                 .username(ROLE)
                 .password(password)
                 .database(&database)
-                .application_name("iris-switch"),
+                .application_name(SESSION)
+                // Nothing that somebody else made in this database is called.
+                .options([("search_path", "pg_catalog")]),
             ip,
         }
     }
@@ -108,6 +112,9 @@ pub struct Look {
     pub server: Server,
     /// Whether a standby gets the changes of a primary now.
     pub receives: bool,
+    /// Whether a standby has applied everything that it has stored. What it has stored may be
+    /// confirmed, also if a query or a pause keeps it from being applied.
+    pub applied: bool,
     pub conninfo: String,
     pub synchronous: String,
     /// Which of the others get the changes of this one now.
@@ -126,13 +133,17 @@ fn look_sql() -> String {
     format!(
         "SELECT p.*, \
          EXISTS (SELECT FROM pg_catalog.pg_stat_wal_receiver WHERE status = 'streaming') AS receives, \
+         (pg_last_wal_replay_lsn() >= coalesce(pg_last_wal_receive_lsn(), '0/0') AND \
+             EXISTS (SELECT FROM pg_catalog.pg_stat_activity WHERE backend_type = 'startup' AND \
+             wait_event IN ('RecoveryRetrieveRetryInterval', 'RecoveryWalStream'))) IS TRUE \
+             AS applied, \
          current_setting('primary_conninfo') AS conninfo, \
          current_setting('synchronous_standby_names') AS synchronous, \
          ARRAY(SELECT application_name FROM pg_catalog.pg_stat_replication \
              WHERE state = 'streaming') AS sends_to, \
          ARRAY(SELECT slot_name::text FROM pg_catalog.pg_replication_slots \
              WHERE starts_with(slot_name, '{PREFIX}')) AS slots, \
-         coalesce((SELECT timeline FROM public.database_primary), 0) AS marked, \
+         coalesce((SELECT timeline FROM iris_switch.primary_server), 0) AS marked, \
          current_setting('server_version_num')::int AS version, \
          (current_setting('wal_log_hints')::bool OR current_setting('data_checksums')::bool) AS rewinds, \
          regexp_replace(current_setting('hba_file'), '[^/]*$', '{PASSFILE}') AS passfile \
@@ -154,6 +165,23 @@ async fn soon<T>(
         Ok(done) => done.map_err(|e| format!("{what}: {e}")),
         Err(_) => Err(format!("{what}: no answer")),
     }
+}
+
+/// A note for the dashboard and the alerts. It does not wait for a standby: the one who writes it
+/// may be the one who has to bring the standby back.
+async fn note(
+    pool: &PgPool,
+    query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+) -> Result<(), String> {
+    let write = async {
+        let mut tx = pool.begin().await?;
+        sqlx::query("SET LOCAL synchronous_commit = local")
+            .execute(&mut *tx)
+            .await?;
+        query.execute(&mut *tx).await?;
+        tx.commit().await
+    };
+    soon(STEP_WITHIN * 2, "the database", write).await
 }
 
 /// All servers, in the order of the configuration.
@@ -234,11 +262,21 @@ impl Servers {
     }
 
     /// Cuts the standby off from its primary, so that this primary can confirm nothing with it.
+    /// Ends the sessions of earlier leaders first: what they were about to do does not happen
+    /// any more, see [`Self::follow`].
     ///
     /// # Errors
     /// Returns why that is not certain.
     pub async fn detach(&self, i: usize) -> Result<(), String> {
-        self.set(i, "primary_conninfo", "").await?;
+        // Not on a primary: there it would show a timeline that no standby has, see `mark`.
+        let others = format!(
+            "SELECT count(pg_terminate_backend(pid, 3000)) FROM pg_stat_activity \
+             WHERE usename = '{ROLE}' AND application_name = '{SESSION}' \
+             AND pid <> pg_backend_pid() AND pg_is_in_recovery()"
+        );
+        let set = "ALTER SYSTEM SET primary_conninfo = ''".to_string();
+        self.run(i, &[others, set, "SELECT pg_reload_conf()".into()])
+            .await?;
         let end = tokio::time::Instant::now() + LETS_GO_WITHIN;
         let mut conn = self.connect(i).await?;
         let sql = "SELECT pg_is_in_recovery(), current_setting('primary_conninfo') = '' AND \
@@ -279,10 +317,10 @@ impl Servers {
                 timeline: look.marked,
                 position: look.server.position,
             };
-            if before == Some(has) {
+            if look.applied && before == Some(has) {
                 return Ok(has);
             }
-            before = Some(has);
+            before = look.applied.then_some(has);
             if tokio::time::Instant::now() > end {
                 return Err(format!("{} still applies what it has", self.0[i].address));
             }
@@ -290,19 +328,32 @@ impl Servers {
         }
     }
 
+    /// Only a detached standby with the data of the primary with the timeline `base`.
+    /// `allowed`: see [`Self::follow`].
+    ///
     /// # Errors
     /// Returns why the standby may not have become the primary.
-    pub async fn promote(&self, i: usize) -> Result<(), String> {
+    pub async fn promote(
+        &self,
+        i: usize,
+        base: i32,
+        allowed: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
         let mut conn = self.connect(i).await?;
-        let sql = "SELECT pg_promote(true, 30)";
-        let asked = sqlx::query_scalar::<_, bool>(sql).fetch_one(&mut conn);
-        if soon(PROMOTES_WITHIN, &self.0[i].address, asked).await? {
-            return Ok(());
+        allowed.await?;
+        let sql = "SELECT CASE WHEN pg_is_in_recovery() \
+                   AND current_setting('primary_conninfo') = '' \
+                   AND (SELECT timeline FROM iris_switch.primary_server) = $1 \
+                   THEN pg_promote(true, 30) END";
+        let asked = sqlx::query_scalar::<_, Option<bool>>(sql)
+            .bind(base)
+            .fetch_one(&mut conn);
+        let address = &self.0[i].address;
+        match soon(PROMOTES_WITHIN, address, asked).await? {
+            Some(true) => Ok(()),
+            Some(false) => Err(format!("{address} has not become the primary yet")),
+            None => Err(format!("{address} is not as it was when it was chosen")),
         }
-        Err(format!(
-            "{} has not become the primary yet",
-            self.0[i].address
-        ))
     }
 
     /// What `standby` must be told to follow `primary`.
@@ -315,12 +366,31 @@ impl Servers {
 
     /// Lets a standby follow `primary`, which keeps for it what it still needs.
     ///
+    /// `allowed` is awaited once there is a session on the standby. If this node was still the
+    /// leader then, the next one ends this session in [`Self::detach`] before it does anything,
+    /// so this cannot come too late, however long this node sleeps.
+    ///
     /// # Errors
     /// Returns what could not be done.
-    pub async fn follow(&self, standby: usize, about: &Look, primary: usize) -> Result<(), String> {
+    pub async fn follow(
+        &self,
+        standby: usize,
+        about: &Look,
+        primary: usize,
+        allowed: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
         self.keep_for(standby, primary).await?;
-        let to = self.conninfo(standby, about, primary);
-        self.set(standby, "primary_conninfo", &to).await
+        let to = quoted(&self.conninfo(standby, about, primary));
+        let mut conn = self.connect(standby).await?;
+        allowed.await?;
+        for sql in [
+            format!("ALTER SYSTEM SET primary_conninfo = {to}"),
+            "SELECT pg_reload_conf()".into(),
+        ] {
+            let step = sqlx::query(&sql).execute(&mut conn);
+            soon(STEP_WITHIN, &self.0[standby].address, step).await?;
+        }
+        Ok(())
     }
 
     /// Makes the slot of `standby` on `primary`.
@@ -371,11 +441,21 @@ impl Servers {
             return Err(format!("no standby follows {address} yet"));
         }
         let mut conn = self.connect(i).await?;
+        // One that waits goes on waiting after its caller has given up, and is enough.
+        let waiting = format!(
+            "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = '{ROLE}' \
+             AND application_name = '{SESSION}' AND wait_event = 'SyncRep')"
+        );
+        let waiting = sqlx::query_scalar(&waiting).fetch_one(&mut conn);
+        if soon(STEP_WITHIN, address, waiting).await? {
+            return Err(format!("{address} still waits for a standby"));
+        }
         let write = async {
             sqlx::query("SET synchronous_commit = on")
                 .execute(&mut conn)
                 .await?;
-            let sql = "UPDATE public.database_primary SET timeline = $1 WHERE $2 OR timeline <> $1";
+            let sql =
+                "UPDATE iris_switch.primary_server SET timeline = $1 WHERE $2 OR timeline <> $1";
             sqlx::query(sql)
                 .bind(timeline)
                 .bind(again)

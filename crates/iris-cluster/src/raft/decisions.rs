@@ -1,9 +1,8 @@
 //! What nodes and commands ask each other about the automatic switch (spec 033). Signed in the
 //! same way as the log itself: who has the secret of the cluster can do both.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, State};
@@ -24,6 +23,8 @@ use crate::switch::{Change, DatabaseDecisions, Decisions};
 const PATH: &str = "/cluster/decisions";
 const ANSWER: &str = "/cluster/decisions#answer";
 const MAX_BODY: usize = 4096;
+/// The leader looks each second, and one look takes some seconds if a server does not answer.
+const ASKED_FOR: Duration = Duration::from_secs(15);
 /// Longer than an entry may take.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(8);
 /// The other nodes refuse a new leader for so long after the last sign of the old one.
@@ -59,7 +60,24 @@ pub enum Told {
 pub(super) struct Desk {
     pub(super) raft: Raft<TypeConfig>,
     pub(super) decisions: Arc<dyn DatabaseDecisions>,
-    pub(super) asked: Arc<AtomicBool>,
+    pub(super) asked: Asked,
+}
+
+/// A request for a planned switch. An old one does not count: nobody expects it any more.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Asked(Arc<Mutex<Option<Instant>>>);
+
+impl Asked {
+    fn set(&self) {
+        if let Ok(mut at) = self.0.lock() {
+            *at = Some(Instant::now());
+        }
+    }
+
+    pub(super) fn take(&self) -> bool {
+        let at = self.0.lock().ok().and_then(|mut at| at.take());
+        at.is_some_and(|at| at.elapsed() < ASKED_FOR)
+    }
 }
 
 impl Desk {
@@ -84,7 +102,7 @@ impl Desk {
                 Err(e) => Told::Failed(e.message),
             },
             Ask::Switch => {
-                self.asked.store(true, Ordering::Release);
+                self.asked.set();
                 self.now()
             }
             Ask::Lead => {
@@ -198,5 +216,21 @@ impl NodePeers {
         known
             .into_iter()
             .max_by_key(|d| (d.number, d.done, d.entry))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_counts_once_and_not_for_long() {
+        let asked = Asked::default();
+        assert!(!asked.take());
+        asked.set();
+        assert!(asked.take());
+        assert!(!asked.take());
+        *asked.0.lock().unwrap() = Instant::now().checked_sub(ASKED_FOR);
+        assert!(!asked.take());
     }
 }

@@ -222,7 +222,7 @@ async fn renew(c: &Context, local: &Local, here: usize, primary: usize) -> Resul
     units::install(&c.options)?;
     c.all.keep_for(here, primary).await?;
     local.stop()?;
-    if let Err(problem) = fenced(local, true) {
+    if let Err(problem) = fenced(c, local, true).await {
         local.start()?;
         return Err(problem);
     }
@@ -245,8 +245,12 @@ async fn renew(c: &Context, local: &Local, here: usize, primary: usize) -> Resul
 
 /// Whether this stopped server was cut off for a switch. If it followed the primary now, that
 /// one could confirm changes that the next one lacks.
-fn fenced(local: &Local, is_standby: bool) -> Result<(), String> {
-    if is_standby && is_detached(&local.auto_conf(&local.data)?) {
+async fn fenced(c: &Context, local: &Local, is_standby: bool) -> Result<(), String> {
+    if !is_standby || !is_detached(&local.auto_conf(&local.data)?) {
+        return Ok(());
+    }
+    // Without the automatic switch nobody else connects it.
+    if c.decisions().await.is_none_or(|d| d.auto) {
         return Err("the database is being switched: Iris connects this server afterwards".into());
     }
     Ok(())
@@ -288,6 +292,8 @@ pub async fn copy(c: &Context) -> Result<bool, String> {
     }
     let address = &c.servers[primary].address;
     let at = view.found[primary].clone().ok_or("the primary is gone")?;
+    let new = format!("{}.iris-new", local.data);
+    local.end_swap(&new)?;
     let present = present(c, &local, &at)?;
     let runs = local.answers();
     let is_standby = runs && local.sql("SELECT pg_is_in_recovery()")? == "t";
@@ -311,10 +317,7 @@ pub async fn copy(c: &Context) -> Result<bool, String> {
     })?;
 
     let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-    let (new, old) = (
-        format!("{}.iris-new", local.data),
-        format!("{}.before-iris-{stamp}", local.data),
-    );
+    let old = format!("{}.before-iris-{stamp}", local.data);
     let last = match present {
         Present::Outdated => format!(
             "remove the present data in {} once the copy works",
@@ -348,7 +351,7 @@ pub async fn copy(c: &Context) -> Result<bool, String> {
         let was_standby = local
             .control("Database cluster state")?
             .contains("recovery");
-        if let Err(problem) = fenced(&local, was_standby) {
+        if let Err(problem) = fenced(c, &local, was_standby).await {
             local.start()?;
             return Err(problem);
         }
@@ -367,7 +370,7 @@ pub async fn copy(c: &Context) -> Result<bool, String> {
     if let Err(problem) = swapped {
         return Err(undo(c, &local, &new, runs, primary, &problem).await);
     }
-    local.remove(&local.mixed())?;
+    local.unmix()?;
     let started = local.start();
     if started.is_err() || !follows(&local).await {
         let why = started.err();

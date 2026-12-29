@@ -337,7 +337,9 @@ async fn others_follow(c: &Context, primary: usize) {
             if look.server.timeline.is_some() {
                 return Err(format!("{} is no standby", c.servers[i].address));
             }
-            c.all.follow(i, &look, primary).await
+            c.all
+                .follow(i, &look, primary, std::future::ready(Ok(())))
+                .await
         };
         if i != primary {
             match follows.await {

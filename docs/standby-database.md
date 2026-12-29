@@ -55,8 +55,8 @@ With PostgreSQL on all three nodes, Iris makes a standby the primary if the prim
 
 **What to expect**
 
-- Iris waits 15 seconds, then switches. Nobody can use the web interface for about 20 to 35 seconds. Mail goes on.
-- **Nothing that Iris has confirmed is lost.** Each change waits until one of the two standbys has it, which takes about as long as a ping between the servers. If both standbys are away, changes wait until one is back.
+- Iris waits 15 seconds, then switches. Nobody can use the web interface for about 25 to 50 seconds, in bad cases a minute. Mail goes on.
+- **Nothing that Iris has confirmed is lost.** Each change waits until one of the two standbys has it, which takes about as long as a ping between the servers. If both standbys are away, nobody can sign in or change anything until one is back. Mail goes on.
 - It switches only if more than half of the Iris nodes do not reach the primary, and only if both other servers answer. So it handles the loss of one server. After a second loss, nothing is switched.
 - A restart of Iris, or of PostgreSQL within 15 seconds, switches nothing.
 - The leader role of Iris follows the primary after a minute.
@@ -122,8 +122,8 @@ On the primary: `sudo iris database switchover`. It swaps both without losing an
 - The role `iris_replication`, which may replicate and call `pg_promote`, but read no table by a query. It can copy **everything in this PostgreSQL**, also other databases, and its password follows from `cluster.secret`. So whoever has this secret and reaches the port from one of the two servers has all data.
 - `/etc/postgresql/VERSION/main/conf.d/iris.conf`, `iris.pgpass` and a marked part at the top of `pg_hba.conf`.
 - The connection for the copy is encrypted only if PostgreSQL has a certificate (`ssl = on`, the default of Debian and Ubuntu), and the certificate is not checked. Use a private network.
-- With three servers: `ALTER SYSTEM` settings for the primary that each standby follows, and `synchronous_standby_names` while the automatic switch is on. The table `database_primary` in the database of Iris.
-- The units `iris-database-repair.socket` and `iris-database-repair@.service`. Iris itself is not root. It can only start `iris database repair` through them, which checks again whether a repair is right.
+- With three servers: `ALTER SYSTEM` settings for the primary that each standby follows, and `synchronous_standby_names` while the automatic switch is on. The schema `iris_switch` in the database of Iris, with one row.
+- The units `iris-database-repair.socket` and `iris-database-repair@.service`. Iris itself is not root. It can only start `iris database repair` through them, which checks again whether a repair is right. It uses a copy of the configuration in `/etc/iris-database`, which only root can read or change. After a change of `cluster.secret`, `cluster.peers` or the database servers, renew it: `prepare` on the primary, `rejoin` on the others.
 - The slot `iris_standby`, or with three servers one for each standby, such as `iris_10_0_0_12`. Each keeps at most 10 GB for a standby that is away.
 - `database.json` in `cluster.data_dir` of each node: the newest timeline of the database.
 

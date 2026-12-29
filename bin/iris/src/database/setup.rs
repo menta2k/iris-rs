@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use super::context::Context;
 use super::copy::Needs;
-use super::files::{access, kept, listen, passfile, settings, Settings, MAX_KEPT_WAL, ROLE};
+use super::files::{
+    access, check_names, kept, listen, passfile, settings, Settings, MAX_KEPT_WAL, ROLE,
+};
 use super::postgres::{Local, PASSFILE};
 use super::signals::say;
 use super::units;
@@ -20,7 +22,9 @@ const SETTINGS: &str = "conf.d/iris.conf";
 fn login(c: &Context, server: usize) -> Result<(&str, &str), String> {
     let o = &c.servers[server].options;
     let user = o.get_username();
-    Ok((user, o.get_database().unwrap_or(user)))
+    let login = (user, o.get_database().unwrap_or(user));
+    check_names(login)?;
+    Ok(login)
 }
 
 /// Writes the settings, the password and the access. Gives the earlier `pg_hba.conf`.
@@ -76,11 +80,7 @@ pub fn listening(local: &Local, ip: IpAddr) -> (Option<String>, bool) {
 
 /// What three servers need more: the rights of the role to switch and to repair.
 fn rights(c: &Context, local: &Local, here: usize) -> Result<(), String> {
-    let (_, database) = login(c, here)?;
-    let table = "SELECT to_regclass('public.database_primary') IS NOT NULL";
-    if local.sql_in(database, table)? != "t" {
-        return Err("start this version of Iris first: it changes its database".into());
-    }
+    let (user, database) = login(c, here)?;
     let files = "pg_ls_dir(text, boolean, boolean), pg_stat_file(text, boolean), \
                  pg_read_binary_file(text), pg_read_binary_file(text, bigint, bigint, boolean)";
     let grants = format!(
@@ -90,12 +90,22 @@ fn rights(c: &Context, local: &Local, here: usize) -> Result<(), String> {
          TO {ROLE};\n"
     );
     local.sql(&grants)?;
-    // Rights on functions are per database.
+    // Rights on functions are per database. The table is not of the login of Iris, which could
+    // add a trigger that runs with the rights of the role.
     local.sql_in(
         database,
         &format!(
-            "GRANT EXECUTE ON FUNCTION pg_promote(boolean, integer), pg_reload_conf() TO {ROLE};\n\
-             GRANT SELECT, UPDATE ON public.database_primary TO {ROLE};"
+            "DO $$ BEGIN IF EXISTS (SELECT FROM pg_namespace WHERE nspname = 'iris_switch' AND \
+             nspowner <> current_user::regrole) THEN RAISE EXCEPTION \
+             'the schema iris_switch belongs to somebody else'; END IF; END $$;\n\
+             CREATE SCHEMA IF NOT EXISTS iris_switch;\n\
+             CREATE TABLE IF NOT EXISTS iris_switch.primary_server (\
+             one boolean PRIMARY KEY DEFAULT true CHECK (one), timeline integer NOT NULL);\n\
+             INSERT INTO iris_switch.primary_server (timeline) VALUES (0) ON CONFLICT DO NOTHING;\n\
+             GRANT EXECUTE ON FUNCTION pg_promote(boolean, integer), pg_reload_conf() TO {ROLE};\n\
+             GRANT USAGE ON SCHEMA iris_switch TO {ROLE}, \"{user}\";\n\
+             GRANT SELECT ON iris_switch.primary_server TO {ROLE}, \"{user}\";\n\
+             GRANT UPDATE ON iris_switch.primary_server TO {ROLE};"
         ),
     )?;
     Ok(())
