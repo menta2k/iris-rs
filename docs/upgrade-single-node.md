@@ -7,6 +7,7 @@ For an Iris that runs on **one node with one PostgreSQL**. The way has two parts
 | only the new version | part 1. Nothing else changes |
 | to keep Iris working if the node with the database is lost | parts 1 and 2 |
 | the same, and you already have a cluster with one PostgreSQL | part 1 on every node, one after the other, then [the standby guide](standby-database.md) |
+| PostgreSQL on all three nodes of a cluster, with the automatic switch | [this guide](upgrade-three-databases.md) instead |
 
 In the examples the present node is `iris-1` with `10.0.0.11`; `iris-2` (`10.0.0.12`) gets the copy, `iris-3` is `10.0.0.13`.
 
@@ -39,7 +40,7 @@ Iris is away for some seconds. KumoMTA goes on sending.
 
 If you come from a version before v0.12, read the [release notes](release-notes.md) of those in between, and use **Apply config** once.
 
-**Back:** install the earlier package with `sudo apt install --allow-downgrades ./iris_OLD_amd64.deb` and restart. This works from v0.12.0 on, because the database has not changed since. For older versions, restore the backup too.
+**Back:** install the earlier package with `sudo apt install --allow-downgrades ./iris_OLD_amd64.deb` and restart. From v0.14.0 back to v0.12 or v0.13, first [remove what the new version has added](upgrade-three-databases.md#going-back). For older versions, restore the backup too.
 
 ## Part 2: a cluster with a standby
 
