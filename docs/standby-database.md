@@ -63,6 +63,8 @@ With PostgreSQL on all three nodes, Iris makes a standby the primary if the prim
 
 **What you need in addition**: PostgreSQL 15 or later with the same version on all three nodes, an Iris node on each of them, and on each the space for the whole database plus 20 % and 1 GB. All Iris nodes must have this version.
 
+If you come from an older version with one PostgreSQL, follow [this guide](upgrade-three-databases.md).
+
 1. Name all three servers in `IRIS_DATABASE_HOSTS` on every node, as [above](#setting-it-up).
 2. On the primary: `sudo iris database prepare --restart`. This restarts PostgreSQL once, for a setting that a repair needs. Do this too if you already have a standby.
 3. On every node, one after the other: `sudo systemctl restart iris`

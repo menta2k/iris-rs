@@ -42,6 +42,25 @@ fn tell(c: &Context, view: &View) {
     }
 }
 
+/// What to do while only standbys answer, if Iris switches by itself: not `promote`.
+fn advice(switching_to: Option<&str>, standbys: usize) -> String {
+    match switching_to {
+        Some(server) => format!(
+            "Iris is making {server} the primary: wait, this takes about a minute. Do not run \
+             `promote`"
+        ),
+        None if standbys > 1 => {
+            "Iris chooses a new primary by itself: wait, this takes about a minute. Do not run \
+             `promote`"
+                .into()
+        }
+        None => "Iris switches only if both other servers answer: start one of those that do \
+                 not. If they are lost, run `sudo iris database auto off --force`, then \
+                 `promote` on the server that is left"
+            .into(),
+    }
+}
+
 pub async fn status(c: &Context) -> Result<bool, String> {
     let view = c.view().await?;
     tell(c, &view);
@@ -50,14 +69,21 @@ pub async fn status(c: &Context) -> Result<bool, String> {
             println!("! the Iris node {name} does not answer");
         }
     }
+    let decisions = if c.three() { c.decisions().await } else { None };
     if c.three() {
-        match c.decisions().await {
+        match &decisions {
             None => println!("! it is not known whether the automatic switch is on"),
             Some(d) => match d.pending() {
                 Some(server) => println!("! the database is being switched to {server}"),
                 None if d.auto => println!("✓ the automatic switch is on"),
                 None => println!("  the automatic switch is off"),
             },
+        }
+    }
+    let standbys = view.found.iter().flatten();
+    if standbys.clone().all(|s| s.timeline.is_none()) && standbys.clone().next().is_some() {
+        if let Some(d) = decisions.filter(|d| d.auto) {
+            return Err(advice(d.pending(), standbys.count()));
         }
     }
     let primary = view.primary()?;
@@ -376,4 +402,19 @@ async fn become_standby(c: &Context, local: &Local, primary: usize) -> Result<()
         return Ok(());
     }
     Err("this server does not follow the new primary".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn while_iris_switches_nobody_is_told_to_promote() {
+        let switching = advice(Some("10.0.0.1:5432"), 2);
+        assert!(switching.contains("10.0.0.1:5432") && switching.contains("wait"));
+        assert!(advice(None, 2).contains("wait"));
+        // Iris does not switch then, so waiting would be wrong.
+        let alone = advice(None, 1);
+        assert!(!alone.contains("wait") && alone.contains("auto off --force"));
+    }
 }

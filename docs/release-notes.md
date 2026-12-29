@@ -1,5 +1,12 @@
 # Release notes
 
+## Next version
+
+- `iris database status` no longer advises `promote` while Iris moves the database by itself.
+- New guides: [from one database to three](upgrade-three-databases.md) and
+  [from one Valkey to a cluster](valkey-cluster.md). The guide for a single node no longer loses
+  entries of Mail Logs when Valkey changes.
+
 ## v0.14.0: the database switches by itself
 
 - **With PostgreSQL on all three nodes, Iris moves the database by itself if the primary is lost**,
