@@ -147,8 +147,10 @@ valkey-cli --cluster create \
 
 Verify: `valkey-cli -h iris-1 -p 6379 cluster info` shows `cluster_state:ok`.
 
-> Put the three **master** seed addresses into `IRIS_REDIS_ADDR` (Step 6);
-> iris discovers the rest of the topology from the cluster.
+> `IRIS_REDIS_ADDR` (step 7) needs `127.0.0.1` with the port of the master first, then the three
+> masters: KumoMTA gets only the first address, the same on all nodes. So bind each instance to
+> `127.0.0.1` too. The rest of the topology is found from the cluster. A cluster that is already
+> in use with one Valkey: [From one Valkey to a cluster](valkey-cluster.md).
 
 ---
 
@@ -241,7 +243,7 @@ openssl rand -hex 32    # IRIS_CLUSTER_SECRET (>=32 chars; HMAC for inter-node R
 # --- data plane (same on all nodes) ---
 IRIS_DATABASE_DSN=postgres://iris:<strong-db-password>@iris-1.mail.example.com:5432/iris?sslmode=require
 IRIS_REDIS_CLUSTER=true
-IRIS_REDIS_ADDR=iris-1:6379,iris-2:6379,iris-3:6379
+IRIS_REDIS_ADDR=127.0.0.1:6379,iris-1:6379,iris-2:6379,iris-3:6379
 
 # --- secrets (same on all nodes) ---
 IRIS_SECRET_KEY=<64-hex from openssl>

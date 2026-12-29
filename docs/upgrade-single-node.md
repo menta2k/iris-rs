@@ -51,22 +51,17 @@ If you come from a version before v0.12, read the [release notes](release-notes.
 - **Valkey on all three nodes**, as a cluster of six members. If it stays only on `iris-1`, a standby database does not help: mail events, suppressions and sending limits are lost together with that node.
 - Between the nodes, but not from the internet: 5432 (database), 7000 (Iris), the two ports of each Valkey, 5000 (kumo-proxy).
 
-Plan about 10 minutes in which nothing is applied. KumoMTA on `iris-1` stops once, for about a minute; mail that it holds stays in its spool.
+Plan about 10 minutes in which nothing is applied. KumoMTA on `iris-1` stops once, for some minutes; mail that it holds stays in its spool.
 
 ### 1. Prepare the new nodes
 
-On `iris-2` and `iris-3` install KumoMTA, Valkey and the same Iris package, but **do not start Iris yet**. Build the [Valkey cluster](deploy-bare-metal-cluster.md#4-install-the-valkey-cluster-all-three-nodes) over all three.
-
-Keep the present Valkey on `iris-1` until step 5. If it uses port 6379, give the members of the cluster other ports, such as 7379 and 7380; each also needs that number plus 10000.
+On `iris-2` and `iris-3` install KumoMTA, Valkey and the same Iris package, but **do not start Iris yet**. The present Valkey on `iris-1` stays in use until step 5.
 
 ### 2. Make `iris-1` the first node of the cluster
 
-Create a secret for the cluster with `openssl rand -hex 32`. In `/etc/iris/iris.env` on `iris-1` **change** the two Redis lines and **add** the rest. All other lines stay, also the database on `127.0.0.1`:
+Create a secret for the cluster with `openssl rand -hex 32`. In `/etc/iris/iris.env` on `iris-1` **add** these lines. All others stay, also the database and Valkey on `127.0.0.1`:
 
 ```sh
-IRIS_REDIS_CLUSTER=true
-IRIS_REDIS_ADDR=10.0.0.11:7379,10.0.0.12:7379,10.0.0.13:7379
-
 IRIS_CLUSTER_ENABLED=true
 IRIS_CLUSTER_NODE_ID=iris-1
 IRIS_CLUSTER_PEERS=iris-1@http://10.0.0.11:7000,iris-2@http://10.0.0.12:7000,iris-3@http://10.0.0.13:7000
@@ -80,17 +75,8 @@ IRIS_CLUSTER_DATA_DIR=/var/lib/iris/cluster
 
 > If your settings are in `iris.yaml` or in a systemd drop-in and not in `iris.env`, move the database address and the secrets to `iris.env`, and load it with `EnvironmentFile=/etc/iris/iris.env`. The commands `iris database …` read this file.
 
-Events that wait in the old Valkey are not carried over, so let it run empty first:
-
-```sh
-sudo systemctl stop kumomta
-```
-
-Wait until **Workers** shows 0 *waiting* and 0 *unacknowledged* for every stream. Then:
-
 ```sh
 sudo systemctl restart iris
-sudo systemctl start kumomta
 ```
 
 You can sign in. Applying is not possible until a second node runs.
@@ -117,7 +103,7 @@ It shows what it will do and asks. It gives the three nodes access in `pg_hba.co
 sudo systemctl enable iris && sudo systemctl restart iris
 ```
 
-**Operations → Cluster Health** shows three nodes and one leader.
+**Operations → Cluster Health** shows three nodes and one leader. `iris-2` and `iris-3` report that they have no Valkey; that ends in step 5.
 
 ### 4. Say what belongs to which node
 
@@ -127,15 +113,17 @@ A single node did not need this. In a cluster, all nodes use every listener and 
 - **Outbound → Listeners**: set **Scope** to `iris-1` where the host name or the address belongs to this node, and add listeners for the other nodes.
 - **Certificates**: a listener names files. They have to exist on each node that uses it.
 
-### 5. Connect KumoMTA, and apply
+### 5. Change to the Valkey cluster, then connect KumoMTA
 
-On `iris-2` and `iris-3`, one after the other:
+Follow [From one Valkey to a cluster](valkey-cluster.md), all of it except switching the old one off. KumoMTA runs only on `iris-1` so far, so stop and start it only there, and check the address only there. Do not shorten these steps: without them, events of some mail are missing in **Mail Logs**.
+
+Then on `iris-2` and `iris-3`, one after the other:
 
 ```sh
 sudo iris kumomta install
 ```
 
-Then **Apply config**, and wait until **Cluster Health** shows every node *in sync*. Only now KumoMTA on `iris-1` uses the new Valkey as well, and the old one can be switched off.
+**Apply config** once more, and wait until **Cluster Health** shows every node *in sync*.
 
 On every node that owns sending addresses, `iris-1` included: `sudo iris proxy install`. See [kumo-proxy](cluster-egress-kumo-proxy.md).
 

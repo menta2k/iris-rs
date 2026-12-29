@@ -9,7 +9,7 @@ In the examples the nodes are `10.0.0.11`, `10.0.0.12` and `10.0.0.13`, and `eth
 ## Before you start
 
 - **Cluster Health** shows all nodes *in sync*, and no change waits for **Apply config**: step 5 applies everything.
-- `IRIS_REDIS_PASSWORD` is the same in `/etc/iris/iris.env` on all nodes. The new instances get this password.
+- `IRIS_REDIS_PASSWORD` is the same in `/etc/iris/iris.env` on all nodes. The new instances get this password. If your Valkey has none, add the line now with a new one (`openssl rand -hex 24`), and do not restart Iris before step 5; for the way back, remove it again.
 
 ## 1. Open the ports
 
