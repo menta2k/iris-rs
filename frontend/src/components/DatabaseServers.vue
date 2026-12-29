@@ -2,6 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { fetchDatabaseServers, type AutoSwitch, type DatabaseServer } from '../services/cluster'
 import { ApiError } from '../services/http'
+import { BADGES, parts } from '../services/levels'
 
 /** The primary database and its standbys. Nothing with only one server. `version` changes to reload. */
 const props = defineProps<{ version: number }>()
@@ -18,14 +19,6 @@ const ROLES: Record<DatabaseServer['role'], string> = {
   foreign: 'Other database',
   unreachable: 'No answer',
 }
-const BADGES: Record<DatabaseServer['level'], [string, string]> = {
-  ok: ['works', 'badge-ok'],
-  warning: ['check', 'badge-warn'],
-  failed: ['fails', 'badge-bad'],
-}
-/** Commands are between backticks. */
-const parts = (text: string): { text: string; code: boolean }[] =>
-  text.split('`').map((t, i) => ({ text: t, code: i % 2 === 1 }))
 
 async function load(): Promise<void> {
   try {

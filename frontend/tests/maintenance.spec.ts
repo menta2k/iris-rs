@@ -87,6 +87,8 @@ beforeEach(() => {
   replies = {
     '/cluster/buffer': { data: { pending_count: 0, postgres_reachable: true } },
     '/cluster/deployments': { data: [] },
+    '/cluster/database': { data: [], auto: null },
+    '/cluster/valkey': { data: [], state: null },
     '/kumo-config/preview': {
       content: 'policy',
       checksum: 'abc123def456',

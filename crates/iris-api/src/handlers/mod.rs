@@ -38,6 +38,7 @@ pub mod sending_ips;
 pub mod simulator;
 pub mod suppressions;
 pub mod users;
+pub mod valkey;
 pub mod warmup;
 pub mod workers;
 

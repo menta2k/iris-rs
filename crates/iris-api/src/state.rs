@@ -92,6 +92,8 @@ pub struct Services {
     pub node_registry: Option<Arc<dyn iris_core::NodeRegistryRepository>>,
     /// The database servers, as this node finds them (spec 032).
     pub database: tokio::sync::watch::Receiver<iris_core::database_state::DatabaseState>,
+    /// The Valkey cluster, as this node finds it (spec 034).
+    pub valkey: tokio::sync::watch::Receiver<iris_core::valkey_state::ValkeyState>,
     /// What the nodes report about their routes (spec 021).
     pub node_services: Arc<dyn iris_core::NodeServicesRepository>,
     pub proxy_routes: Arc<dyn iris_core::ProxyRouteRepository>,

@@ -101,6 +101,20 @@ pub fn spawn_node_services(
     supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), everywhere)));
 }
 
+/// Every node looks at the Valkey cluster; the leader balances it (spec 034).
+pub fn spawn_valkey(
+    cfg: &Config,
+    supervisor: &Supervisor,
+    leadership: Arc<dyn iris_cluster::Leadership>,
+) -> tokio::sync::watch::Receiver<iris_core::valkey_state::ValkeyState> {
+    let (job, state) = iris_workers::ValkeyJob::new(redis::cluster_nodes(cfg), leadership);
+    if cfg.data.redis.cluster {
+        let everywhere = Arc::new(iris_cluster::PermanentLeader::new(status_node_id(cfg)));
+        supervisor.spawn(Arc::new(LeaderOnly::new(Arc::new(job), everywhere)));
+    }
+    state
+}
+
 /// Each source has its own connection because its reads block.
 fn source(cfg: &Config, stream: &str) -> StreamSource {
     StreamSource::new(redis::handle(cfg), stream, STREAM_GROUP, consumer_name(cfg))

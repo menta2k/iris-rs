@@ -2,6 +2,12 @@
 
 ## Next version
 
+- **Iris balances the Valkey cluster by itself.** After a node was away, another one holds two of the
+  three main instances. About a minute after the node is back, Iris gives it one again. Running
+  `valkey-cli cluster failover` is no longer needed.
+- **Cluster Health shows the database servers and the members of the Valkey cluster**, and whether
+  they would survive the loss of a node. Self Test checks Valkey too.
+- API: new `GET /cluster/valkey`.
 - `iris database status` no longer advises `promote` while Iris moves the database by itself.
 - New guides: [from one database to three](upgrade-three-databases.md) and
   [from one Valkey to a cluster](valkey-cluster.md). The guide for a single node no longer loses

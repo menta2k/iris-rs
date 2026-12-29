@@ -46,6 +46,7 @@ pub struct Harness {
     pub dns: Arc<iris_testkit::FakeDns>,
     /// One server at first (spec 032).
     pub database: tokio::sync::watch::Sender<iris_core::database_state::DatabaseState>,
+    pub valkey: tokio::sync::watch::Sender<iris_core::valkey_state::ValkeyState>,
     streams: Arc<std::sync::Mutex<StreamsResult>>,
 }
 
@@ -175,6 +176,8 @@ impl Harness {
         let dns = Arc::new(iris_testkit::FakeDns::default());
         let ip_health = Arc::new(iris_db::PgIpHealthRepository::new(pool.clone()));
         let database = tokio::sync::watch::Sender::default();
+        let valkey =
+            tokio::sync::watch::Sender::new(iris_core::valkey_state::ValkeyState::default());
         let mut services = Services {
             warmups: Arc::new(iris_db::PgWarmupRepository::new(pool.clone())),
             policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
@@ -202,6 +205,7 @@ impl Harness {
             messages: Arc::new(iris_db::PgMessageRepository::new(pool.clone())),
             analytics: Arc::new(iris_db::PgAnalyticsRepository::new(pool.clone())),
             database: database.subscribe(),
+            valkey: valkey.subscribe(),
             node_services: Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone())),
             api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
             proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
@@ -276,6 +280,7 @@ impl Harness {
             auth,
             dns,
             database,
+            valkey,
             streams,
         })
     }
