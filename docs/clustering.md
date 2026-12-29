@@ -47,9 +47,10 @@ Per node (env overrides; YAML keys under `cluster:` also work):
   idempotent (mail on `kumo_id`, DMARC on `report_id`, rspamd on `message_id`),
   so redelivery is exactly-once.
 - **Postgres topology.** A single Postgres instance plus the event buffer
-  satisfies the no-loss requirement; the control plane is read-only while
-  Postgres is down (mail flow and event capture continue). Replicated/HA Postgres
-  (e.g. Patroni) is an optional, orthogonal operator add-on.
+  satisfies the no-loss requirement; changes and Mail Logs are not available while
+  Postgres is down (mail flow and event capture continue). Signing in needs
+  Postgres as well. A replicated Postgres is optional: see
+  [postgres-cluster.md](./postgres-cluster.md).
 
 ## Configuration propagation (spec 003)
 

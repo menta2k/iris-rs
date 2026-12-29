@@ -29,7 +29,7 @@ Two more roles live **on the cluster, not on every node**:
 
 | Role | Placement | Why |
 |---|---|---|
-| **PostgreSQL + TimescaleDB** | one node (e.g. `iris-1`), or a dedicated DB host | Single source of truth for config + event history. The cluster keeps **sending mail and buffering events while it is down** — it is not on the hot path. Replicated/HA Postgres (Patroni) is an optional, orthogonal add-on. |
+| **PostgreSQL + TimescaleDB** | one node (e.g. `iris-1`), or a dedicated DB host | Single source of truth for config + event history. The cluster keeps **sending mail and buffering events while it is down** — it is not on the hot path. While it is down, nobody can sign in to the web interface. To survive the loss of its node, see [postgres-cluster.md](./postgres-cluster.md). |
 | **Load balancer** (HAProxy) | a VIP in front of all three, or one per node | The control plane is single-writer: `apply` is leader-only. The LB health-checks the leader probe and routes API traffic to the current leader, re-routing automatically on failover. |
 
 ```
