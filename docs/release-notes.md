@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## v0.12.1
 
 - `/api/v1/cluster/leader-health` answers `YES` on the leader and `NO` on every other node, as
   plain text. The status codes stay: 200 and 503.
