@@ -60,6 +60,7 @@ async fn handle(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -
             let answer = PeerAnswer {
                 timeline: known.timeline,
                 reaches: timelines.seen(),
+                switches: true,
             };
             let body = serde_json::to_vec(&answer).unwrap_or_default();
             match guard.sign_answer(ANSWER, &headers, &body) {

@@ -107,3 +107,35 @@ async fn store_reopens_after_restart() {
 #[tokio::test]
 #[ignore = "requires a live multi-node cluster (e2e harness)"]
 async fn multi_node_failover_placeholder() {}
+
+/// Decisions about the database survive a restart, and an old one is refused.
+#[tokio::test]
+async fn decisions_about_the_database_are_kept() {
+    use iris_cluster::switch::Change;
+    let dir = unique_data_dir("decisions");
+    let cfg = single_node_config(&dir);
+    let promote = |number| Change::Promote {
+        number,
+        server: "10.0.0.2:5432".into(),
+    };
+    let node = RaftNode::start(&cfg).await.unwrap();
+    node.initialize().await.unwrap();
+    let decisions = node.decisions();
+    let end = Instant::now() + Duration::from_secs(15);
+    while !node.leadership().is_leader() {
+        assert!(Instant::now() < end);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(decisions.add(Change::Auto(true)).await.unwrap());
+    assert!(decisions.add(promote(1)).await.unwrap());
+    assert!(!decisions.add(promote(1)).await.unwrap());
+    let sure = decisions.sure().await.unwrap();
+    assert_eq!(sure.pending(), Some("10.0.0.2:5432"));
+    drop(decisions);
+    node.shutdown().await.unwrap();
+    drop(node);
+    let store = iris_cluster::raft::RedbStore::open(dir.join("raft.redb"));
+    let again = store.unwrap().decisions().unwrap();
+    assert_eq!(again, sure);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

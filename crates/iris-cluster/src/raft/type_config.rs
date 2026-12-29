@@ -37,6 +37,9 @@ pub enum ClusterRequest {
     /// Record that configuration at `epoch` (== the leader's Raft term at apply
     /// time) with the given policy `checksum` has been committed cluster-wide.
     SetAppliedConfig { epoch: u64, checksum: String },
+    /// About the database (spec 033). A node before that version cannot read it, so the first
+    /// one is only written once all nodes have it.
+    Database(crate::switch::Change),
 }
 
 /// The response returned from applying a [`ClusterRequest`] to the state machine.
@@ -44,6 +47,9 @@ pub enum ClusterRequest {
 pub struct ClusterResponse {
     /// The config epoch recorded after applying the entry.
     pub applied_epoch: u64,
+    /// For [`ClusterRequest::Database`]: another decision came first.
+    #[serde(default)]
+    pub refused: bool,
 }
 
 /// Snapshot payload type alias (openraft's default in-memory cursor).

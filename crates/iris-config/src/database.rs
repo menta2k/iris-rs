@@ -39,20 +39,20 @@ pub fn parse_host(text: &str) -> Result<(String, u16), DomainError> {
     Ok((host.to_ascii_lowercase(), port))
 }
 
-/// Two servers at most: with more, two copies could be promoted to the same timeline.
+/// Three servers at most, one on each node of the smallest cluster that can lose one.
 pub(crate) fn validate_hosts(hosts: &[String]) -> Result<(), DomainError> {
     let parsed = hosts
         .iter()
         .map(|h| parse_host(h))
         .collect::<Result<Vec<_>, _>>()?;
-    if parsed.len() > 2 {
+    if parsed.len() > 3 {
         return Err(DomainError::validation(
-            "data.database.hosts: at most two servers, the primary and its standby",
+            "data.database.hosts: at most three servers, the primary and two standbys",
         ));
     }
-    if parsed.len() == 2 && parsed[0] == parsed[1] {
+    if (1..parsed.len()).any(|i| parsed[..i].contains(&parsed[i])) {
         return Err(DomainError::validation(
-            "data.database.hosts: both entries are the same server",
+            "data.database.hosts: two entries are the same server",
         ));
     }
     Ok(())
@@ -75,7 +75,7 @@ mod tests {
     }
 
     #[test]
-    fn two_different_servers_at_most() {
+    fn three_different_servers_at_most() {
         let check = |hosts: &[&str]| {
             validate_hosts(&hosts.iter().map(ToString::to_string).collect::<Vec<_>>())
         };
@@ -83,6 +83,8 @@ mod tests {
         assert!(check(&["a"]).is_ok());
         assert!(check(&["a", "b"]).is_ok());
         assert!(check(&["a", "A:5432"]).is_err());
-        assert!(check(&["a", "b", "c"]).is_err());
+        assert!(check(&["a", "b", "c"]).is_ok());
+        assert!(check(&["a", "b", "a"]).is_err());
+        assert!(check(&["a", "b", "c", "d"]).is_err());
     }
 }

@@ -56,6 +56,8 @@ pub struct StateMachineData {
     pub applied_config_epoch: u64,
     /// Deterministic policy checksum committed at that epoch (Principle V).
     pub applied_config_checksum: String,
+    #[serde(default)]
+    pub database: crate::switch::Decisions,
 }
 
 /// A stored snapshot: openraft metadata + the serialized [`StateMachineData`].
@@ -121,6 +123,17 @@ impl RedbStore {
         }
         wtx.commit().map_err(io_write)?;
         Ok(())
+    }
+
+    /// The decisions about the database (spec 033).
+    ///
+    /// # Errors
+    /// Returns an error if the store cannot be read.
+    pub fn decisions(&self) -> Result<crate::switch::Decisions, iris_core::DomainError> {
+        let state = self.read_sm();
+        state.map(|s| s.database).map_err(|e| {
+            iris_core::DomainError::dependency(format!("the state of the cluster: {e}"))
+        })
     }
 
     fn read_sm(&self) -> StorageResult<StateMachineData> {
@@ -341,6 +354,7 @@ impl RaftStateMachine<TypeConfig> for RedbStore {
         for entry in entries {
             let log_id = *entry.get_log_id();
             sm.last_applied_log = Some(log_id);
+            let mut refused = false;
             match entry.payload {
                 EntryPayload::Blank => {}
                 EntryPayload::Normal(ClusterRequest::SetAppliedConfig { epoch, checksum }) => {
@@ -350,12 +364,16 @@ impl RaftStateMachine<TypeConfig> for RedbStore {
                         sm.applied_config_checksum = checksum;
                     }
                 }
+                EntryPayload::Normal(ClusterRequest::Database(change)) => {
+                    refused = !sm.database.apply(&change);
+                }
                 EntryPayload::Membership(m) => {
                     sm.last_membership = StoredMembership::new(Some(log_id), m);
                 }
             }
             responses.push(ClusterResponse {
                 applied_epoch: sm.applied_config_epoch,
+                refused,
             });
         }
         self.write_sm(&sm)?;

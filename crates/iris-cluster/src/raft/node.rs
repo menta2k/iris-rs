@@ -22,11 +22,15 @@ use iris_core::DomainError;
 use super::rpc::{router, Guard, NetworkFactory, RaftRpcServer};
 use super::store::RedbStore;
 use super::transport::Signer;
-use super::type_config::{RaftNodeId, TypeConfig};
+use super::type_config::{ClusterRequest, RaftNodeId, TypeConfig};
 
 pub(super) use super::type_config::node_key;
 use crate::database::Timelines;
 use crate::state::{Leadership, LeadershipState, NodeId, Role, Term};
+use crate::switch::{Change, DatabaseDecisions, Decisions};
+
+/// An entry that takes longer may still be stored, see [`DatabaseDecisions::sure`].
+const WRITTEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A member of the cluster: its stable name and reachable RPC base URL.
 #[derive(Debug, Clone)]
@@ -185,6 +189,12 @@ impl RaftNode {
         self.timelines.clone()
     }
 
+    /// The decisions about the database (spec 033).
+    #[must_use]
+    pub fn decisions(&self) -> Arc<dyn DatabaseDecisions> {
+        Arc::new(self.clone())
+    }
+
     /// The axum router of node-to-node Raft RPC endpoints (HMAC-authenticated).
     pub fn rpc_router(&self) -> axum::Router {
         let server = Arc::new(RaftRpcServer::new(
@@ -256,6 +266,22 @@ impl RaftNode {
     #[must_use]
     pub fn store(&self) -> &RedbStore {
         &self.store
+    }
+}
+
+#[async_trait::async_trait]
+impl DatabaseDecisions for RaftNode {
+    fn now(&self) -> Result<Decisions, DomainError> {
+        self.store.decisions()
+    }
+
+    async fn add(&self, change: Change) -> Result<bool, DomainError> {
+        let entry = ClusterRequest::Database(change);
+        let written = tokio::time::timeout(WRITTEN_WITHIN, self.raft.client_write(entry)).await;
+        let written = written
+            .map_err(|_| DomainError::dependency("fewer than half of the nodes answer"))?
+            .map_err(|e| DomainError::dependency(format!("the log of the cluster: {e}")))?;
+        Ok(!written.data.refused)
     }
 }
 
