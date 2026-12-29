@@ -3,6 +3,10 @@
 //! The harness runs cluster-disabled (shim leadership), exercising the
 //! single-node path. Requires dev Postgres; skips if unreachable.
 
+use axum::body::{to_bytes, Body};
+use axum::http::Request;
+use tower::ServiceExt;
+
 use crate::support::Harness;
 
 #[tokio::test]
@@ -88,6 +92,26 @@ impl iris_cluster::Leadership for FakeFollower {
             leader_id: Some(iris_cluster::NodeId::new("iris-1")),
             has_quorum: true,
         }
+    }
+}
+
+/// Load balancers read the status, others the text.
+#[tokio::test]
+async fn leader_health_answers_yes_or_no_in_plain_text() {
+    let Some(leader) = Harness::setup().await else {
+        return;
+    };
+    let follower = Harness::setup_with_leadership(std::sync::Arc::new(FakeFollower));
+    let follower = follower.await.unwrap();
+    for (h, status, text) in [(leader, 200, "YES"), (follower, 503, "NO")] {
+        let request = Request::get("/api/v1/cluster/leader-health");
+        let request = request.body(Body::empty()).unwrap();
+        let response = h.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        let kind = response.headers()["content-type"].to_str().unwrap();
+        assert!(kind.starts_with("text/plain"), "{kind}");
+        let body = to_bytes(response.into_body(), 100).await.unwrap();
+        assert_eq!(body, text);
     }
 }
 

@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- `/api/v1/cluster/leader-health` answers `YES` on the leader and `NO` on every other node, as
+  plain text. The status codes stay: 200 and 503.
+
 ## v0.12.0: names of routing rules
 
 - **Routing rules have a name**, and **Mail Logs show which rule a message matched**, in the list,

@@ -128,7 +128,8 @@ Dashboard → **Load Balancing → Create load balancer → Public load balancer
    - Leave the monitor `Host` empty so each endpoint's own **Header value** is
      used when probing it.
 
-   Only the leader returns `200`, so only its endpoint is healthy.
+   Only the leader returns `200`, so only its endpoint is healthy. The body is the plain text
+   `YES` on the leader and `NO` on the others.
 4. **Steering**: leave at the default (off / failover). With a single healthy
    endpoint at a time, all traffic goes to the leader. Set the pool as its own
    fallback.
