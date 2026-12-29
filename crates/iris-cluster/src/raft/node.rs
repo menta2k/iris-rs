@@ -228,7 +228,7 @@ impl RaftNode {
     /// # Errors
     /// Returns an error, before anything changes, if this node does not lead or `to` does not
     /// answer.
-    pub async fn hand_over(&self, to: &str) -> Result<(), DomainError> {
+    pub async fn hand_over_to(&self, to: &str) -> Result<(), DomainError> {
         if !self.leadership().is_leader() {
             return Err(DomainError::conflict("this node is not the leader"));
         }
@@ -323,6 +323,10 @@ impl DatabaseDecisions for RaftNode {
             .map_err(|_| DomainError::dependency("fewer than half of the nodes answer"))?
             .map_err(|e| DomainError::dependency(format!("the log of the cluster: {e}")))?;
         Ok(!written.data.refused)
+    }
+
+    async fn hand_over(&self, to: &str) -> Result<(), DomainError> {
+        self.hand_over_to(to).await
     }
 
     fn asked(&self) -> bool {

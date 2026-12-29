@@ -1,13 +1,17 @@
-//! `iris database`: a second copy of the database, and the switch to it (spec 032). And the
+//! `iris database`: copies of the database, and the switch to them (specs 032 and 033). And the
 //! connection of Iris itself, which follows the switch.
 
 mod args;
+mod auto;
+mod automatic;
 mod context;
+mod copy;
 mod files;
 mod postgres;
 mod setup;
 mod signals;
 mod switch;
+mod units;
 
 use std::sync::Arc;
 
@@ -37,7 +41,7 @@ fn data_folder(cfg: &Config) -> std::path::PathBuf {
     std::path::Path::new("/").join(cfg.cluster.resolved_data_dir())
 }
 
-/// The pool of Iris. With two servers it waits for the primary, and follows it from then on.
+/// The pool of Iris. With several servers it waits for the primary, and follows it from then on.
 pub async fn open(
     cfg: &Config,
     node: Option<&RaftNode>,
@@ -63,8 +67,14 @@ pub async fn open(
         min: db.min_conns,
         lifetime: db.conn_max_lifetime,
     };
-    let follower = Follower::new(servers, timelines, peers, limits);
+    let three = servers.len() > 2;
+    let follower = Follower::new(servers, timelines, peers.clone(), limits)
+        .with_decisions(node.map(RaftNode::decisions));
     let (pool, state) = (follower.pool(), follower.state());
+    // Before the primary is there: this node may be the one that has to make one.
+    if let (true, Some(node), Some(peers)) = (three, node, peers) {
+        automatic::start(cfg, node, peers, &pool, &state);
+    }
     follower.start().await;
     Ok((pool, state))
 }
@@ -86,6 +96,20 @@ pub async fn connect(cfg: &Config, max: u32, min: u32) -> Result<PgPool, DomainE
     match follower.step().await {
         None => Ok(follower.pool()),
         Some(problem) => Err(DomainError::dependency(problem)),
+    }
+}
+
+/// Iris waits at the other end of the standard input, see `units`.
+fn tell_iris(done: &Result<bool, String>) {
+    use std::io::Write;
+    use std::os::fd::AsFd;
+    let answer = match done {
+        Ok(_) => "ok",
+        Err(problem) => problem.as_str(),
+    };
+    if let Ok(end) = std::io::stdin().as_fd().try_clone_to_owned() {
+        // Without Iris, the message is only shown.
+        let _ = writeln!(std::fs::File::from(end), "{answer}");
     }
 }
 
@@ -122,12 +146,19 @@ pub async fn command() -> Option<i32> {
         match action {
             Action::Status => switch::status(&context).await,
             Action::Prepare => setup::prepare(&context).await,
-            Action::Standby | Action::Rejoin => setup::copy(&context).await,
+            Action::Standby | Action::Rejoin => copy::copy(&context).await,
+            Action::Repair => copy::repair(&context).await,
+            Action::AutoOn => auto::on(&context).await,
+            Action::AutoOff => auto::off(&context).await,
             Action::Promote => switch::promote(&context).await,
             Action::Switchover => switch::switchover(&context).await,
         }
     };
-    Some(match done.await {
+    let done = done.await;
+    if action == Action::Repair {
+        tell_iris(&done);
+    }
+    Some(match done {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(problem) => {

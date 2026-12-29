@@ -7,13 +7,12 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
 use super::files::control;
-use crate::host::systemctl;
+use crate::host::{systemctl, unit_property};
 
 const RUNUSER: &str = "/usr/sbin/runuser";
 const LIST: &str = "/usr/bin/pg_lsclusters";
 const PSQL: &str = "/usr/bin/psql";
-/// With the password for the replication, beside `pg_hba.conf`.
-pub const PASSFILE: &str = "iris.pgpass";
+pub use iris_db::switch::PASSFILE;
 
 /// So that the password is in no log of the server.
 const QUIET: &str = "SET log_statement = 'none'; SET log_min_duration_statement = -1; \
@@ -106,6 +105,14 @@ impl Local {
         std::path::Path::new(&path).exists()
     }
 
+    /// Whether somebody has stopped it. `false` if it runs, or ended by itself.
+    pub fn was_stopped(&self) -> bool {
+        !matches!(
+            unit_property(&self.unit(), "ActiveState").as_str(),
+            "active" | "failed"
+        )
+    }
+
     fn unit(&self) -> String {
         format!("postgresql@{}-{}.service", self.version, self.name)
     }
@@ -143,6 +150,11 @@ impl Local {
         run(PSQL, &args, &format!("{QUIET}{text}"))
     }
 
+    /// As the administrator, in another database than `postgres`.
+    pub fn sql_in(&self, database: &str, text: &str) -> Result<String, String> {
+        self.sql(&format!("\\connect \"{database}\"\n{QUIET}{text}"))
+    }
+
     pub fn answers(&self) -> bool {
         self.sql("SELECT 1").is_ok()
     }
@@ -178,6 +190,49 @@ impl Local {
         self.write(&format!("{folder}/standby.signal"), "")
     }
 
+    /// The settings in `folder` that were changed with SQL.
+    pub fn auto_conf(&self, folder: &str) -> Result<String, String> {
+        self.read(&format!("{folder}/postgresql.auto.conf"))
+    }
+
+    pub fn write_auto_conf(&self, folder: &str, text: &str) -> Result<(), String> {
+        self.write(&format!("{folder}/postgresql.auto.conf"), text)
+    }
+
+    /// Beside the data, which `pg_rewind` changes. While it is there, the data may be a mix of
+    /// two servers, and can only be replaced.
+    pub fn mixed(&self) -> String {
+        format!("{}.iris-mixed", self.data)
+    }
+
+    pub fn is_mixed(&self) -> bool {
+        run("/usr/bin/test", &["-e", &self.mixed()], "").is_ok()
+    }
+
+    /// Fetches what differs from the server `from` (address, port).
+    pub fn rewind(&self, from: (&str, u16)) -> Result<(), String> {
+        let source = format!(
+            "host={} port={} user={} dbname=postgres connect_timeout=5",
+            from.0,
+            from.1,
+            super::files::ROLE
+        );
+        self.write(&self.mixed(), "")?;
+        let config = self.config("postgresql.conf");
+        let done = as_postgres(&self.program("pg_rewind"))
+            .args(["-D", &self.data, "--config-file", &config])
+            .args(["--source-server", &source])
+            .env("PGPASSFILE", self.config(PASSFILE))
+            .stdin(Stdio::null())
+            .process_group(0)
+            .status()
+            .map_err(|e| format!("pg_rewind could not be started: {e}"))?;
+        if done.success() {
+            return self.remove(&self.mixed());
+        }
+        Err("the differences could not be fetched: see the message above".into())
+    }
+
     /// Whether the data can be moved to another folder and removed later.
     pub fn check_folder(&self) -> Result<(), String> {
         let data = std::path::Path::new(&self.data);
@@ -199,12 +254,12 @@ impl Local {
     }
 
     /// Copies the server `from` (address, port), and makes the slot there.
-    pub fn copy(&self, from: (&str, u16), to: &str) -> Result<(), String> {
+    pub fn copy(&self, from: (&str, u16), slot: &str, to: &str) -> Result<(), String> {
         let port = from.1.to_string();
         let done = as_postgres(&self.program("pg_basebackup"))
             .args(["-h", from.0, "-p", &port, "-U", super::files::ROLE, "-w"])
             .args(["-D", to, "-X", "stream", "-c", "fast"])
-            .args(["-C", "-S", super::files::SLOT])
+            .args(["-C", "-S", slot])
             .env("PGPASSFILE", self.config(PASSFILE))
             .stdin(Stdio::null())
             .status()

@@ -2,7 +2,7 @@
 
 Without PostgreSQL nobody can sign in to Iris, although mail goes on. With this, a second node holds a copy of the database that is always up to date, and one command makes it the primary. It needs no other service: PostgreSQL copies the data, and Iris finds the primary by itself.
 
-If a switch without a person is needed, a database cluster is the other way.
+With a third server, Iris can also switch by itself: see [The automatic switch](#the-automatic-switch-with-three-servers).
 
 ## What you need
 
@@ -49,7 +49,44 @@ Here `10.0.0.11` is the primary and `10.0.0.12` the second server.
 
 Memory settings such as `shared_buffers` are not copied. Set them on the second server as on the primary.
 
+## The automatic switch, with three servers
+
+With PostgreSQL on all three nodes, Iris makes a standby the primary if the primary is lost, and repairs the old one when it comes back. It is off until you turn it on.
+
+**What to expect**
+
+- Iris waits 15 seconds, then switches. Nobody can use the web interface for about 20 to 35 seconds. Mail goes on.
+- **Nothing that Iris has confirmed is lost.** Each change waits until one of the two standbys has it, which takes about as long as a ping between the servers. If both standbys are away, changes wait until one is back.
+- It switches only if more than half of the Iris nodes do not reach the primary, and only if both other servers answer. So it handles the loss of one server. After a second loss, nothing is switched.
+- A restart of Iris, or of PostgreSQL within 15 seconds, switches nothing.
+- The leader role of Iris follows the primary after a minute.
+
+**What you need in addition**: PostgreSQL 15 or later with the same version on all three nodes, an Iris node on each of them, and on each the space for the whole database plus 20 % and 1 GB. All Iris nodes must have this version.
+
+1. Name all three servers in `IRIS_DATABASE_HOSTS` on every node, as [above](#setting-it-up).
+2. On the primary: `sudo iris database prepare --restart`. This restarts PostgreSQL once, for a setting that a repair needs. Do this too if you already have a standby.
+3. On every node, one after the other: `sudo systemctl restart iris`
+4. On each of the two others: `sudo iris database standby`. An existing standby of two servers needs `sudo iris database rejoin` instead.
+5. When `sudo iris database status` shows both as standbys: `sudo iris database auto on`, on any node. It checks everything first, and says what is missing.
+
+`sudo iris database auto off` turns it off again. Do this before you change or remove a server.
+
+**When a server comes back** after a switch, Iris repairs it within about a minute: it fetches only the differences, or copies everything if that is not possible. Changes that only this server had are removed there. These were never confirmed. If you stopped PostgreSQL yourself with `systemctl stop`, Iris leaves it alone until you start it.
+
+**Planned maintenance**: `sudo iris database switchover` on any node, if you want to move the primary away first.
+
+**What it does not cover**
+
+- If the Iris nodes reach the primary but both standbys do not, changes wait and nothing is switched. Self Test shows it.
+- If more than half of the Iris nodes are lost, nobody can decide. If you are sure that the primary is off: `sudo iris database auto off --force`, or without a majority `sudo iris database promote --force`.
+- A mistake, such as a deleted rule, is on all three at once. Keep making backups.
+
+**An older version of Iris cannot start any more on a node once this was on**, because it does not know these entries in `cluster.data_dir`.
+
 ## If the primary is lost
+
+This is for two servers, or if the automatic switch is off.
+
 
 1. If it only restarts, wait: Iris goes on by itself, and nothing is lost.
 2. If it stays away, on the standby: `sudo iris database promote`. Iris uses it within about 15 seconds.
@@ -85,7 +122,9 @@ On the primary: `sudo iris database switchover`. It swaps both without losing an
 - The role `iris_replication`, which may replicate and call `pg_promote`, but read no table by a query. It can copy **everything in this PostgreSQL**, also other databases, and its password follows from `cluster.secret`. So whoever has this secret and reaches the port from one of the two servers has all data.
 - `/etc/postgresql/VERSION/main/conf.d/iris.conf`, `iris.pgpass` and a marked part at the top of `pg_hba.conf`.
 - The connection for the copy is encrypted only if PostgreSQL has a certificate (`ssl = on`, the default of Debian and Ubuntu), and the certificate is not checked. Use a private network.
-- The slot `iris_standby`. It keeps at most 10 GB for a standby that is away.
+- With three servers: `ALTER SYSTEM` settings for the primary that each standby follows, and `synchronous_standby_names` while the automatic switch is on. The table `database_primary` in the database of Iris.
+- The units `iris-database-repair.socket` and `iris-database-repair@.service`. Iris itself is not root. It can only start `iris database repair` through them, which checks again whether a repair is right.
+- The slot `iris_standby`, or with three servers one for each standby, such as `iris_10_0_0_12`. Each keeps at most 10 GB for a standby that is away.
 - `database.json` in `cluster.data_dir` of each node: the newest timeline of the database.
 
 To go back to one server: remove `IRIS_DATABASE_HOSTS` on all nodes, make `IRIS_DATABASE_DSN` point to the primary, restart Iris, stop PostgreSQL on the other server, and on the primary run `SELECT pg_drop_replication_slot('iris_standby')`.

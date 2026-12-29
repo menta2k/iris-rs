@@ -1,12 +1,13 @@
-//! Uses the current primary of two servers, and moves to the other one after a switch
-//! (spec 032). All repositories keep the one pool that this makes.
+//! Uses the current primary of up to three servers, and moves to another one after a switch
+//! (specs 032 and 033). All repositories keep the one pool that this makes.
 
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iris_cluster::database::{confirmed, DatabasePeers, Known, PeerAnswer, Timelines};
-use iris_core::database_state::{DatabaseServer, DatabaseState, ServerRole};
+use iris_cluster::switch::{DatabaseDecisions, Decisions};
+use iris_core::database_state::{AutoSwitch, DatabaseServer, DatabaseState, ServerRole};
 use iris_core::DomainError;
 use sqlx::postgres::{PgConnectOptions, PgConnection, PgPoolOptions};
 use sqlx::{ConnectOptions, Connection, PgPool};
@@ -18,21 +19,23 @@ const EVERY: Duration = Duration::from_secs(3);
 /// How long a request waits for a connection. Without a primary there is none.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_WAITING_EVERY: u32 = 10;
+/// With the automatic switch, a node without the others stops using the database after this,
+/// which is before they switch.
+const ALONE_FOR: Duration = Duration::from_secs(10);
 
 /// The timeline is the first part of the name of a WAL file. A standby gives none.
 /// With `pg_catalog`, so that no function of a user can stand in for these.
-const PROBE: &str = "SELECT \
-    (SELECT system_identifier::pg_catalog.text FROM pg_catalog.pg_control_system()), \
-    pg_catalog.pg_is_in_recovery(), \
+pub(crate) const PROBE: &str = "SELECT \
+    (SELECT system_identifier::pg_catalog.text FROM pg_catalog.pg_control_system()) AS system, \
     CASE WHEN NOT pg_catalog.pg_is_in_recovery() THEN (pg_catalog.concat('x', \
         pg_catalog.left(pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()), 8)) \
-        ::pg_catalog.bit(32))::pg_catalog.int4 END, \
-    pg_catalog.pg_wal_lsn_diff(CASE WHEN pg_catalog.pg_is_in_recovery() \
+        ::pg_catalog.bit(32))::pg_catalog.int4 END AS timeline, \
+    coalesce(pg_catalog.pg_wal_lsn_diff(CASE WHEN pg_catalog.pg_is_in_recovery() \
         THEN pg_catalog.pg_last_wal_replay_lsn() \
-        ELSE pg_catalog.pg_current_wal_lsn() END, '0/0')::pg_catalog.int8";
+        ELSE pg_catalog.pg_current_wal_lsn() END, '0/0')::pg_catalog.int8, 0) AS position";
 
 /// What a server says about itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct Server {
     /// The same for all copies of a database.
     pub system: String,
@@ -43,13 +46,7 @@ pub struct Server {
 }
 
 async fn ask(conn: &mut PgConnection) -> Result<Server, sqlx::Error> {
-    let row: (String, bool, Option<i32>, Option<i64>) =
-        sqlx::query_as(PROBE).fetch_one(conn).await?;
-    Ok(Server {
-        system: row.0,
-        timeline: row.2,
-        position: row.3.unwrap_or_default(),
-    })
+    sqlx::query_as(PROBE).fetch_one(conn).await
 }
 
 /// `None` if it does not answer in time.
@@ -69,6 +66,18 @@ pub async fn probe(options: &PgConnectOptions) -> Option<Server> {
         }
         Err(_) => None,
     }
+}
+
+/// The timeline in the data of the server, see `switch::Servers::mark`.
+async fn marked(options: &PgConnectOptions) -> Option<i32> {
+    let answer = async {
+        let mut conn = options.connect().await?;
+        let sql = "SELECT timeline FROM public.database_primary";
+        sqlx::query_scalar(sql).fetch_one(&mut conn).await
+    };
+    let answer: Result<i32, sqlx::Error> =
+        tokio::time::timeout(PROBE_TIMEOUT, answer).await.ok()?;
+    answer.ok()
 }
 
 /// A server with its address as it was configured.
@@ -117,6 +126,7 @@ pub fn ours(
     timelines: &Timelines,
 ) -> Result<(String, Vec<Option<Server>>), String> {
     let mut systems: Vec<&str> = found.iter().flatten().map(|s| s.system.as_str()).collect();
+    systems.sort_unstable();
     systems.dedup();
     let known = |s: &&str| {
         let known = timelines.learn(s, Known::default());
@@ -130,7 +140,7 @@ pub fn ours(
             [one] => one,
             _ => {
                 return Err(
-                    "the two servers hold different databases: stop PostgreSQL on the \
+                    "the servers hold different databases: stop PostgreSQL on the \
                             one that is not set up as the standby yet"
                         .into(),
                 )
@@ -160,7 +170,7 @@ pub fn choose(found: &[Option<Server>], known: i32) -> Choice {
     primaries.sort_by_key(|(_, timeline)| std::cmp::Reverse(*timeline));
     match primaries[..] {
         [(_, a), (_, b), ..] if a == b => {
-            Choice::None("both servers act as the primary of the same timeline".into())
+            Choice::None("two servers act as the primary of the same timeline".into())
         }
         [(i, timeline), ..] if timeline >= known => Choice::Use(i),
         [_, ..] => Choice::None(
@@ -261,6 +271,10 @@ pub struct Follower {
     hosts: Vec<Host>,
     timelines: Arc<Timelines>,
     peers: Option<Arc<dyn DatabasePeers>>,
+    /// With the automatic switch (spec 033).
+    decisions: Option<Arc<dyn DatabaseDecisions>>,
+    /// Since when fewer than half of the nodes confirm the primary.
+    alone: Option<Instant>,
     pool: PgPool,
     gate: Arc<Gate>,
     lag: Lag,
@@ -306,11 +320,27 @@ impl Follower {
             hosts,
             timelines,
             peers,
+            decisions: None,
+            alone: None,
             pool,
             gate,
             lag: Lag::default(),
             system: None,
             state: watch::Sender::new(DatabaseState::default()),
+        }
+    }
+
+    /// Follows the decisions of the cluster (spec 033).
+    #[must_use]
+    pub fn with_decisions(mut self, decisions: Option<Arc<dyn DatabaseDecisions>>) -> Self {
+        self.decisions = decisions;
+        self
+    }
+
+    fn decided(&self) -> Result<Decisions, String> {
+        match &self.decisions {
+            Some(d) => d.now().map_err(|e| e.message),
+            None => Ok(Decisions::default()),
         }
     }
 
@@ -358,9 +388,48 @@ impl Follower {
         let state = DatabaseState {
             servers: self.describe(&found),
             problem: problem.clone(),
+            auto: self.auto(),
         };
         self.state.send_replace(state);
         problem
+    }
+
+    fn auto(&self) -> Option<AutoSwitch> {
+        if self.hosts.len() < 3 {
+            return None;
+        }
+        let now = self.decided().ok()?;
+        Some(AutoSwitch {
+            on: now.auto,
+            switches: now.number,
+            pending: now.pending().map(Into::into),
+        })
+    }
+
+    /// The rules of the automatic switch for a primary that this node would use.
+    async fn may_use(&mut self, next: &Accepted, sure: bool) -> Result<(), String> {
+        let now = self.decided()?;
+        if !now.auto {
+            return Ok(());
+        }
+        if sure {
+            self.alone = None;
+        } else if self.alone.get_or_insert_with(Instant::now).elapsed() > ALONE_FOR {
+            self.gate.set(None);
+            return Err("fewer than half of the Iris nodes answer".into());
+        }
+        if self.gate.now().0.as_ref() == Some(next) {
+            return Ok(());
+        }
+        let host = &self.hosts[next.host];
+        if marked(&host.options).await == Some(next.timeline) {
+            return Ok(());
+        }
+        self.gate.set(None);
+        Err(format!(
+            "no standby has confirmed yet that {} is the primary",
+            host.address
+        ))
     }
 
     fn known(&self, system: &str, seen: i32) -> Result<Known, String> {
@@ -389,6 +458,12 @@ impl Follower {
                 return Err(problem);
             }
         };
+        // The server from before may have changes that the new one lacks.
+        let pending = self.decided()?.pending().map(ToString::to_string);
+        let pending = pending.filter(|_| !known.decided);
+        if pending.is_some() {
+            self.gate.set(None);
+        }
         let i = match choose(&found, known.timeline) {
             Choice::Use(i) => i,
             Choice::None(problem) => {
@@ -401,6 +476,9 @@ impl Follower {
             }
         };
         self.timelines.set_seen(Some(known.timeline));
+        if let Some(server) = pending {
+            return Err(format!("the database moves to {server}"));
+        }
         let sure = confirmed(known.timeline, &answers);
         if sure && known.decided {
             let settled = self.timelines.settle(&system, known.timeline);
@@ -411,6 +489,9 @@ impl Follower {
             system,
             timeline: known.timeline,
         };
+        if !known.decided {
+            self.may_use(&next, sure).await?;
+        }
         if current.as_ref() == Some(&next) {
             return Ok(());
         }

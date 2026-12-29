@@ -111,6 +111,11 @@ pub trait DatabaseDecisions: Send + Sync {
         false
     }
 
+    /// Lets another node become the leader instead of this one.
+    async fn hand_over(&self, to: &str) -> Result<(), DomainError> {
+        Err(DomainError::conflict(format!("{to} is not in a cluster")))
+    }
+
     /// The decisions, once it is certain that no earlier one can still be added: one that seemed
     /// to fail may only have been late. Needed before each change of a server.
     async fn sure(&self) -> Result<Decisions, DomainError> {

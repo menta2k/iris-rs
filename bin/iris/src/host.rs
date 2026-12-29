@@ -74,6 +74,19 @@ impl Host for Machine {
     }
 }
 
+/// Replaces a file of systemd in one step.
+pub fn write_unit(path: &str, text: &str) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{path} cannot be written: {e}");
+    if let Some(folder) = Path::new(path).parent() {
+        std::fs::create_dir_all(folder).map_err(failed)?;
+    }
+    let new = format!("{path}.new");
+    std::fs::write(&new, text).map_err(failed)?;
+    std::fs::rename(&new, path).map_err(failed)?;
+    println!("✓ wrote {path}");
+    Ok(())
+}
+
 /// A property of a unit; empty if there is no such unit.
 pub fn unit_property(unit: &str, name: &str) -> String {
     let run = Command::new(SYSTEMCTL)

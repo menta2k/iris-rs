@@ -45,4 +45,24 @@ describe('DatabaseServers', () => {
     await flushPromises()
     expect(wrapper.get('[role=alert]').text()).toContain('could not be loaded')
   })
+
+  it('shows whether Iris can switch by itself', async () => {
+    const auto = (on: boolean, level: string, detail: string, advice = '') => ({
+      on, level, detail, advice, switches: 1, pending: null,
+    })
+    const data = [server('a:5432', 'primary', 'ok', 'Iris uses it')]
+    vi.mocked(apiFetch).mockResolvedValue({ data, auto: auto(true, 'warning', 'only one standby follows') })
+    const wrapper = mount(DatabaseServers, { props: { version: 1 } })
+    await flushPromises()
+    expect(wrapper.get('.auto').text()).toMatch(/Automatic switch\s*check\s*only one standby follows/)
+    vi.mocked(apiFetch).mockResolvedValue({ data, auto: auto(false, 'ok', 'nobody does it', 'Run `sudo iris database auto on`.') })
+    await wrapper.setProps({ version: 2 })
+    await flushPromises()
+    expect(wrapper.get('.auto .badge').text()).toBe('off')
+    expect(wrapper.get('.auto code').text()).toBe('sudo iris database auto on')
+    vi.mocked(apiFetch).mockResolvedValue({ data, auto: null })
+    await wrapper.setProps({ version: 3 })
+    await flushPromises()
+    expect(wrapper.find('.auto').exists()).toBe(false)
+  })
 })

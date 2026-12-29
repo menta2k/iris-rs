@@ -96,6 +96,21 @@ export interface DatabaseServer {
   advice: string
 }
 
-/** Empty if Iris was given only one server. */
-export const fetchDatabaseServers = async (): Promise<DatabaseServer[]> =>
-  (await apiFetch<{ data: DatabaseServer[] }>('/cluster/database')).data
+/** Whether Iris moves the database by itself (spec 033). */
+export interface AutoSwitch {
+  on: boolean
+  switches: number
+  pending: string | null
+  level: DatabaseServer['level']
+  detail: string
+  advice: string
+}
+
+export interface DatabaseServers {
+  /** Empty if Iris was given only one server. */
+  data: DatabaseServer[]
+  /** Only with three servers. */
+  auto: AutoSwitch | null
+}
+
+export const fetchDatabaseServers = (): Promise<DatabaseServers> => apiFetch<DatabaseServers>('/cluster/database')

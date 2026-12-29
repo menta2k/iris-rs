@@ -183,8 +183,11 @@ async fn the_leader_role_can_be_handed_over() {
     for _ in 0..2 {
         let old = leader(&nodes).await;
         let to = (old + 1) % 3;
-        assert!(nodes[to].hand_over("n0").await.is_err(), "not the leader");
-        nodes[old].hand_over(&format!("n{to}")).await.unwrap();
+        assert!(
+            nodes[to].hand_over_to("n0").await.is_err(),
+            "not the leader"
+        );
+        nodes[old].hand_over_to(&format!("n{to}")).await.unwrap();
         let end = Instant::now() + Duration::from_secs(8);
         while !nodes[to].leadership().is_leader() {
             assert!(Instant::now() < end, "n{to} did not become the leader");
