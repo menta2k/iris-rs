@@ -337,6 +337,8 @@ pub trait AnalyticsRepository: Send + Sync {
         since: DateTime<Utc>,
         filter: &StatsFilter,
     ) -> DomainResult<StatsTable>;
+    /// Numbers per routing rule; the key is empty for mail that no rule matched.
+    async fn rules(&self, since: DateTime<Utc>) -> DomainResult<StatsTable>;
     /// Oldest first; hours or days without mail are left out.
     async fn timeline(
         &self,

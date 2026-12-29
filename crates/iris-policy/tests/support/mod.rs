@@ -201,6 +201,7 @@ pub fn group(name: &str, members: &[&Vmta]) -> VmtaGroup {
 
 pub fn rule(priority: i32, pool: &str) -> RoutingRule {
     RoutingRule {
+        name: String::new(),
         id: Uuid::new_v4(),
         priority,
         match_type: "recipient_domain".into(),

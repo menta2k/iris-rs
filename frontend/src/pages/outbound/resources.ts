@@ -228,8 +228,15 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     description:
       'Send mail through a VMTA group or a single VMTA by what it matches: a recipient domain, a full recipient email address, the sender’s IP/CIDR, or a classifying header.',
     path: '/routing-rules',
-    columns: ['priority', 'match_type', 'egress_pool', 'enabled'],
+    columns: ['name', 'priority', 'match_type', 'egress_pool', 'enabled'],
     fields: [
+      {
+        key: 'name',
+        label: 'Name (shown in Mail Logs and on the dashboard)',
+        type: 'text',
+        required: true,
+        placeholder: 'Newsletters',
+      },
       { key: 'priority', label: 'Priority (lower wins)', type: 'number', default: 100 },
       {
         key: 'match_type',

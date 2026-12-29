@@ -142,6 +142,8 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
         peer,
         queue: str_field(v, "queue"),
         node: str_field(v, "nodeid"),
+        // The policy notes it, also if no rule matched.
+        routing_rule: v.get("meta").and_then(|m| str_field(m, "iris_rule")),
     })
 }
 

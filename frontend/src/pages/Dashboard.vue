@@ -9,6 +9,7 @@ import ActivityPanel from '../components/ActivityPanel.vue'
 import { fetchAlertSummary, type AlertSummary } from '../services/alerts'
 import NodeServices from '../components/NodeServices.vue'
 import TopProviders from '../components/TopProviders.vue'
+import RoutingRuleStats from '../components/RoutingRuleStats.vue'
 
 interface Summary {
   total_messages: number
@@ -129,6 +130,7 @@ const configDrift = computed(
     </p>
 
     <ActivityPanel :key="version" :hours="hours" :partial="!!summary?.counted_from" />
+    <RoutingRuleStats :key="'rules'+version" :hours="hours" />
     <TopProviders :key="'providers'+version" />
     <details class="history">
       <summary>Historical statistics and message sizes</summary>

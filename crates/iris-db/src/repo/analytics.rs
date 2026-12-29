@@ -12,7 +12,7 @@ use iris_core::analytics::{
 };
 use iris_core::{DomainResult, Provider};
 use sqlx::postgres::PgRow;
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 use super::map_sqlx;
 
@@ -97,6 +97,31 @@ impl PgAnalyticsRepository {
         Ok(rows.iter().filter_map(group).collect())
     }
 
+    /// The same per routing rule, for mail of which it is known.
+    async fn count_rules(tx: &mut PgConnection, hour: DateTime<Utc>) -> sqlx::Result<()> {
+        // Raw data that was deleted meanwhile must not lower a count.
+        sqlx::query(
+            "WITH found AS (
+                 SELECT routing_rule AS rule, CASE type WHEN 'Delivery' THEN 'delivered'
+                            WHEN 'Bounce' THEN 'bounced' WHEN 'Expiration' THEN 'expired'
+                            WHEN 'TransientFailure' THEN 'deferred' END AS kind, count(*) AS n
+                 FROM (SELECT routing_rule, type, provider FROM mail_records
+                       WHERE occurred_at >= $1 AND occurred_at < $1 + interval '1 hour'
+                       UNION ALL
+                       SELECT routing_rule, type, provider FROM mail_events
+                       WHERE occurred_at >= $1 AND occurred_at < $1 + interval '1 hour') events
+                 WHERE routing_rule IS NOT NULL AND provider IS DISTINCT FROM 'internal'
+                 GROUP BY 1, 2)
+             INSERT INTO routing_stats_hourly AS s (hour, rule, kind, count)
+             SELECT $1, rule, kind, n FROM found WHERE kind IS NOT NULL
+             ON CONFLICT (hour, rule, kind) DO UPDATE SET count = greatest(s.count, EXCLUDED.count)",
+        )
+        .bind(hour)
+        .execute(tx)
+        .await
+        .map(drop)
+    }
+
     /// Counts an hour again. A kind of which there was more before is kept: then
     /// its raw data has been deleted meanwhile.
     async fn count(&self, hour: DateTime<Utc>) -> sqlx::Result<()> {
@@ -144,6 +169,7 @@ impl PgAnalyticsRepository {
         .bind(rows.iter().map(|r| r.count).collect::<Vec<i64>>())
         .execute(&mut *tx)
         .await?;
+        Self::count_rules(&mut tx, hour).await?;
         tx.commit().await
     }
 
@@ -235,11 +261,15 @@ impl AnalyticsRepository for PgAnalyticsRepository {
     async fn refresh(&self, budget: std::time::Duration) -> DomainResult<bool> {
         let started = Instant::now();
         self.count_new().await.map_err(map_sqlx)?;
-        sqlx::query("DELETE FROM mail_stats_hourly WHERE hour < now() - make_interval(days => $1)")
+        for table in ["mail_stats_hourly", "routing_stats_hourly"] {
+            sqlx::query(&format!(
+                "DELETE FROM {table} WHERE hour < now() - make_interval(days => $1)"
+            ))
             .bind(days(STATISTICS_DAYS))
             .execute(&self.pool)
             .await
             .map_err(map_sqlx)?;
+        }
         while started.elapsed() < budget {
             if self.count_older().await.map_err(map_sqlx)?.is_none() {
                 return Ok(false);
@@ -298,6 +328,41 @@ impl AnalyticsRepository for PgAnalyticsRepository {
             deferrals_since,
             updated_at: state.get("processed_until"),
             counted_from: (!done && from > since).then_some(from),
+        })
+    }
+
+    async fn rules(&self, since: DateTime<Utc>) -> DomainResult<StatsTable> {
+        let state = sqlx::query(
+            "SELECT processed_until,
+                    (SELECT min(hour) FROM mail_stats_hourly
+                     WHERE hour >= date_trunc('hour', $1, 'UTC')
+                       AND kind IN ('received', 'deferred')) AS deferrals_since
+             FROM statistics_state",
+        )
+        .bind(since)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        let rows = sqlx::query(&format!(
+            "SELECT rule AS key, {SUMS} FROM routing_stats_hourly
+             WHERE hour >= date_trunc('hour', $1, 'UTC') GROUP BY rule
+             ORDER BY sum(count) FILTER (WHERE kind <> 'deferred') DESC NULLS LAST, rule"
+        ))
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
+        let group = |r: &PgRow| GroupCounts {
+            key: r.get("key"),
+            counts: counts(r),
+            complaints_known: false,
+        };
+        Ok(StatsTable {
+            groups: rows.iter().map(group).collect(),
+            deferrals_since: state.get("deferrals_since"),
+            updated_at: state.get("processed_until"),
+            // Mail from before has no rule, so there is nothing to wait for.
+            counted_from: None,
         })
     }
 

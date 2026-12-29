@@ -54,6 +54,7 @@ pub fn snapshot() -> ConfigSnapshot {
             members: members.collect(),
         }],
         routing_rules: vec![RoutingRule {
+            name: String::new(),
             id: Uuid::new_v4(),
             priority: 1,
             match_type: "mailclass".into(),

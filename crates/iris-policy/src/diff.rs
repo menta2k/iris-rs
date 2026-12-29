@@ -78,8 +78,11 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str) -> &'a str {
     fields.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// Routing rules have no name of their own.
+/// Routing rules of earlier versions have no name.
 fn rule_name(fields: &Map<String, Value>) -> String {
+    if !text(fields, "name").is_empty() {
+        return text(fields, "name").to_string();
+    }
     let priority = fields.get("priority").and_then(Value::as_i64);
     let target = [text(fields, "egress_pool"), text(fields, "mailclass")]
         .into_iter()

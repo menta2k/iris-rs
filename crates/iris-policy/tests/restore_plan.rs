@@ -219,6 +219,22 @@ fn changed_entries_go_back() {
     assert_eq!(touched(&change).len(), 4);
 }
 
+/// Versions from before rules had names do not remove them.
+#[test]
+fn names_of_routing_rules_stay() {
+    let then = catalog();
+    let mut now = then.clone();
+    now.routing_rules[0].name = "News".into();
+    let (same, change) = plan(&then, &now);
+    assert!(same.changes.is_empty(), "{:?}", same.changes);
+    assert!(change.routing_rules.is_empty());
+    now.routing_rules[0].priority = 99;
+    let (back, change) = plan(&then, &now);
+    assert_eq!(back.changes[0].name, "News");
+    let rule = &change.routing_rules[0];
+    assert_eq!((rule.name.as_str(), rule.priority), ("News", 10));
+}
+
 /// Passwords in addresses are not kept, so the current one stays. If there is none, the
 /// restore is refused instead of saving a masked address.
 #[test]

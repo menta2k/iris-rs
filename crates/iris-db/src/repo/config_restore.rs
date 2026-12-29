@@ -158,14 +158,15 @@ async fn group(tx: &mut PgConnection, g: &VmtaGroup) -> DomainResult<()> {
 async fn rule(tx: &mut PgConnection, r: &RoutingRule) -> DomainResult<()> {
     let q = sqlx::query(
         "INSERT INTO routing_rules (id, priority, match_type, match_header, match_conditions,
-             match_recipient, match_sender_ip, mailclass, egress_pool, enabled)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             match_recipient, match_sender_ip, mailclass, egress_pool, enabled, name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          ON CONFLICT (id) DO UPDATE SET priority = EXCLUDED.priority,
              match_type = EXCLUDED.match_type, match_header = EXCLUDED.match_header,
              match_conditions = EXCLUDED.match_conditions,
              match_recipient = EXCLUDED.match_recipient,
              match_sender_ip = EXCLUDED.match_sender_ip, mailclass = EXCLUDED.mailclass,
-             egress_pool = EXCLUDED.egress_pool, enabled = EXCLUDED.enabled, updated_at = now()",
+             egress_pool = EXCLUDED.egress_pool, enabled = EXCLUDED.enabled,
+             name = EXCLUDED.name, updated_at = now()",
     )
     .bind(r.id)
     .bind(r.priority)
@@ -176,7 +177,8 @@ async fn rule(tx: &mut PgConnection, r: &RoutingRule) -> DomainResult<()> {
     .bind(&r.match_sender_ip)
     .bind(&r.mailclass)
     .bind(&r.egress_pool)
-    .bind(r.enabled);
+    .bind(r.enabled)
+    .bind(&r.name);
     run(tx, q).await.map(drop)
 }
 

@@ -122,6 +122,9 @@ pub struct VmtaGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoutingRule {
     pub id: Uuid,
+    /// Empty for rules from before names existed, see [`RoutingRule::label`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub priority: i32,
     /// What the rule matches on: `recipient_domain` | `recipient_email` |
     /// `sender_ip` | `mailclass`. Empty means "infer from the populated legacy
@@ -134,6 +137,34 @@ pub struct RoutingRule {
     pub mailclass: String,
     pub egress_pool: String,
     pub enabled: bool,
+}
+
+/// Longest name of a routing rule, in characters.
+pub const MAX_RULE_NAME: usize = 100;
+
+impl RoutingRule {
+    /// Its name or, if it has none, what it matches and where it sends.
+    #[must_use]
+    pub fn label(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        let filled = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let first = &self.match_conditions["any"][0];
+        let what = filled(&self.match_recipient)
+            .filter(|_| !matches!(self.match_type.as_str(), "sender_ip" | "mailclass"))
+            .or_else(|| filled(&self.match_sender_ip).filter(|_| self.match_type != "mailclass"))
+            .unwrap_or_else(|| match filled(&self.match_header) {
+                _ if first.is_object() => {
+                    format!("{}: {}", text(&first["header"]), text(&first["value"]))
+                }
+                Some(header) => format!("{header}: {}", text(&self.match_conditions["equals"])),
+                None => format!("priority {}", self.priority),
+            });
+        let label = format!("{what} to {}", self.egress_pool);
+        label.chars().take(MAX_RULE_NAME).collect()
+    }
 }
 
 /// A delivery blueprint (seed + status).
@@ -170,6 +201,8 @@ pub struct MailRecord {
     pub mailclass: Option<String>,
     pub classification: Option<String>,
     pub egress_source: Option<String>,
+    /// The routing rule at that time. Empty: none matched. `None`: not known.
+    pub routing_rule: Option<String>,
     pub diagnostic: Option<String>,
     pub response: Option<String>,
     pub next_attempt: Option<chrono::DateTime<chrono::Utc>>,

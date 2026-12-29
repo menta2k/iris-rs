@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.12.0: names of routing rules
+
+- **Routing rules have a name**, and **Mail Logs show which rule a message matched**, in the list,
+  in the details and in the history of a message. *No rule matched* is mail that used the default
+  route. Mail Logs can be filtered by both, under *More filters*.
+- **The dashboard shows how much mail each rule handled**, and how much of it was delivered, bounced
+  and deferred, for the chosen time. A click leads to that mail.
+- Existing rules get a name from what they match, such as `gmail.com to pool-a`, until you give them
+  one. API clients that do not send `name` keep working.
+- **Use Apply config once after all nodes are updated.** KumoMTA restarts by itself then, one node at
+  a time, because it reads the fields of its log records only when it starts. Mail received before
+  has no rule.
+- Records keep the name that the rule had then, so the numbers of a renamed rule start again.
+- API: `rule` and `no_rule` for `/mail-records`, and `/analytics/routing-rules?hours=24`.
+- Migration 0041 adds a column to three tables, an index, and a table for the hourly numbers.
+
 ## v0.11.0: shared sending limits
 
 - **One switch for sending limits that all nodes share**, under **Operations → Operations Console**,

@@ -42,6 +42,17 @@ export interface RateReport {
   counted_from: string | null
 }
 
+export interface RuleReport {
+  /** Most mail first. An empty rule is mail that no rule matched. */
+  rows: (RateRow & { rule: string })[]
+  deferrals_since: string | null
+  updated_at: string | null
+}
+
+export async function fetchRuleStats(hours: number): Promise<RuleReport> {
+  return (await apiFetch<{ data: RuleReport }>(`/analytics/routing-rules?hours=${hours}`)).data
+}
+
 export interface TimelinePoint extends Counts {
   at: string
 }

@@ -86,7 +86,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/vmta-groups/:id", patch(handlers::outbound::update_group))
         .route(
             "/routing-rules",
-            get(handlers::outbound::list_routing).post(handlers::outbound::create_routing),
+            get(handlers::routing_rules::list_routing)
+                .post(handlers::routing_rules::create_routing),
         )
         .route(
             "/default-route",
@@ -95,7 +96,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/routing-rules/:id",
-            patch(handlers::outbound::update_routing),
+            patch(handlers::routing_rules::update_routing),
         )
         .route(
             "/warmup-schedules",
@@ -189,6 +190,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/analytics/providers", get(handlers::analytics::providers))
         .route("/analytics/sources", get(handlers::analytics::sources))
+        .route(
+            "/analytics/routing-rules",
+            get(handlers::analytics::routing_rules),
+        )
         .route("/analytics/timeline", get(handlers::analytics::timeline))
         .route("/analytics/reasons", get(handlers::analytics::reasons))
         .route("/messages", get(handlers::messages::search))

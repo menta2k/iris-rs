@@ -205,6 +205,8 @@ pub struct NewVmtaGroup {
 /// Create/replace input for a routing rule.
 #[derive(Debug, Clone)]
 pub struct NewRoutingRule {
+    /// `None` leaves it as it is.
+    pub name: Option<String>,
     pub priority: i32,
     pub match_type: String,
     pub match_header: Option<String>,
@@ -387,6 +389,8 @@ pub struct NewMailRecord {
     pub node: Option<String>,
     /// Key of the [`crate::Provider`] it was sent to.
     pub provider: Option<String>,
+    /// The routing rule that matched. Empty: none did. `None`: not known.
+    pub routing_rule: Option<String>,
 }
 
 /// Filters for the Mail Logs query.
@@ -398,6 +402,8 @@ pub struct MailRecordFilter {
     pub domain: Option<String>,
     pub recipient: Option<String>,
     pub classification: Option<String>,
+    /// Name of a routing rule. Empty: mail that no rule matched.
+    pub routing_rule: Option<String>,
 }
 
 /// Persistence for mail records (the ingested KumoMTA logs).

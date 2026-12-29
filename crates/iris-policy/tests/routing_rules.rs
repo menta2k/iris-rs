@@ -24,6 +24,7 @@ fn vmta(name: &str, ip: &str) -> Vmta {
 
 fn sender_ip_rule(ip: &str, pool: &str) -> RoutingRule {
     RoutingRule {
+        name: String::new(),
         id: Uuid::new_v4(),
         priority: 5,
         match_type: "sender_ip".into(),
@@ -81,6 +82,7 @@ fn disabled_sender_ip_rule_is_not_rendered() {
 
 fn recipient_rule(match_type: &str, value: &str, pool: &str) -> RoutingRule {
     RoutingRule {
+        name: String::new(),
         id: Uuid::new_v4(),
         priority: 10,
         match_type: match_type.into(),
@@ -152,6 +154,7 @@ fn mailclass_rule_chains_conditions_as_or() {
     let snap = ConfigSnapshot {
         vmtas: vec![vmta("v-x", "10.70.0.31")],
         routing_rules: vec![RoutingRule {
+            name: String::new(),
             id: Uuid::new_v4(),
             priority: 1,
             match_type: "mailclass".into(),
