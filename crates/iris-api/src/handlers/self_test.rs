@@ -100,6 +100,10 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     let nodes = super::node_services::checks(svc).await?;
     targets.extend(nodes.into_iter().map(CheckTarget::Known));
 
+    // The spare copy of the database (spec 032).
+    let database = super::database::checks(svc);
+    targets.extend(database.into_iter().map(CheckTarget::Known));
+
     let report = iris_selftest::run(
         targets,
         SelfTestOptions::default(),

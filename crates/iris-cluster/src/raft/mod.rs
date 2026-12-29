@@ -9,12 +9,14 @@
 // boxing every storage/RPC result would fight the trait signatures we implement.
 #![allow(clippy::result_large_err)]
 
+pub mod database;
 pub mod node;
 pub mod rpc;
 pub mod store;
 pub mod transport;
 pub mod type_config;
 
+pub use database::NodePeers;
 pub use node::{RaftLeadership, RaftNode};
 pub use store::RedbStore;
 pub use transport::Signer;

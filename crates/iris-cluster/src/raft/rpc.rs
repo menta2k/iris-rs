@@ -88,6 +88,27 @@ impl ReplayGuard {
 
 // ----------------------------- client side --------------------------------
 
+/// An authenticated request to the node `to` (address, id).
+pub(super) fn signed_post(
+    client: &reqwest::Client,
+    signer: &Signer,
+    to: (&str, NodeId),
+    path: &str,
+    body: Vec<u8>,
+) -> reqwest::RequestBuilder {
+    let (base_url, target) = to;
+    let ts = now_secs();
+    let nonce = next_nonce();
+    let tag = signer.sign_request(path, target, ts, &nonce, &body);
+    client
+        .post(format!("{}{path}", base_url.trim_end_matches('/')))
+        .header(AUTH_HEADER, tag)
+        .header(TS_HEADER, ts.to_string())
+        .header(NONCE_HEADER, nonce)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(body)
+}
+
 /// A [`RaftNetwork`] to a single peer, created per target by [`NetworkFactory`].
 pub struct NetworkClient {
     client: reqwest::Client,
@@ -117,21 +138,8 @@ impl NetworkClient {
         E: std::error::Error + serde::de::DeserializeOwned,
     {
         let body = serde_json::to_vec(req).map_err(|e| RPCError::Network(NetworkError::new(&e)))?;
-        let ts = now_secs();
-        let nonce = next_nonce();
-        let tag = self
-            .signer
-            .sign_request(path, self.target, ts, &nonce, &body);
-        let url = format!("{}{}", self.base_url.trim_end_matches('/'), path);
-
-        let resp = self
-            .client
-            .post(&url)
-            .header(AUTH_HEADER, tag)
-            .header(TS_HEADER, ts.to_string())
-            .header(NONCE_HEADER, nonce)
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
-            .body(body)
+        let to = (self.base_url.as_str(), self.target);
+        let resp = signed_post(&self.client, &self.signer, to, path, body)
             .send()
             .await
             .map_err(|e| RPCError::Unreachable(Unreachable::new(&e)))?;
@@ -218,16 +226,58 @@ impl RaftNetworkFactory<TypeConfig> for NetworkFactory {
 
 // ----------------------------- server side --------------------------------
 
-/// Serves the three Raft RPC endpoints for the local node. Verifies the HMAC on
-/// every request before forwarding it to the Raft core.
-pub struct RaftRpcServer {
-    raft: openraft::Raft<TypeConfig>,
+/// Checks that a request comes from a node of the cluster and is new.
+pub(super) struct Guard {
     signer: Signer,
     /// This node's own id — bound into every verified request so a captured
     /// request cannot be replayed against a different node (security review
     /// HIGH-1 target binding).
     node_id: NodeId,
     replay: Mutex<ReplayGuard>,
+}
+
+impl Guard {
+    pub(super) fn new(signer: Signer, node_id: NodeId) -> Self {
+        Self {
+            signer,
+            node_id,
+            replay: Mutex::new(ReplayGuard::default()),
+        }
+    }
+
+    /// The tag of an answer to the request with `sent` headers.
+    pub(super) fn sign_answer(&self, path: &str, sent: &HeaderMap, body: &[u8]) -> Option<String> {
+        let (ts, nonce) = request_id(sent)?;
+        Some(
+            self.signer
+                .sign_request(path, self.node_id, ts, nonce, body),
+        )
+    }
+}
+
+fn request_id(sent: &HeaderMap) -> Option<(u64, &str)> {
+    let header = |name: &str| sent.get(name)?.to_str().ok();
+    Some((header(TS_HEADER)?.parse().ok()?, header(NONCE_HEADER)?))
+}
+
+/// Whether the node `from` has given this answer to the request with `sent` headers.
+pub(super) fn answer_is_from(
+    signer: &Signer,
+    from: NodeId,
+    path: &str,
+    sent: &HeaderMap,
+    body: &[u8],
+    tag: &str,
+) -> bool {
+    request_id(sent)
+        .is_some_and(|(ts, nonce)| signer.verify_request(path, from, ts, nonce, body, tag))
+}
+
+/// Serves the three Raft RPC endpoints for the local node. Verifies the HMAC on
+/// every request before forwarding it to the Raft core.
+pub struct RaftRpcServer {
+    raft: openraft::Raft<TypeConfig>,
+    guard: Guard,
 }
 
 impl std::fmt::Debug for RaftRpcServer {
@@ -242,9 +292,7 @@ impl RaftRpcServer {
     pub fn new(raft: openraft::Raft<TypeConfig>, signer: Signer, node_id: NodeId) -> Self {
         Self {
             raft,
-            signer,
-            node_id,
-            replay: Mutex::new(ReplayGuard::default()),
+            guard: Guard::new(signer, node_id),
         }
     }
 }
@@ -266,8 +314,8 @@ pub fn router(server: Arc<RaftRpcServer>) -> Router {
 }
 
 /// Verify the HMAC tag, returning the raw body on success.
-fn verify<'a>(
-    server: &RaftRpcServer,
+pub(super) fn verify<'a>(
+    server: &Guard,
     path: &str,
     headers: &HeaderMap,
     body: &'a Bytes,
@@ -312,7 +360,7 @@ fn verify<'a>(
 /// A malformed body from an already-authenticated peer: log the serde detail
 /// locally for the operator, but return only a generic status to the wire so the
 /// parser internals are not echoed back (security review LOW-3).
-fn decode_err(path: &str, e: &serde_json::Error) -> Response {
+pub(super) fn decode_err(path: &str, e: &serde_json::Error) -> Response {
     tracing::warn!(target: "iris_cluster::raft", %path, error = %e, "rejected malformed Raft RPC body");
     (StatusCode::BAD_REQUEST, "malformed request body").into_response()
 }
@@ -343,7 +391,7 @@ async fn handle_append(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let bytes = match verify(&server, PATH_APPEND, &headers, &body) {
+    let bytes = match verify(&server.guard, PATH_APPEND, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
     };
@@ -359,7 +407,7 @@ async fn handle_vote(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let bytes = match verify(&server, PATH_VOTE, &headers, &body) {
+    let bytes = match verify(&server.guard, PATH_VOTE, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
     };
@@ -375,7 +423,7 @@ async fn handle_snapshot(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let bytes = match verify(&server, PATH_SNAPSHOT, &headers, &body) {
+    let bytes = match verify(&server.guard, PATH_SNAPSHOT, &headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
     };

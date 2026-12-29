@@ -49,7 +49,8 @@ Per node (env overrides; YAML keys under `cluster:` also work):
 - **Postgres topology.** A single Postgres instance plus the event buffer
   satisfies the no-loss requirement; the control plane is read-only while
   Postgres is down (mail flow and event capture continue). Replicated/HA Postgres
-  (e.g. Patroni) is an optional, orthogonal operator add-on.
+  (e.g. Patroni) is an optional, orthogonal operator add-on. Without another service, one
+  node can hold [a standby copy](standby-database.md).
 
 ## Configuration propagation (spec 003)
 

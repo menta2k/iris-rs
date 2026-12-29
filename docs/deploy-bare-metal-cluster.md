@@ -116,6 +116,10 @@ hostssl  iris  iris  10.0.0.0/24  scram-sha-256
 in the config, run by the first node to come up) — you do not run migrations by
 hand. See `crates/iris-db/migrations/`.
 
+> A second node can hold a copy that takes over when `iris-1` is lost: see
+> [A standby copy of the database](standby-database.md). To turn a single node that is already
+> in use into a cluster, see [From one node to a standby database](upgrade-single-node.md).
+
 > Do **not** put the DB password on a command line. It lives in each node's
 > `DATABASE_DSN` inside the `0600` env file in Step 5.
 

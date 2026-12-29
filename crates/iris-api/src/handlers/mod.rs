@@ -9,6 +9,7 @@ pub mod bounce_rules;
 pub mod certificates;
 pub mod cluster;
 pub mod config_versions;
+pub mod database;
 pub mod default_route;
 pub mod deliverability;
 pub mod domain_check;

@@ -30,6 +30,7 @@ use iris_workers::{
 };
 use tracing_subscriber::EnvFilter;
 
+mod database;
 mod doctor;
 mod host;
 mod integrations;
@@ -55,6 +56,9 @@ async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     if let Some(code) = proxy::command().await {
+        std::process::exit(code);
+    }
+    if let Some(code) = database::command().await {
         std::process::exit(code);
     }
     if let Some(code) = kumomta::command().await {
@@ -101,13 +105,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Storage + migrations (fail fast — constitution Principle VIII).
-    let pool = iris_db::connect(
-        &cfg.data.database.dsn,
-        cfg.data.database.max_conns,
-        cfg.data.database.min_conns,
-        cfg.data.database.conn_max_lifetime,
-    )
-    .await?;
+    let (pool, database) = database::open(&cfg, _cluster_node.as_ref()).await?;
     if cfg.data.database.migrate_on_start {
         iris_db::run_migrations(&pool).await?;
     }
@@ -388,6 +386,7 @@ async fn main() -> anyhow::Result<()> {
         policy_tests: Arc::new(iris_db::PgPolicyTestRepository::new(pool.clone())),
         ip_health: ip_health.clone(),
         ip_checks: ip_checks.clone(),
+        database,
         node_services: Arc::new(iris_db::PgNodeServicesRepository::new(pool.clone())),
         api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
         proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
