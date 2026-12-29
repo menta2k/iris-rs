@@ -12,6 +12,9 @@ use crate::database::PeerAnswer;
 /// A restart of PostgreSQL takes less.
 pub const LOST_FOR: Duration = Duration::from_secs(15);
 
+/// A connection starts the repair of the database server on this node, as root.
+pub const REPAIR_SOCKET: &str = "/run/iris-database-repair.sock";
+
 /// What the nodes have decided together. Part of the replicated state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decisions {
@@ -23,6 +26,9 @@ pub struct Decisions {
     pub server: String,
     /// The last switch that is complete.
     pub done: u64,
+    /// Rises with each change, so that of two states the newer one is known.
+    #[serde(default)]
+    pub entry: u64,
 }
 
 impl Decisions {
@@ -35,6 +41,14 @@ impl Decisions {
 
     /// `false`: refused, because another decision came first.
     pub fn apply(&mut self, change: &Change) -> bool {
+        let changed = self.change(change);
+        if changed && *change != Change::Check {
+            self.entry += 1;
+        }
+        changed
+    }
+
+    fn change(&mut self, change: &Change) -> bool {
         match change {
             Change::Auto(on) => {
                 if self.pending().is_some() {
@@ -49,6 +63,11 @@ impl Decisions {
                 }
                 self.number = *number;
                 self.server.clone_from(server);
+                true
+            }
+            Change::Off => {
+                self.auto = false;
+                self.done = self.number;
                 true
             }
             Change::Check => true,
@@ -72,6 +91,8 @@ pub enum Change {
         server: String,
     },
     Done(u64),
+    /// Off, also in the middle of a switch: a person decides from now on.
+    Off,
     /// Changes nothing, see [`DatabaseDecisions::sure`].
     Check,
 }
@@ -84,6 +105,11 @@ pub trait DatabaseDecisions: Send + Sync {
 
     /// Stores it on more than half of the nodes. `false`: another decision came first.
     async fn add(&self, change: Change) -> Result<bool, DomainError>;
+
+    /// Whether somebody has asked for a planned switch since the last call.
+    fn asked(&self) -> bool {
+        false
+    }
 
     /// The decisions, once it is certain that no earlier one can still be added: one that seemed
     /// to fail may only have been late. Needed before each change of a server.
@@ -176,6 +202,13 @@ mod tests {
         assert!(!d.apply(&promote(1, "c")), "repeated");
         assert!(d.apply(&promote(2, "c")));
         assert_eq!(d.server, "c");
+        assert_eq!(d.entry, 4);
+        assert!(d.apply(&Change::Check));
+        assert_eq!(d.entry, 4, "it changes nothing");
+        assert!(d.apply(&Change::Off));
+        assert!(!d.auto && d.pending().is_none());
+        assert!(d.apply(&Change::Auto(true)));
+        assert_eq!(d.pending(), None, "the old decision stays over");
     }
 
     #[test]
@@ -185,6 +218,7 @@ mod tests {
                 timeline: 3,
                 reaches,
                 switches: true,
+                helper: true,
             });
             (String::new(), answer)
         };

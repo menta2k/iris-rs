@@ -13,6 +13,7 @@ use axum::routing::post;
 use axum::Router;
 use iris_config::ClusterConfig;
 use iris_core::DomainError;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::node::{build_members, node_key};
@@ -61,6 +62,7 @@ async fn handle(State(shared): State<Shared>, headers: HeaderMap, body: Bytes) -
                 timeline: known.timeline,
                 reaches: timelines.seen(),
                 switches: true,
+                helper: std::path::Path::new(crate::switch::REPAIR_SOCKET).exists(),
             };
             let body = serde_json::to_vec(&answer).unwrap_or_default();
             match guard.sign_answer(ANSWER, &headers, &body) {
@@ -114,9 +116,32 @@ impl NodePeers {
         })
     }
 
-    fn ask(&self, peer: &Peer, body: Vec<u8>) -> tokio::task::JoinHandle<Option<PeerAnswer>> {
+    /// With this node: for commands, which run beside it.
+    ///
+    /// # Errors
+    /// Returns an error if the configuration of the cluster is not valid.
+    pub fn all(cfg: &ClusterConfig) -> Result<Self, DomainError> {
+        let (_, _, members) = build_members(cfg)?;
+        let peers = members.into_values().map(|m| Peer {
+            name: m.name,
+            url: m.addr,
+        });
+        Ok(Self {
+            peers: peers.collect(),
+            ..Self::new(cfg)?
+        })
+    }
+
+    fn ask_peer<T: DeserializeOwned + Send + 'static>(
+        &self,
+        peer: &Peer,
+        paths: (&'static str, &'static str),
+        body: Vec<u8>,
+        within: Duration,
+    ) -> tokio::task::JoinHandle<Option<T>> {
         let to = (peer.url.as_str(), node_key(&peer.name));
-        let request = signed_post(&self.client, &self.signer, to, PATH, body);
+        let (path, answer_path) = paths;
+        let request = signed_post(&self.client, &self.signer, to, path, body).timeout(within);
         let (client, signer, id) = (self.client.clone(), self.signer.clone(), to.1);
         tokio::spawn(async move {
             let request = request.build().ok()?;
@@ -131,12 +156,44 @@ impl NodePeers {
                 .ok()?
                 .to_string();
             let body = answer.bytes().await.ok()?;
-            if !answer_is_from(&signer, id, ANSWER, &sent, &body, &tag) {
+            if !answer_is_from(&signer, id, answer_path, &sent, &body, &tag) {
                 tracing::warn!("an answer about the database is not from a node of the cluster");
                 return None;
             }
             serde_json::from_slice(&body).ok()
         })
+    }
+
+    pub(super) async fn ask_all<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: &'static str,
+        answer: &'static str,
+        body: &[u8],
+        within: Duration,
+    ) -> Vec<(String, Option<T>)> {
+        let ask = |p: &Peer| {
+            let asked = self.ask_peer(p, (path, answer), body.to_vec(), within);
+            (p.name.clone(), asked)
+        };
+        let asked: Vec<_> = self.peers.iter().map(ask).collect();
+        let mut answers = Vec::with_capacity(asked.len());
+        for (name, answer) in asked {
+            answers.push((name, answer.await.ok().flatten()));
+        }
+        answers
+    }
+
+    pub(super) async fn ask_named<T: DeserializeOwned + Send + 'static>(
+        &self,
+        name: &str,
+        path: &'static str,
+        answer: &'static str,
+        body: Vec<u8>,
+        within: Duration,
+    ) -> Option<T> {
+        let peer = self.peers.iter().find(|p| p.name == name)?;
+        let asked = self.ask_peer(peer, (path, answer), body, within);
+        asked.await.ok().flatten()
     }
 }
 
@@ -148,16 +205,7 @@ impl DatabasePeers for NodePeers {
             timeline,
         };
         let body = serde_json::to_vec(&seen).unwrap_or_default();
-        let asked: Vec<_> = self
-            .peers
-            .iter()
-            .map(|p| (p.name.clone(), self.ask(p, body.clone())))
-            .collect();
-        let mut answers = Vec::with_capacity(asked.len());
-        for (name, answer) in asked {
-            answers.push((name, answer.await.ok().flatten()));
-        }
-        answers
+        self.ask_all(PATH, ANSWER, &body, ANSWERS_WITHIN).await
     }
 }
 

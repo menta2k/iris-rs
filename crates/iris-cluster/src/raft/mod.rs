@@ -10,6 +10,7 @@
 #![allow(clippy::result_large_err)]
 
 pub mod database;
+pub mod decisions;
 pub mod node;
 pub mod rpc;
 pub mod store;
@@ -17,6 +18,7 @@ pub mod transport;
 pub mod type_config;
 
 pub use database::NodePeers;
+pub use decisions::{Ask, Told};
 pub use node::{RaftLeadership, RaftNode};
 pub use store::RedbStore;
 pub use transport::Signer;

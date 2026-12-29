@@ -12,6 +12,7 @@
 //! [`Leadership`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use openraft::{BasicNode, Config, Raft};
@@ -19,6 +20,8 @@ use openraft::{BasicNode, Config, Raft};
 use iris_config::ClusterConfig;
 use iris_core::DomainError;
 
+use super::database::NodePeers;
+use super::decisions::{stand_back, Ask, Desk, Told};
 use super::rpc::{router, Guard, NetworkFactory, RaftRpcServer};
 use super::store::RedbStore;
 use super::transport::Signer;
@@ -49,6 +52,10 @@ pub struct RaftNode {
     this_name: String,
     store: RedbStore,
     timelines: Arc<Timelines>,
+    /// For the other nodes, with this one left out.
+    peers: Arc<NodePeers>,
+    /// Whether somebody has asked for a planned switch.
+    asked: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for RaftNode {
@@ -180,6 +187,8 @@ impl RaftNode {
             this_name,
             store,
             timelines,
+            peers: Arc::new(NodePeers::new(cfg)?),
+            asked: Arc::default(),
         })
     }
 
@@ -203,7 +212,39 @@ impl RaftNode {
             node_key(&self.this_name),
         ));
         let guard = Guard::new(self.signer.clone(), node_key(&self.this_name));
-        router(server).merge(super::database::router(guard, self.timelines.clone()))
+        let desk = Desk {
+            raft: self.raft.clone(),
+            decisions: self.decisions(),
+            asked: self.asked.clone(),
+        };
+        let guard_of_desk = Guard::new(self.signer.clone(), node_key(&self.this_name));
+        router(server)
+            .merge(super::database::router(guard, self.timelines.clone()))
+            .merge(super::decisions::router(guard_of_desk, desk))
+    }
+
+    /// Lets the node `to` become the leader instead of this one. Nobody leads for some seconds.
+    ///
+    /// # Errors
+    /// Returns an error, before anything changes, if this node does not lead or `to` does not
+    /// answer.
+    pub async fn hand_over(&self, to: &str) -> Result<(), DomainError> {
+        if !self.leadership().is_leader() {
+            return Err(DomainError::conflict("this node is not the leader"));
+        }
+        let others = self.members.values().map(|m| m.name.as_str());
+        for other in others.filter(|n| *n != to && *n != self.this_name) {
+            // One that does not answer cannot win anyway.
+            self.peers.ask_one(other, &Ask::Wait).await;
+        }
+        if !matches!(
+            self.peers.ask_one(to, &Ask::Lead).await,
+            Some(Told::Decisions(_))
+        ) {
+            return Err(DomainError::dependency(format!("{to} does not answer")));
+        }
+        stand_back(&self.raft);
+        Ok(())
     }
 
     /// Initialize the cluster membership if this node has not yet been
@@ -282,6 +323,10 @@ impl DatabaseDecisions for RaftNode {
             .map_err(|_| DomainError::dependency("fewer than half of the nodes answer"))?
             .map_err(|e| DomainError::dependency(format!("the log of the cluster: {e}")))?;
         Ok(!written.data.refused)
+    }
+
+    fn asked(&self) -> bool {
+        self.asked.swap(false, Ordering::AcqRel)
     }
 }
 
