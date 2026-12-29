@@ -21,7 +21,7 @@ In the examples PostgreSQL runs on `iris-1` (`10.0.0.11`); the others are `iris-
 
   Note the version of PostgreSQL, the version of TimescaleDB and the size.
 - **Disk**: `iris-2` and `iris-3` need the size of the database plus 20 % and 1 GB. Later a repair can need this on `iris-1` too.
-- **Valkey on all three nodes** as a cluster. If it is only on `iris-1`, three databases do not help when that node is lost.
+- **Valkey on all three nodes** as a cluster. If it is only on `iris-1`, mail events and the suppression list still depend on that node: see [From one Valkey to a cluster](valkey-cluster.md). You can do this before or after.
 - **Settings in `/etc/iris/iris.env`**: `systemctl cat iris | grep EnvironmentFile` shows this file. The commands `iris database …` read it.
 
 ## Part 1: the new version
