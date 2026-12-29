@@ -1,6 +1,6 @@
 # Release notes
 
-## Next version
+## v0.15.0: Valkey balances itself
 
 - **Iris balances the Valkey cluster by itself.** After a node was away, another one holds two of the
   three main instances. About a minute after the node is back, Iris gives it one again. Running
