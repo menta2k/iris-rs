@@ -11,4 +11,4 @@
 - [X] T009 [US3] `iris database auto`, API, dashboard, Self Test, alert
 - [X] T010 [US3] `switchover` and `promote` with three servers
 - [X] T011 Guide, release notes
-- [ ] T012 The crash test with Iris itself; code and security review; all tests
+- [X] T012 The crash test with Iris itself; code and security review; all tests
