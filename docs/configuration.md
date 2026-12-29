@@ -42,6 +42,12 @@ validated and audited.
 
 While Postgres is down, each node keeps using the settings it read last.
 
+## Names of routing rules
+
+Each routing rule has a unique `name`. Mail Logs record it with every message as `routing_rule`: the
+name at that time, empty if no rule matched, `null` if it is not known (inbound mail, or mail from
+before the first Apply config after the update to v0.12.0).
+
 ## Default route
 
 `GET/PUT /api/v1/default-route` with `{"egress_pool": "name"}`, or **Routing Rules → Default

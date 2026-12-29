@@ -24,6 +24,11 @@ pub struct MailQuery {
     pub domain: Option<String>,
     pub recipient: Option<String>,
     pub classification: Option<String>,
+    /// Name of a routing rule.
+    pub rule: Option<String>,
+    /// Only mail that no routing rule matched.
+    #[serde(default)]
+    pub no_rule: bool,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
 }
@@ -43,6 +48,11 @@ impl MailQuery {
             domain: self.domain.clone(),
             recipient: self.recipient.clone(),
             classification: self.classification.clone(),
+            routing_rule: if self.no_rule {
+                Some(String::new())
+            } else {
+                self.rule.clone().filter(|r| !r.is_empty())
+            },
         }
     }
 }
@@ -59,6 +69,7 @@ fn mail_json(r: &iris_core::MailRecord) -> Value {
         "mailclass": r.mailclass,
         "classification": r.classification,
         "egress_source": r.egress_source,
+        "routing_rule": r.routing_rule,
         "diagnostic": r.diagnostic,
         "response": r.response,
         "next_attempt": r.next_attempt.map(|t| t.to_rfc3339()),

@@ -47,6 +47,7 @@ fn a_rule_chooses_the_group_and_says_why() {
 fn two_rules() -> ConfigSnapshot {
     let second = snapshot().routing_rules[0].clone();
     let first = RoutingRule {
+        name: String::new(),
         priority: second.priority - 1,
         match_conditions: serde_json::json!({ "equals": "other" }),
         egress_pool: "other".into(),
@@ -103,6 +104,7 @@ fn forwarded_mail_uses_the_group_of_its_rule() {
 #[test]
 fn every_kind_of_rule_matches() {
     let rule = |kind: &str, recipient: Option<&str>, ip: Option<&str>| RoutingRule {
+        name: String::new(),
         match_type: kind.into(),
         match_recipient: recipient.map(Into::into),
         match_sender_ip: ip.map(Into::into),
@@ -501,6 +503,7 @@ fn a_run_is_fast() {
     let rule = s.routing_rules[0].clone();
     s.routing_rules = (0..2000)
         .map(|n| RoutingRule {
+            name: String::new(),
             id: Uuid::new_v4(),
             match_conditions: serde_json::json!({ "equals": format!("c{n}") }),
             ..rule.clone()

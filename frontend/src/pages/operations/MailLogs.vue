@@ -7,6 +7,7 @@ import { copyText } from '../../services/copyText'
 import { useViewQuery } from '../../composables/useViewQuery'
 import { useRoute } from 'vue-router'
 import { listMail, streamEvents, type MailFilter, type MailRecord, type StreamState } from '../../services/observe'
+import { ruleName } from '../../services/messages'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 import MessageTimeline from '../../components/MessageTimeline.vue'
@@ -50,12 +51,13 @@ const filter = reactive<MailFilter>({
   domain: qp('domain'),
   recipient: qp('recipient'),
   q: qp('q'), source: qp('source'), classification: qp('classification'),
-
+  rule: qp('rule'), no_rule: qp('no_rule')==='true' ? 'true' : '',
 })
 /** What the list shows. Live updates must not use what is still being typed. */
 const applied = ref<MailFilter>({ ...filter })
 const hours = ref(['1','6','24','168','720'].includes(qp('hours')) ? qp('hours') : '')
 const appliedHours = ref(hours.value)
+const chipNames:Record<string,string> = {q:'Search',rule:'Routing rule',source:'VMTA'}
 const chips = computed(()=>Object.entries(applied.value).filter(([,v])=>v))
 function restore(saved:Record<string,string>) {
   for (const k of Object.keys(filter)) Object.assign(filter,{[k]:saved[k] ?? ''})
@@ -215,18 +217,21 @@ onUnmounted(() => {
         <label>Recipient<input v-model="filter.recipient" placeholder="Exact address" /></label>
         <label>VMTA<input v-model="filter.source" placeholder="Source name" /></label>
         <label>Classification<input v-model="filter.classification" /></label>
+        <label>Routing rule<input v-model="filter.rule" placeholder="Exact name" :disabled="filter.no_rule==='true'" /></label>
+        <label class="check"><input v-model="filter.no_rule" type="checkbox" true-value="true" false-value="" /> No rule matched</label>
       </template>
       <button type="button" class="btn-ghost" :aria-expanded="expanded" @click="expanded=!expanded">{{ expanded ? 'Fewer filters' : 'More filters' }}</button>
       <button type="submit">Filter</button>
     </form>
     <div class="chips">
-      <button v-for="[key,v] in chips" :key="key" class="btn-ghost" @click="clear(key)">{{ key==='q'?'Search':key }} · {{v}} ×</button>
+      <button v-for="[key,v] in chips" :key="key" class="btn-ghost" @click="clear(key)">{{ key==='no_rule' ? 'No rule matched' : (chipNames[key] ?? key)+' · '+v }} ×</button>
       <button v-if="appliedHours" class="btn-ghost" @click="clear('hours')">{{appliedHours}}h ×</button>
       <button v-if="chips.length || appliedHours" class="btn-ghost" @click="clear()">Clear all</button>
       <button v-if="unseen" @click="catchUp">{{unseen}} new {{ unseen === 1 ? 'event' : 'events' }} · Show latest</button>
     </div>
     <SavedFilters scope="mail" :filters="{...Object.fromEntries(chips),hours:appliedHours}" @apply="restore" />
-    <DataTable name="Mail logs" :rows="rows" :columns="['occurred_at','type','recipient','domain','response']"
+    <DataTable name="Mail logs" :rows="rows" :columns="['occurred_at','type','recipient','domain','routing_rule','response']"
+      :value="(r,key)=>key==='routing_rule' ? ruleName(r.routing_rule) : String(r[key as keyof MailRecord] ?? '—')"
       :labels="{occurred_at:'Time'}" paged interactive exportable :loading="loading" :error="error"
       :describe="r=>'View '+r.type+' record for '+r.recipient" @open="r=>{selected=r;tab='Overview'}">
       <template #occurred_at="{text}"><time class="mono" :title="text">{{stamp(text)}}</time></template>
@@ -259,6 +264,7 @@ onUnmounted(() => {
         <dt>Recipient</dt><dd>{{ selected.recipient ?? '—' }}</dd>
         <dt>Sender</dt><dd>{{ selected.sender ?? '—' }}</dd>
         <dt>Classification</dt><dd>{{ selected.classification ?? '—' }}</dd>
+        <dt>Routing rule</dt><dd>{{ ruleName(selected.routing_rule) }}</dd>
         <dt>Egress source</dt><dd>{{ selected.egress_source ?? '—' }}</dd>
         <dt>Response</dt><dd>{{ selected.response ?? '—' }}</dd>
         <dt>Diagnostic</dt><dd>{{ selected.diagnostic ?? '—' }}</dd>
@@ -288,6 +294,8 @@ onUnmounted(() => {
 .filters,.chips {display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin-bottom:1rem}
 .filters label {flex:1 1 8rem;min-width:0}
 .filters .wide {flex:2 1 16rem}
+.filters .check {display:flex;align-items:center;gap:.5rem}
+.filters .check input {width:auto}
 .chips {margin-top:1rem;align-items:center;font-size:.875rem}
 .chips button {overflow-wrap:anywhere;max-width:100%}
 .btn-live {background:var(--color-success)!important;color:var(--color-canvas)!important}

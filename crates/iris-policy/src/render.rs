@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
+use iris_core::entity::RoutingRule;
 use iris_core::warmup::node_limit;
 use iris_core::{ConfigSnapshot, DomainError, DomainResult, NodeIdentity, RenderedPolicy};
 use minijinja::{context, Environment};
@@ -217,6 +218,14 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             fallback: node_limit(w.first_day, 1),
         })
         .collect();
+    let rules: Vec<RoutingRule> = snap
+        .routing_rules
+        .iter()
+        .map(|r| RoutingRule {
+            name: r.label(),
+            ..r.clone()
+        })
+        .collect();
     let content = tmpl
         .render(context! {
             allowed_from => allowed_from,
@@ -225,7 +234,8 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             vmtas => snap.vmtas,
             single_vmtas => single_vmtas(&snap),
             vmta_groups => snap.vmta_groups,
-            routing_rules => snap.routing_rules,
+            records_rules => rules.iter().any(|r| r.enabled && !r.egress_pool.is_empty()),
+            routing_rules => rules,
             dkim_signers => snap.dkim_signers,
             tls_policies => snap.tls_policies,
             inbound_routes => snap.inbound_routes,

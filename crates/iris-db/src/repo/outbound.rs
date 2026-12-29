@@ -64,6 +64,7 @@ pub(super) fn row_to_vmta(r: &sqlx::postgres::PgRow) -> Vmta {
 pub(super) fn row_to_routing(r: &sqlx::postgres::PgRow) -> RoutingRule {
     RoutingRule {
         id: r.get("id"),
+        name: r.get("name"),
         priority: r.get("priority"),
         match_type: r.get("match_type"),
         match_header: r.get("match_header"),
@@ -316,8 +317,8 @@ impl OutboundRepository for PgOutboundRepository {
     async fn create_routing_rule(&self, n: NewRoutingRule) -> DomainResult<RoutingRule> {
         let r = sqlx::query(
             "INSERT INTO routing_rules (priority, match_type, match_header, match_conditions,
-             match_recipient, match_sender_ip, mailclass, egress_pool, enabled)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *",
+             match_recipient, match_sender_ip, mailclass, egress_pool, enabled, name)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10, '')) RETURNING *",
         )
         .bind(n.priority)
         .bind(&n.match_type)
@@ -328,6 +329,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.mailclass)
         .bind(&n.egress_pool)
         .bind(n.enabled)
+        .bind(&n.name)
         .fetch_one(&self.pool)
         .await
         .map_err(map_sqlx)?;
@@ -338,7 +340,7 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "UPDATE routing_rules SET priority=$2, match_type=$3, match_header=$4, match_conditions=$5,
              match_recipient=$6, match_sender_ip=$7, mailclass=$8, egress_pool=$9, enabled=$10,
-             updated_at=now() WHERE id=$1 RETURNING *",
+             name=coalesce($11, name), updated_at=now() WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(n.priority)
@@ -350,6 +352,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.mailclass)
         .bind(&n.egress_pool)
         .bind(n.enabled)
+        .bind(&n.name)
         .fetch_optional(&self.pool)
         .await
         .map_err(map_sqlx)?

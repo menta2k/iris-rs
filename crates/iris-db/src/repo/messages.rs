@@ -44,8 +44,9 @@ pub(super) async fn insert_event<'e>(
     let done = sqlx::query(
         "INSERT INTO mail_events
             (occurred_at, event_key, kumo_id, type, sender, recipient, domain, egress_source,
-             peer, response, queue, node, attempt, size_bytes, provider)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+             peer, response, queue, node, attempt, size_bytes, provider,
+             routing_rule)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          ON CONFLICT (event_key, occurred_at) DO NOTHING",
     )
     .bind(rec.occurred_at)
@@ -63,6 +64,7 @@ pub(super) async fn insert_event<'e>(
     .bind(rec.attempt.unwrap_or(0))
     .bind(rec.size_bytes)
     .bind(&rec.provider)
+    .bind(&rec.routing_rule)
     .execute(db)
     .await
     .map_err(map_sqlx)?;
@@ -101,6 +103,7 @@ struct Recorded {
     sender: Option<String>,
     recipient: Option<String>,
     domain: Option<String>,
+    routing_rule: Option<String>,
     entry: MessageEntry,
 }
 
@@ -116,6 +119,7 @@ fn recorded(r: &PgRow) -> Recorded {
         sender: r.get("sender"),
         recipient: r.get("recipient"),
         domain: r.get("domain"),
+        routing_rule: r.get("routing_rule"),
         entry: MessageEntry {
             at: r.get("occurred_at"),
             kind: EntryKind::of(&record_type),
@@ -151,6 +155,7 @@ fn summary(message_id: &str, rows: &[&Recorded]) -> Option<MessageSummary> {
             .and_then(|r| r.entry.response.clone())
             .or_else(|| last_of(|e| &e.response)),
         egress_source: last_of(|e| &e.egress_source),
+        routing_rule: first_of(|r| &r.routing_rule),
     })
 }
 
@@ -163,7 +168,7 @@ impl PgMessageRepository {
         to: DateTime<Utc>,
     ) -> DomainResult<Vec<Recorded>> {
         const COLUMNS: &str = "occurred_at, kumo_id, type, sender, recipient, domain, attempt,
-             response, egress_source, peer, node";
+             response, egress_source, peer, node, routing_rule";
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS}, 0 AS final FROM mail_events
              WHERE kumo_id = ANY($1) AND occurred_at BETWEEN $2 AND $3

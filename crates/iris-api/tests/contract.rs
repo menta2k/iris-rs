@@ -60,6 +60,8 @@ mod queues;
 mod retention;
 #[path = "contract/return_address.rs"]
 mod return_address;
+#[path = "contract/routing_names.rs"]
+mod routing_names;
 #[path = "contract/security_leak.rs"]
 mod security_leak;
 #[path = "contract/self_test.rs"]

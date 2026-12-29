@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 fn header_rule(priority: i32, value: &str, pool: &str) -> RoutingRule {
     RoutingRule {
+        name: String::new(),
         id: Uuid::new_v4(),
         priority,
         match_type: "mailclass".into(),

@@ -21,6 +21,7 @@ fn vmta(name: &str) -> Vmta {
 
 fn rule(priority: i32, mailclass: &str) -> RoutingRule {
     RoutingRule {
+        name: String::new(),
         id: Uuid::new_v4(),
         priority,
         match_type: "recipient_domain".into(),

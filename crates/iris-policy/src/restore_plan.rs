@@ -114,7 +114,11 @@ named!(
 named!(
     RoutingRule,
     Entity::RoutingRule,
-    |r: &RoutingRule| format!("priority {} to {}", r.priority, r.egress_pool),
+    |r: &RoutingRule| if r.name.is_empty() {
+        format!("priority {} to {}", r.priority, r.egress_pool)
+    } else {
+        r.name.clone()
+    },
     |_| None
 );
 
@@ -298,6 +302,27 @@ fn unreadable(version: &ConfigVersion) -> Option<Obstacle> {
     })
 }
 
+/// The version with the present names of routing rules, where it is from before they had any.
+fn with_rule_names(version: &Value, current: &ConfigSnapshot) -> Value {
+    let mut version = version.clone();
+    let rules = version
+        .get_mut("routing_rules")
+        .and_then(Value::as_array_mut);
+    for rule in rules.into_iter().flatten() {
+        let id = rule["id"].as_str().unwrap_or_default();
+        let known = current
+            .routing_rules
+            .iter()
+            .find(|r| r.id.to_string() == id);
+        if let (Some(known), Some(fields)) = (known, rule.as_object_mut()) {
+            if !known.name.is_empty() && !fields.contains_key("name") {
+                fields.insert("name".into(), known.name.clone().into());
+            }
+        }
+    }
+    version
+}
+
 /// Plans to go back to `version`. `current` is the snapshot of `catalog`, and
 /// `stored_current` the form of it that versions have.
 ///
@@ -320,7 +345,8 @@ pub fn plan_restore(
     if let Some(obstacle) = unreadable(version) {
         planner.obstacles.push(obstacle);
     } else {
-        let wanted: ConfigSnapshot = serde_json::from_value(version.snapshot.clone())
+        let saved = with_rule_names(&version.snapshot, current);
+        let wanted: ConfigSnapshot = serde_json::from_value(saved.clone())
             .map_err(|e| iris_core::DomainError::internal(format!("read version: {e}")))?;
         let wanted = wanted.sorted();
         planner.change.listeners = planner.named(&current.listeners, &wanted.listeners);
@@ -331,7 +357,7 @@ pub fn plan_restore(
         planner.tls(&wanted);
         planner.inbound(&wanted);
         planner.users(&wanted);
-        differences = diff(stored_current, &version.snapshot);
+        differences = diff(stored_current, &saved);
         differences.retain(|d| match d.entity {
             Entity::SmtpAuthUser => planner.user_differs(d, &wanted),
             Entity::Global => true,

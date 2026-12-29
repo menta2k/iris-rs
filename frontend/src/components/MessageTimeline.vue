@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import {
   entryTitle,
   getTimeline,
+  ruleName,
   statusBadge,
   statusName,
   type MessageTimeline,
@@ -56,6 +57,8 @@ watch(() => props.messageId, load, { immediate: true })
         <dd>{{ timeline.message.sender || '(empty, a bounce message)' }}</dd>
         <dt>To</dt>
         <dd>{{ timeline.message.recipient ?? '—' }}</dd>
+        <dt>Routing rule</dt>
+        <dd>{{ ruleName(timeline.message.routing_rule) }}</dd>
       </dl>
       <ol aria-label="What happened">
         <li v-for="(e, i) in timeline.events" :key="i" :class="`kind-${e.kind}`">

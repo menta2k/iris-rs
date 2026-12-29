@@ -188,7 +188,7 @@ end
 
 ------------------------------------------------------------------ the message
 -- Whether a routing rule chose where the mail goes.
-local ruled = false
+local ruled, rule = false, nil
 local function make_message(meta)
   local sender, recipient = address(input.sender), address(input.recipient)
   local added = result.headers_added
@@ -201,8 +201,10 @@ local function make_message(meta)
     if key == 'tenant' and value ~= '' then
       if not value:match('%-pin%-') then
         ruled = true
-        step('routing', 'A routing rule chooses the group ' .. value .. reason(host.line(), value) .. '.')
+        step('routing', (rule and 'The routing rule "' .. rule .. '"' or 'A routing rule') .. ' chooses the group ' .. value .. reason(host.line(), value) .. '.')
       end
+    elseif key == 'iris_rule' then
+      rule = value
     elseif key == 'iris_route_kind' then
       result.route = value
       step('route', 'An inbound route of the type ' .. value .. ' is used' .. reason(host.line()) .. '.')

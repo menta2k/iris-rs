@@ -368,3 +368,67 @@ async fn a_kind_whose_raw_data_is_gone_stays() {
     let counts = env.groups(Dimension::Provider, 30).await[0].counts;
     assert_eq!((counts.deferred, counts.delivered), (4, 10));
 }
+
+#[tokio::test]
+async fn mail_is_counted_per_routing_rule() {
+    let Some(env) = Env::new().await else { return };
+    let ingest = PgIngestRepository::new(env.db.pool().clone(), None);
+    let at = Utc::now() - Duration::hours(2);
+    let store = |id: &'static str, kind: &'static str, meta: serde_json::Value| {
+        let ingest = &ingest;
+        async move {
+            let value = json!({ "id": id, "type": kind, "recipient": "a@company.test",
+                "event_time": at.to_rfc3339(), "meta": meta });
+            let record = parse_record(&value).unwrap();
+            if iris_core::is_final(kind) {
+                let done = ingest.ingest_mail(record, IngestEffect::None).await;
+                done.unwrap();
+            } else {
+                let done = ingest.ingest_event(record, &event_key(&value)).await;
+                done.unwrap();
+            }
+        }
+    };
+    store("1", "TransientFailure", json!({ "iris_rule": "News" })).await;
+    store("1", "Delivery", json!({ "iris_rule": "News" })).await;
+    store("2", "Bounce", json!({ "iris_rule": "News" })).await;
+    store("3", "Delivery", json!({ "iris_rule": "" })).await;
+    store("4", "Delivery", json!({})).await;
+    env.repo.refresh(BUDGET).await.unwrap();
+    // Counting again, also after the raw data is gone, changes nothing.
+    env.exec("DELETE FROM mail_records WHERE kumo_id = '2'")
+        .await;
+    env.exec("UPDATE statistics_state SET processed_until = now() - interval '1 day'")
+        .await;
+    env.repo.refresh(BUDGET).await.unwrap();
+
+    let since = Utc::now() - Duration::days(1);
+    let table = env.repo.rules(since).await.unwrap();
+    let found: Vec<_> = table
+        .groups
+        .iter()
+        .map(|g| {
+            let c = g.counts;
+            (g.key.as_str(), c.delivered, c.bounced, c.deferred)
+        })
+        .collect();
+    assert_eq!(found, [("News", 1, 1, 1), ("", 1, 0, 0)]);
+    assert!(table.deferrals_since.is_some());
+
+    let mail = iris_db::PgMailRepository::new(env.db.pool().clone());
+    for (rule, ids) in [(Some("News"), vec!["1"]), (Some(""), vec!["3"])] {
+        let filter = iris_core::MailRecordFilter {
+            routing_rule: rule.map(Into::into),
+            ..Default::default()
+        };
+        let page = iris_core::MailRecordRepository::list(&mail, filter, Default::default());
+        let page = page.await.unwrap();
+        let got: Vec<_> = page.items.iter().map(|m| m.kumo_id.as_str()).collect();
+        assert_eq!(got, ids);
+        assert_eq!(page.items[0].routing_rule.as_deref(), rule);
+    }
+    let messages = iris_db::PgMessageRepository::new(env.db.pool().clone());
+    let one = iris_core::MessageRepository::timeline(&messages, "1").await;
+    let one = one.unwrap().unwrap().message;
+    assert_eq!(one.routing_rule.as_deref(), Some("News"));
+}

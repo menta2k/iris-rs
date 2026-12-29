@@ -14,6 +14,8 @@ export interface MailRecord {
   mailclass: string | null
   classification: string | null
   egress_source: string | null
+  /** Its name at that time. Empty: no rule matched. Null: not known. */
+  routing_rule?: string | null
   diagnostic: string | null
   response: string | null
   next_attempt: string | null
@@ -34,6 +36,9 @@ export interface MailFilter {
   domain?: string
   recipient?: string
   classification?: string
+  rule?: string
+  /** `true`: only mail that no routing rule matched. */
+  no_rule?: string
   page?: number
   page_size?: number
 }

@@ -145,6 +145,8 @@ pub struct MessageSummary {
     /// The latest answer of a server.
     pub response: Option<String>,
     pub egress_source: Option<String>,
+    /// Empty: no routing rule matched. `None`: not known.
+    pub routing_rule: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

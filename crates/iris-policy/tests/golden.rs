@@ -102,6 +102,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             }],
         }],
         routing_rules: vec![RoutingRule {
+            name: String::new(),
             match_type: "recipient_domain".into(),
             id: Uuid::nil(),
             priority: 100,

@@ -2,7 +2,7 @@
 
 use axum::extract::{Query, State};
 use axum::Json;
-use chrono::Utc;
+use chrono::{DateTime, Duration, DurationRound, Utc};
 use iris_core::analytics::{Counts, Dimension, Period, StatsFilter};
 use iris_core::{DomainError, Permission, Provider};
 use serde::Deserialize;
@@ -159,7 +159,7 @@ pub async fn reasons(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let (period, filter) = q.checked()?;
-    let since = Utc::now() - chrono::Duration::days(period.days().min(MAX_REASON_DAYS));
+    let since = Utc::now() - Duration::days(period.days().min(MAX_REASON_DAYS));
     let reasons = s.services()?.analytics.reasons(since, &filter).await?;
     Ok(Json(json!({ "data": reasons })))
 }
@@ -168,6 +168,46 @@ pub async fn reasons(
 pub struct ActivityQuery {
     /// Number of hourly buckets including the in-progress hour.
     pub hours: u32,
+}
+
+impl ActivityQuery {
+    /// The end of the running hour.
+    fn end(&self) -> Result<DateTime<Utc>, DomainError> {
+        if !matches!(self.hours, 1 | 6 | 24 | 168 | 720) {
+            return Err(DomainError::validation("Choose 1, 6, 24, 168 or 720 hours"));
+        }
+        let hour = Duration::hours(1);
+        let this = Utc::now().duration_trunc(hour);
+        Ok(this.map_err(|_| DomainError::internal("Invalid time"))? + hour)
+    }
+}
+
+#[utoipa::path(get, path = "/api/v1/analytics/routing-rules", params(ActivityQuery), responses(
+    (status = 200, description = "Numbers and rates per routing rule, by the name it had then, most \
+        mail first. An empty `rule` is mail that no rule matched. Mail from before rules were \
+        recorded is left out"),
+    (status = 400, description = "Unsupported range"),
+    (status = 403, description = "`dashboard:read` is missing"),
+))]
+pub async fn routing_rules(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<ActivityQuery>,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::DashboardRead)?;
+    let since = q.end()? - Duration::hours(i64::from(q.hours));
+    let table = s.services()?.analytics.rules(since).await?;
+    let deferrals = table.deferrals_since.is_some();
+    let rows = table.groups.iter().map(|g| {
+        let mut row = row(&g.counts, deferrals, false);
+        row["rule"] = json!(g.key);
+        row
+    });
+    Ok(Json(json!({ "data": {
+        "rows": rows.collect::<Vec<_>>(),
+        "deferrals_since": table.deferrals_since,
+        "updated_at": table.updated_at,
+    } })))
 }
 
 #[utoipa::path(get, path = "/api/v1/dashboard/activity", params(ActivityQuery), responses(
@@ -180,16 +220,8 @@ pub async fn activity(
     u: AuthUser,
     Query(q): Query<ActivityQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    use chrono::{Duration, DurationRound};
     u.require(Permission::DashboardRead)?;
-    if !matches!(q.hours, 1 | 6 | 24 | 168 | 720) {
-        return Err(DomainError::validation("Choose 1, 6, 24, 168 or 720 hours").into());
-    }
-    let hour = Duration::hours(1);
-    let end = Utc::now()
-        .duration_trunc(hour)
-        .map_err(|_| DomainError::internal("Invalid time"))?
-        + hour;
+    let end = q.end()?;
     let since = end - Duration::hours(2 * i64::from(q.hours));
     let points = s
         .services()?

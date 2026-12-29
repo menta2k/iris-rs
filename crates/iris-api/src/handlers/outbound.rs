@@ -1,15 +1,11 @@
-//! Outbound config CRUD (US2): listeners, VMTAs, groups, routing rules,
+//! Outbound config CRUD (US2): listeners, VMTAs, groups,
 //! blueprints, automation. Gated by `vmta:*` / `routing:*`; writes are audited.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use iris_core::entity::{
-    AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup,
-};
-use iris_core::repo::{
-    NewAutomationRule, NewBlueprint, NewListener, NewRoutingRule, NewVmta, NewVmtaGroup,
-};
+use iris_core::entity::{AutomationRule, DeliveryBlueprint, Listener, Vmta, VmtaGroup};
+use iris_core::repo::{NewAutomationRule, NewBlueprint, NewListener, NewVmta, NewVmtaGroup};
 use iris_core::{DomainError, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -89,7 +85,7 @@ fn bind_all() -> String {
 fn opportunistic() -> String {
     "opportunistic".into()
 }
-fn yes() -> bool {
+pub(super) fn yes() -> bool {
     true
 }
 
@@ -408,178 +404,6 @@ pub async fn update_group(
     Ok(Json(json!({ "data": group_json(&g) })))
 }
 
-// ---------- Routing rules ----------
-#[derive(Debug, Deserialize)]
-pub struct RoutingBody {
-    #[serde(default = "hundred")]
-    pub priority: i32,
-    /// `recipient_domain` | `recipient_email` | `sender_ip` | `mailclass`.
-    /// Empty is inferred from whichever match field is populated.
-    #[serde(default)]
-    pub match_type: String,
-    #[serde(default)]
-    pub match_header: Option<String>,
-    #[serde(default)]
-    pub match_conditions: Value,
-    #[serde(default)]
-    pub match_recipient: Option<String>,
-    #[serde(default)]
-    pub match_sender_ip: Option<String>,
-    #[serde(default = "default_class")]
-    pub mailclass: String,
-    #[serde(default)]
-    pub egress_pool: String,
-    #[serde(default = "yes")]
-    pub enabled: bool,
-}
-fn hundred() -> i32 {
-    100
-}
-fn default_class() -> String {
-    "default".into()
-}
-fn non_empty(o: &Option<String>) -> bool {
-    o.as_deref().map(str::trim).is_some_and(|s| !s.is_empty())
-}
-
-impl RoutingBody {
-    /// Resolve the match type: explicit when given, otherwise inferred from the
-    /// populated legacy field (sender IP → `sender_ip`, header → `mailclass`,
-    /// else recipient → `recipient_domain`).
-    fn resolved_match_type(&self) -> String {
-        if !self.match_type.trim().is_empty() {
-            return self.match_type.trim().to_string();
-        }
-        if non_empty(&self.match_sender_ip) {
-            "sender_ip".into()
-        } else if non_empty(&self.match_header) {
-            "mailclass".into()
-        } else {
-            "recipient_domain".into()
-        }
-    }
-
-    /// Validate that the field the chosen match type needs is present.
-    fn validate(&self) -> Result<(), DomainError> {
-        if !(1..=100_000).contains(&self.priority) {
-            return Err(DomainError::validation(
-                "priority must be between 1 and 100000",
-            ));
-        }
-        match self.resolved_match_type().as_str() {
-            "recipient_domain" | "recipient_email" => {
-                if !non_empty(&self.match_recipient) {
-                    return Err(DomainError::validation(
-                        "match_recipient is required for a recipient match",
-                    ));
-                }
-            }
-            "sender_ip" => {
-                if !non_empty(&self.match_sender_ip) {
-                    return Err(DomainError::validation(
-                        "match_sender_ip is required for a sender-IP match",
-                    ));
-                }
-            }
-            "mailclass" => {
-                // A mailclass rule matches on either a single header (legacy:
-                // match_header + match_conditions.equals) or an OR-list of
-                // {header, value} pairs under match_conditions.any — matching
-                // when ANY condition matches. At least one must be present.
-                let has_single = non_empty(&self.match_header);
-                let has_any = self
-                    .match_conditions
-                    .get("any")
-                    .and_then(Value::as_array)
-                    .is_some_and(|arr| {
-                        arr.iter().any(|c| {
-                            let h = c.get("header").and_then(Value::as_str).unwrap_or("").trim();
-                            let v = c.get("value").and_then(Value::as_str).unwrap_or("").trim();
-                            !h.is_empty() && !v.is_empty()
-                        })
-                    });
-                if !has_single && !has_any {
-                    return Err(DomainError::validation(
-                        "a mailclass match needs a header name or at least one header/value condition",
-                    ));
-                }
-            }
-            other => {
-                return Err(DomainError::validation(format!(
-                    "unknown match_type '{other}'"
-                )));
-            }
-        }
-        if self.egress_pool.trim().is_empty() {
-            return Err(DomainError::validation("egress_pool is required"));
-        }
-        Ok(())
-    }
-
-    fn into_new(self) -> NewRoutingRule {
-        let match_type = self.resolved_match_type();
-        NewRoutingRule {
-            priority: self.priority,
-            match_type,
-            match_header: self.match_header,
-            match_conditions: if self.match_conditions.is_null() {
-                json!({})
-            } else {
-                self.match_conditions
-            },
-            match_recipient: self.match_recipient,
-            match_sender_ip: self.match_sender_ip,
-            mailclass: self.mailclass,
-            egress_pool: self.egress_pool.trim().into(),
-            enabled: self.enabled,
-        }
-    }
-}
-fn routing_json(r: &RoutingRule) -> Value {
-    json!({ "id": r.id, "priority": r.priority, "match_type": r.match_type, "match_header": r.match_header, "match_conditions": r.match_conditions,
-        "match_recipient": r.match_recipient, "match_sender_ip": r.match_sender_ip, "mailclass": r.mailclass, "egress_pool": r.egress_pool, "enabled": r.enabled })
-}
-pub async fn list_routing(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::RoutingRead)?;
-    let items = s.services()?.outbound.list_routing_rules().await?;
-    Ok(Json(
-        json!({ "data": items.iter().map(routing_json).collect::<Vec<_>>() }),
-    ))
-}
-pub async fn create_routing(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Json(b): Json<RoutingBody>,
-) -> Result<(StatusCode, Json<Value>), ApiError> {
-    u.require(Permission::RoutingWrite)?;
-    b.validate()?;
-    let svc = s.services()?;
-    super::routing_target::check(svc, b.enabled, &b.egress_pool).await?;
-    let r = svc.outbound.create_routing_rule(b.into_new()).await?;
-    audit(svc, &u, "routing_rule.create", &r.id.to_string()).await;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "data": routing_json(&r) })),
-    ))
-}
-pub async fn update_routing(
-    State(s): State<AppState>,
-    u: AuthUser,
-    Path(pid): Path<String>,
-    Json(b): Json<RoutingBody>,
-) -> Result<Json<Value>, ApiError> {
-    u.require(Permission::RoutingWrite)?;
-    b.validate()?;
-    let svc = s.services()?;
-    super::routing_target::check(svc, b.enabled, &b.egress_pool).await?;
-    let r = svc
-        .outbound
-        .update_routing_rule(id(&pid)?, b.into_new())
-        .await?;
-    audit(svc, &u, "routing_rule.update", &pid).await;
-    Ok(Json(json!({ "data": routing_json(&r) })))
-}
-
 // ---------- Blueprints ----------
 #[derive(Debug, Deserialize)]
 pub struct BlueprintBody {
@@ -746,7 +570,12 @@ pub async fn update_automation(
     Ok(Json(json!({ "data": automation_json(&a) })))
 }
 
-async fn audit(svc: &crate::state::Services, actor: &AuthUser, action: &str, target_id: &str) {
+pub(super) async fn audit(
+    svc: &crate::state::Services,
+    actor: &AuthUser,
+    action: &str,
+    target_id: &str,
+) {
     let actor_id = Uuid::parse_str(&actor.0.sub).ok();
     crate::audit::record(
         svc.audit.as_ref(),

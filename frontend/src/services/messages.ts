@@ -13,6 +13,8 @@ export interface Message {
   attempts: number | null
   response: string | null
   egress_source: string | null
+  /** Empty: no rule matched. Null: not known. */
+  routing_rule?: string | null
 }
 
 export type EntryKind =
@@ -88,6 +90,10 @@ export async function getTimeline(messageId: string): Promise<MessageTimeline> {
 export async function getStorageEstimate(): Promise<StorageEstimate> {
   return (await apiFetch<{ data: StorageEstimate }>('/messages/storage-estimate')).data
 }
+
+/** The routing rule of a message, in words. */
+export const ruleName = (rule: string | null | undefined): string =>
+  rule === '' ? 'No rule matched' : (rule ?? '—')
 
 /** Badge class of a message status. */
 export function statusBadge(status: string): string {
