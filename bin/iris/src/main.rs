@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use iris_api::{build_router, AppState, Services};
+use iris_api::{AppState, Services};
 use iris_auth::AuthService;
 use iris_cluster::{Leadership, PermanentLeader, RaftNode};
 use iris_config::Config;
@@ -35,6 +35,7 @@ mod doctor;
 mod host;
 mod integrations;
 mod kumomta;
+mod listen;
 mod mta;
 mod proxy;
 mod redis;
@@ -376,6 +377,7 @@ async fn main() -> anyhow::Result<()> {
         return_address_secrets,
         build_cipher(&cfg)?,
     ));
+    let ports = listen::Ports::open(&cfg).await?;
     let services = Services {
         dkim_rotations: dkim_rotations.clone(),
         domain_health,
@@ -432,6 +434,8 @@ async fn main() -> anyhow::Result<()> {
         certificate_dir: cfg.integrations.certificate_dir.clone(),
         cloudflare_api_url: cfg.integrations.cloudflare_api_url.clone(),
         injection,
+        idempotence: Arc::new(iris_redis::RedisIdempotenceStore::new(redis_handle.clone())),
+        injection_address: ports.injection_address(),
         leadership: leadership.clone(),
         config_epoch: Arc::new(iris_db::PgEpochStore::new(pool.clone())),
         buffer_probe: Arc::new(redis::ClusterBufferProbe {
@@ -619,13 +623,8 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    let app = build_router(state);
-
-    let addr = normalize_addr(&cfg.server.http.addr);
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    tracing::info!("HTTP listening on {addr}");
     tokio::select! {
-        served = axum_serve(listener, app) => served?,
+        served = ports.serve(state) => served?,
         () = shutdown_signal() => {
             tracing::info!("shutting down");
             // It must not overwrite the final state.
@@ -663,10 +662,6 @@ async fn shutdown_signal() {
     }
 }
 
-async fn axum_serve(listener: tokio::net::TcpListener, app: axum::Router) -> std::io::Result<()> {
-    axum::serve(listener, app).await
-}
-
 /// Select the cluster coordination layer by `cluster.enabled` (spec T016).
 ///
 /// * disabled (default) ⇒ the [`PermanentLeader`] shim; no node, no RPC server.
@@ -688,7 +683,7 @@ async fn build_leadership(cfg: &Config) -> anyhow::Result<(Arc<dyn Leadership>, 
 
     // Serve node-to-node Raft RPC (append-entries/vote/snapshot), HMAC-authenticated.
     let router = node.rpc_router();
-    let bind = normalize_addr(&cfg.cluster.bind);
+    let bind = listen::normalize(&cfg.cluster.bind);
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("cluster Raft RPC listening on {bind}");
     tokio::spawn(async move {
@@ -781,14 +776,6 @@ fn parse_config_arg() -> Option<String> {
 }
 
 /// Normalize a `":8080"`-style bind into a concrete socket address.
-fn normalize_addr(addr: &str) -> String {
-    if let Some(rest) = addr.strip_prefix(':') {
-        format!("0.0.0.0:{rest}")
-    } else {
-        addr.to_string()
-    }
-}
-
 fn init_tracing(level: &str) {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         EnvFilter::new(format!(

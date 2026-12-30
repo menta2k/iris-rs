@@ -108,6 +108,9 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     let valkey = super::valkey::checks(svc);
     targets.extend(valkey.into_iter().map(CheckTarget::Known));
 
+    // Where other systems can hand in mail (spec 035).
+    targets.extend(super::injection::check(svc).map(CheckTarget::Known));
+
     let report = iris_selftest::run(
         targets,
         SelfTestOptions::default(),

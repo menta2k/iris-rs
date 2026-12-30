@@ -28,10 +28,14 @@ mod default_route;
 mod deliverability;
 #[path = "contract/domains.rs"]
 mod domains;
+#[path = "contract/greenarrow.rs"]
+mod greenarrow;
 #[path = "contract/inbound.rs"]
 mod inbound;
 #[path = "contract/injection.rs"]
 mod injection;
+#[path = "contract/injection_port.rs"]
+mod injection_port;
 #[path = "contract/integrations.rs"]
 mod integrations;
 #[path = "contract/maintenance.rs"]

@@ -20,7 +20,7 @@ pub mod state;
 mod static_assets;
 
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, patch, post, put};
+use axum::routing::{any, get, patch, post, put};
 use axum::Router;
 use tower_http::trace::TraceLayer;
 
@@ -33,8 +33,52 @@ pub use iris_selftest::blocklist::{AddressLookup, Blocklists, SystemDns};
 pub use key_audit::{KeyAudit, KeyRef};
 pub use state::{AppState, Services};
 
-/// Build the application router. Domain route groups are layered on per story.
+/// The endpoints that take mail from other systems (spec 035).
+fn injection_routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/v1/inject",
+            post(handlers::injection::inject)
+                .layer(DefaultBodyLimit::max(handlers::injection::MAX_BODY_BYTES)),
+        )
+        .route("/api/v1/send.json", any(handlers::greenarrow::send))
+        .route("/api/inject", any(handlers::greenarrow::inject))
+}
+
+/// What the load balancer asks.
+fn health_routes() -> Router<AppState> {
+    Router::new()
+        .route("/health", get(routes::health))
+        .route("/health/traffic", get(handlers::maintenance::traffic))
+}
+
+/// The injection port has nothing of the admin API.
+pub fn build_injection_router(state: AppState) -> Router {
+    injection_routes()
+        .merge(health_routes())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+/// Without these answers the web pages would take the requests, and a client would
+/// see a success.
+async fn injection_moved() -> ApiError {
+    iris_core::DomainError::not_found("injection has a port of its own on this server").into()
+}
+
+/// The application, with injection only if it has no port of its own.
 pub fn build_router(state: AppState) -> Router {
+    let own_port = state
+        .services()
+        .is_ok_and(|s| s.injection_address.is_some());
+    let injection = if own_port {
+        Router::new()
+            .route("/api/v1/inject", any(injection_moved))
+            .route("/api/v1/send.json", any(injection_moved))
+            .route("/api/inject", any(injection_moved))
+    } else {
+        injection_routes()
+    };
     let api = Router::new()
         // ---- Auth (public login/MFA; the rest require a session) ----
         .route("/auth/login", post(handlers::auth::login))
@@ -486,11 +530,6 @@ pub fn build_router(state: AppState) -> Router {
             "/injection-credentials/:id/enabled",
             put(handlers::injection::set_enabled),
         )
-        .route(
-            "/inject",
-            post(handlers::injection::inject)
-                .layer(DefaultBodyLimit::max(handlers::injection::MAX_BODY_BYTES)),
-        )
         // 002-cluster-ha US6: operator-facing cluster health (read-only).
         .route(
             "/cluster/leader-health",
@@ -541,8 +580,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/events/stream", get(routes::sse_stream));
 
     let app = Router::new()
-        .route("/health", get(routes::health))
-        .route("/health/traffic", get(handlers::maintenance::traffic))
+        .merge(health_routes())
+        .merge(injection)
         .route("/openapi.json", get(routes::openapi_json))
         .nest("/api/v1", api);
 

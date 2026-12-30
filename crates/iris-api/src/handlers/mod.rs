@@ -14,6 +14,7 @@ pub mod default_route;
 pub mod deliverability;
 pub mod domain_check;
 pub mod domains;
+pub mod greenarrow;
 pub mod inbound;
 pub mod injection;
 pub mod integrations;

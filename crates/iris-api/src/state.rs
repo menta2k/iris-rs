@@ -79,6 +79,9 @@ pub struct Services {
     pub cloudflare_api_url: String,
     // US8 injection
     pub injection: Arc<dyn InjectionRepository>,
+    pub idempotence: Arc<dyn iris_core::idempotence::IdempotenceStore>,
+    /// The address of the injection port, unless injection shares the admin port.
+    pub injection_address: Option<String>,
     // 002-cluster-ha: leadership view (config-apply gate + cluster health).
     pub leadership: Arc<dyn iris_cluster::Leadership>,
     /// Fenced config-apply epoch (compare-and-set; research D4).

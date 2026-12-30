@@ -11,6 +11,7 @@ async-trait = "0.1"
 iris-core = { workspace = true }
 redis = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 uuid = { workspace = true }
 tokio = { workspace = true }
 futures = { workspace = true }

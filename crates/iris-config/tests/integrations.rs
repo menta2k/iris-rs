@@ -89,5 +89,29 @@ fn a_wrong_address_is_refused_at_startup() {
     let _guard = ENVIRONMENT.lock().unwrap();
     assert!(config("injection: { smtp_addr: 'mail.example:587' }").is_ok());
     assert!(config("injection: { smtp_addr: 'mail.example' }").is_err());
+
+    let port = |addr: &str| {
+        config(&format!(
+            "server: {{ http: {{ addr: '127.0.0.1:8080' }} }}\ninjection: {{ http_addr: '{addr}' }}"
+        ))
+    };
+    assert_eq!(port("").unwrap().injection.own_address(), None);
+    let own = port(":8025").unwrap();
+    assert_eq!(own.injection.own_address(), Some(":8025"));
+    for free in ["127.0.0.1:8025", "[::]:8025", "10.0.0.1:8080"] {
+        assert!(port(free).is_ok(), "{free}");
+    }
+    for bad in [
+        ":8080",
+        "0.0.0.0:8080",
+        "127.0.0.1:8080",
+        "8025",
+        ":0",
+        ":x",
+        ":99999",
+    ] {
+        let error = port(bad).unwrap_err().to_string();
+        assert!(error.contains("injection.http_addr"), "{bad}: {error}");
+    }
     assert!(config("integrations: { acme_dns_servers: ['nonsense'] }").is_err());
 }

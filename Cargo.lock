@@ -1928,7 +1928,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
+ "flate2",
  "futures",
  "hickory-resolver",
  "iris-acme",
@@ -2154,6 +2156,7 @@ dependencies = [
  "iris-testkit",
  "redis",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "uuid",

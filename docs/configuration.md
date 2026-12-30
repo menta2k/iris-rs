@@ -18,6 +18,7 @@ settings that change at runtime live in the database (`global-settings`).
 | kumod restart hook | `kumomta.restart_command` / `restart_url` | — |
 | Stub mode | `kumomta.stub`, `rspamd.stub` | `IRIS_KUMOMTA_STUB` |
 | Bootstrap owner | — | `IRIS_BOOTSTRAP_ADMIN_EMAIL` / `IRIS_BOOTSTRAP_ADMIN_PASSWORD` |
+| Own port for injection over HTTP | `injection.http_addr` | `IRIS_INJECTION_HTTP_ADDR` |
 | Address for injected mail | `injection.smtp_addr`, `smtp_auth`, `tls_insecure` | `IRIS_INJECTION_SMTP_ADDR`, `IRIS_INJECTION_SMTP_AUTH`, `IRIS_INJECTION_TLS_INSECURE` |
 | Integrations | `integrations.mailbox`, `certificates`, `notifications` | `IRIS_INTEGRATIONS_MAILBOX`, `IRIS_INTEGRATIONS_CERTIFICATES`, `IRIS_INTEGRATIONS_NOTIFICATIONS` |
 | Additional trusted authorities | `integrations.ca_file` | `IRIS_INTEGRATIONS_CA_FILE` |
@@ -67,9 +68,13 @@ HTTP API of KumoMTA.
 
 ## Injecting mail (`POST /api/v1/inject`)
 
+For the format of GreenArrow or the Go version, and for an own port, see
+[Mail over HTTP](greenarrow-injection.md). The following applies to all three paths.
+
 Iris submits the message over SMTP, so signing, routing, suppression and the allowed
 From domains apply as for any other mail. The answer is `202` only after KumoMTA has
-taken the message; `503` means try again, `422` that the message is refused.
+taken the message; `503` means try again, `422` that the message is refused (the other
+two paths have their own answers).
 
 Iris connects to `127.0.0.1` and the first enabled submission listener of its node.
 Set `injection.smtp_addr` if
@@ -86,7 +91,7 @@ allowed From domains only apply there. If the connection breaks before the answe
 have taken the message, and trying again can send it twice.
 
 Iris does not limit how often a client can try passwords, here or at login. If
-`/api/v1/inject` is reachable from outside, limit requests per address in the reverse
+injection is reachable from outside, limit requests per address in the reverse
 proxy. Refused attempts are logged as `injection refused`.
 
 ## Integrations
