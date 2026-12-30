@@ -1,6 +1,6 @@
 //! Injection endpoints (US8): admin credential CRUD (`injection:*`, password
-//! never returned) and the GreenArrow-compatible injection listener that
-//! authenticates a managed credential and hands the message to KumoMTA.
+//! never returned) and `/api/v1/inject`, which authenticates a managed credential and
+//! hands the message to KumoMTA. GreenArrow's format is in [`super::greenarrow`].
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -8,6 +8,7 @@ use axum::Json;
 use iris_core::repo::NewInjectionCredential;
 use iris_core::{DomainError, DomainResult, InjectionCredential, Permission};
 use iris_mta::{sender_from_header, Receipt, Submission};
+use iris_selftest::report::{CheckCategory, CheckResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -29,6 +30,13 @@ fn cred_json(c: &iris_core::InjectionCredential) -> Value {
         "id": c.id, "name": c.name, "username": c.username,
         "enabled": c.enabled, "max_recipients": c.max_recipients,
     })
+}
+
+/// The injection port of this node, for Self Test, if it has one.
+pub(crate) fn check(svc: &Services) -> Option<CheckResult> {
+    let observed = Some(format!("listens on {}", svc.injection_address.as_ref()?));
+    let (category, node, name) = (CheckCategory::Services, "This node", "Injection port");
+    Some(CheckResult::pass(category, node, name, observed))
 }
 
 // ---- Admin CRUD ----
@@ -150,7 +158,7 @@ pub const MAX_BODY_BYTES: usize = 25 << 20;
 pub struct InjectBody {
     pub username: String,
     pub password: String,
-    /// Recipient list (GreenArrow `recipients`).
+    /// Addresses.
     #[serde(default)]
     pub recipients: Vec<String>,
     /// Envelope sender. Default: the address in the `From` header.
@@ -175,16 +183,31 @@ fn same_secret(a: &str, b: &str) -> bool {
     a.iter().zip(&b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
+/// Longer names and passwords are not looked up.
+const MAX_LOGIN: usize = 1024;
+
+/// The start of a user name, for the log.
+pub(crate) fn shown(username: &str) -> String {
+    username.chars().take(64).collect()
+}
+
 /// The credential, if user name and password are right and it is enabled.
-async fn authenticate(svc: &Services, b: &InjectBody) -> DomainResult<InjectionCredential> {
+pub(crate) async fn authenticate(
+    svc: &Services,
+    username: &str,
+    password: &str,
+) -> DomainResult<InjectionCredential> {
     let invalid = || DomainError::unauthenticated("invalid or disabled credential");
+    if username.len() > MAX_LOGIN || password.len() > MAX_LOGIN {
+        return Err(invalid());
+    }
     let material = svc
         .injection
-        .auth_material(&b.username)
+        .auth_material(username)
         .await?
         .ok_or_else(invalid)?;
     let expected = svc.auth.cipher().decrypt_str(&material.password_enc)?;
-    if !same_secret(&expected, &b.password) || !material.credential.enabled {
+    if !same_secret(&expected, password) || !material.credential.enabled {
         return Err(invalid());
     }
     Ok(material.credential)
@@ -239,9 +262,11 @@ pub async fn inject(
     Json(b): Json<InjectBody>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
     let svc = s.services()?;
-    let credential = authenticate(svc, &b).await.inspect_err(|e| {
-        tracing::warn!(username = ?b.username, "injection refused: {}", e.message);
-    })?;
+    let credential = authenticate(svc, &b.username, &b.password)
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(username = ?shown(&b.username), "injection refused: {}", e.message);
+        })?;
     let submission = submission(b, &credential)?;
     let receipt = svc.submitter.submit(&submission).await?;
     tracing::info!(

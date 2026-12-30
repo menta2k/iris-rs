@@ -19,6 +19,7 @@ mod domain_name;
 pub mod egress;
 pub mod entity;
 pub mod error;
+pub mod idempotence;
 pub mod integration;
 pub mod ip_health;
 pub mod logrecord;

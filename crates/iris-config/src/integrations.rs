@@ -10,6 +10,9 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct InjectionConfig {
+    /// `host:port` or `:port` where this node takes mail over HTTP. Empty: together
+    /// with the admin API.
+    pub http_addr: String,
     /// `host:port` of a submission listener. Empty: the first enabled submission
     /// listener of this node.
     pub smtp_addr: String,
@@ -23,6 +26,9 @@ pub struct InjectionConfig {
 
 impl InjectionConfig {
     pub(crate) fn apply_env(&mut self) {
+        if let Ok(v) = std::env::var("IRIS_INJECTION_HTTP_ADDR") {
+            self.http_addr = v;
+        }
         if let Ok(v) = std::env::var("IRIS_INJECTION_SMTP_ADDR") {
             self.smtp_addr = v;
         }
@@ -36,7 +42,28 @@ impl InjectionConfig {
         }
     }
 
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    /// The address of the injection port, if it has one.
+    #[must_use]
+    pub fn own_address(&self) -> Option<&str> {
+        Some(self.http_addr.trim()).filter(|a| !a.is_empty())
+    }
+
+    /// `others` are the addresses that Iris uses for something else.
+    pub(crate) fn validate(&self, others: &[(&str, &str)]) -> Result<(), String> {
+        if let Some(own) = self.own_address() {
+            let parts = listening(own).ok_or_else(|| {
+                format!("injection.http_addr \"{own}\" is not host:port or :port")
+            })?;
+            let taken = others
+                .iter()
+                .find(|(_, other)| listening(other).is_some_and(|other| overlap(&parts, &other)));
+            if let Some((name, other)) = taken {
+                return Err(format!(
+                    "injection.http_addr \"{own}\" is already used by {name} (\"{other}\"); \
+                     choose another port"
+                ));
+            }
+        }
         let addr = self.smtp_addr.trim();
         let valid = addr.is_empty()
             || addr
@@ -48,6 +75,22 @@ impl InjectionConfig {
             Err(format!("injection.smtp_addr \"{addr}\" is not host:port"))
         }
     }
+}
+
+/// Host and port. The host is empty if it means every address.
+fn listening(addr: &str) -> Option<(&str, u16)> {
+    let (host, port) = addr.trim().rsplit_once(':')?;
+    let port = port.parse().ok().filter(|p| *p > 0)?;
+    let host = if matches!(host, "0.0.0.0" | "[::]") {
+        ""
+    } else {
+        host
+    };
+    Some((host, port))
+}
+
+fn overlap(a: &(&str, u16), b: &(&str, u16)) -> bool {
+    a.1 == b.1 && (a.0 == b.0 || a.0.is_empty() || b.0.is_empty())
 }
 
 #[derive(Debug, Clone, Deserialize)]

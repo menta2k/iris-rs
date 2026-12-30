@@ -35,6 +35,8 @@ pub async fn health() -> &'static str {
         crate::handlers::workers::list,
         crate::handlers::integrations::list,
         crate::handlers::injection::inject,
+        crate::handlers::greenarrow::send,
+        crate::handlers::greenarrow::inject,
         crate::handlers::kumo_config::service_control,
         crate::handlers::kumo_config::preview,
         crate::handlers::kumo_config::apply,

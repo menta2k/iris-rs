@@ -147,6 +147,7 @@ impl Submitter for FakeServer {
 
 fn receipt(accepted: usize, rejected: &[(&str, &str, bool)]) -> DomainResult<Receipt> {
     Ok(Receipt {
+        uncertain: false,
         accepted,
         rejected: rejected
             .iter()

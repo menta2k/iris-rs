@@ -41,6 +41,8 @@ pub async fn storage_available() -> bool {
 pub struct Harness {
     pub db: TestDb,
     pub app: Router,
+    /// What the injection port serves.
+    pub injection_app: Router,
     pub auth: Arc<AuthService>,
     /// Without records at first.
     pub dns: Arc<iris_testkit::FakeDns>,
@@ -248,6 +250,8 @@ impl Harness {
             certificate_dir: "/tls".into(),
             cloudflare_api_url: "http://127.0.0.1:1".into(),
             injection,
+            idempotence: Arc::new(MemoryKeys::default()),
+            injection_address: None,
             leadership,
             config_epoch: std::sync::Arc::new(iris_db::PgEpochStore::new(pool.clone())),
             buffer_probe: std::sync::Arc::new(FakeBufferProbe(streams.clone())),
@@ -269,14 +273,13 @@ impl Harness {
             config_kick: None,
         };
         adjust(&mut services);
-        let app = build_router(AppState::with_services(
-            SESSION_SECRET.to_string(),
-            false,
-            services,
-        ));
+        let state = AppState::with_services(SESSION_SECRET.to_string(), false, services);
+        let injection_app = iris_api::build_injection_router(state.clone());
+        let app = build_router(state);
         Some(Self {
             db,
             app,
+            injection_app,
             auth,
             dns,
             database,
@@ -376,6 +379,48 @@ impl Harness {
         };
         assert_admin_shape(method, uri, status, &json);
         (status, json)
+    }
+}
+
+/// Used keys, without Valkey.
+#[derive(Debug, Default)]
+pub struct MemoryKeys(std::sync::Mutex<std::collections::HashMap<String, Option<bool>>>);
+
+#[async_trait::async_trait]
+impl iris_core::idempotence::IdempotenceStore for MemoryKeys {
+    async fn claim(
+        &self,
+        credential: uuid::Uuid,
+        key: &str,
+    ) -> iris_core::DomainResult<iris_core::idempotence::Claim> {
+        use iris_core::idempotence::{Claim, Ticket};
+        let entry = format!("{credential}{key}");
+        let mut known = self.0.lock().unwrap();
+        Ok(match known.get(&entry) {
+            Some(Some(true)) => Claim::Done,
+            Some(_) => Claim::Busy,
+            None => {
+                known.insert(entry.clone(), None);
+                Claim::Granted(Ticket {
+                    entry,
+                    owner: uuid::Uuid::nil(),
+                })
+            }
+        })
+    }
+
+    async fn settle(
+        &self,
+        ticket: &iris_core::idempotence::Ticket,
+        settlement: iris_core::idempotence::Settlement,
+    ) -> iris_core::DomainResult<()> {
+        use iris_core::idempotence::Settlement;
+        let mut known = self.0.lock().unwrap();
+        match settlement {
+            Settlement::Free => known.remove(&ticket.entry),
+            other => known.insert(ticket.entry.clone(), Some(other == Settlement::Done)),
+        };
+        Ok(())
     }
 }
 

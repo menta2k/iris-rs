@@ -682,7 +682,13 @@ impl Config {
         self.throughput
             .validate()
             .map_err(DomainError::validation)?;
-        self.injection.validate().map_err(DomainError::validation)?;
+        let mut addresses = vec![("server.http.addr", self.server.http.addr.as_str())];
+        if self.cluster.enabled {
+            addresses.push(("cluster.bind", self.cluster.bind.as_str()));
+        }
+        self.injection
+            .validate(&addresses)
+            .map_err(DomainError::validation)?;
         self.integrations
             .validate()
             .map_err(DomainError::validation)?;

@@ -5,10 +5,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::mime::header_of;
 use async_trait::async_trait;
 use iris_core::entity::Listener;
 use iris_core::repo::OutboundRepository;
-use iris_core::{DomainError, DomainResult};
+use iris_core::{DomainError, DomainResult, ErrorKind};
 use lettre::message::Mailboxes;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, TlsParameters};
@@ -63,6 +64,34 @@ pub struct Receipt {
     pub accepted: usize,
     pub rejected: Vec<Rejection>,
     pub simulated: bool,
+    /// Some of the recipients that were not refused for good may have the message.
+    pub uncertain: bool,
+}
+
+/// How far a handover got that ended without an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// No connection became free in time.
+    Waiting,
+    /// The mail server surely does not have the message.
+    NotTaken,
+    /// The mail server may have the message.
+    Unknown,
+}
+
+#[derive(Debug, Clone)]
+pub struct HandoverError {
+    pub stage: Stage,
+    pub error: DomainError,
+}
+
+/// Limits of one handover.
+#[derive(Debug, Clone, Copy)]
+pub struct Times {
+    /// Give up waiting for a free connection.
+    pub start_by: Instant,
+    /// Give up waiting for the answer.
+    pub finish_by: Instant,
 }
 
 /// Accepts messages for delivery.
@@ -72,6 +101,23 @@ pub trait Submitter: Send + Sync {
     /// Validation for a malformed address, dependency if there was no final answer.
     /// The message may still have been accepted if the connection broke at the end.
     async fn submit(&self, submission: &Submission) -> DomainResult<Receipt>;
+
+    /// The same within these times, telling what a failure means for the message.
+    async fn submit_within(
+        &self,
+        submission: &Submission,
+        times: Times,
+    ) -> Result<Receipt, HandoverError> {
+        let done = timeout_at(times.finish_by, self.submit(submission)).await;
+        done.unwrap_or_else(|_| Err(unavailable("no answer in time")))
+            .map_err(|error| HandoverError {
+                stage: match error.kind() {
+                    ErrorKind::Validation => Stage::NotTaken,
+                    _ => Stage::Unknown,
+                },
+                error,
+            })
+    }
 }
 
 /// Accepts everything and delivers nothing.
@@ -86,6 +132,7 @@ impl Submitter for StubSubmitter {
             accepted: envelope.recipients.len(),
             rejected: Vec::new(),
             simulated: true,
+            uncertain: false,
         })
     }
 }
@@ -158,23 +205,7 @@ pub fn choose_listener(listeners: &[Listener], node_id: Option<&str>) -> Option<
 /// The address in the `From` header, if there is one.
 #[must_use]
 pub fn sender_from_header(message: &str) -> Option<String> {
-    let mut value: Option<String> = None;
-    for line in message.lines() {
-        if line.is_empty() {
-            break;
-        }
-        match &mut value {
-            Some(v) if line.starts_with([' ', '\t']) => v.push_str(line),
-            Some(_) => break,
-            None => {
-                value = line
-                    .split_once(':')
-                    .filter(|(name, _)| name.trim_end().eq_ignore_ascii_case("from"))
-                    .map(|(_, v)| v.to_string());
-            }
-        }
-    }
-    let mailboxes: Mailboxes = value?.trim().parse().ok()?;
+    let mailboxes: Mailboxes = header_of(message, "from")?.trim().parse().ok()?;
     let first = mailboxes.into_iter().next()?;
     Some(first.email.to_string())
 }
@@ -188,20 +219,15 @@ struct Envelope {
 
 impl Envelope {
     fn new(s: &Submission) -> DomainResult<Self> {
-        let parse = |a: &str| {
-            a.trim()
-                .parse::<Address>()
-                .map_err(|_| DomainError::validation(format!("invalid email address {a:?}")))
-        };
         if s.recipients.is_empty() {
             return Err(DomainError::validation("at least one recipient is needed"));
         }
         Ok(Self {
-            sender: parse(&s.sender)?,
+            sender: crate::mime::address(&s.sender)?,
             recipients: s
                 .recipients
                 .iter()
-                .map(|r| parse(r))
+                .map(|r| crate::mime::address(r))
                 .collect::<DomainResult<_>>()?,
             message: s
                 .message
@@ -311,14 +337,58 @@ impl std::fmt::Debug for SmtpSubmitter {
 #[async_trait]
 impl Submitter for SmtpSubmitter {
     async fn submit(&self, submission: &Submission) -> DomainResult<Receipt> {
-        let envelope = Envelope::new(submission)?;
         let deadline = Instant::now() + SUBMIT_TIMEOUT;
-        let started = timeout_at(deadline, self.start(submission, &envelope));
-        let mut delivery = started
+        let times = Times {
+            start_by: deadline,
+            finish_by: deadline,
+        };
+        let done = self.submit_within(submission, times).await;
+        done.map_err(|e| e.error)
+    }
+
+    async fn submit_within(
+        &self,
+        submission: &Submission,
+        times: Times,
+    ) -> Result<Receipt, HandoverError> {
+        let stage = Mutex::new(Stage::Waiting);
+        let done = self.hand_over(submission, times, &stage).await;
+        done.map_err(|error| HandoverError {
+            stage: *stage.lock().expect("stage lock"),
+            error,
+        })
+    }
+}
+
+/// Where a handover is, so that an interruption at any point can be judged.
+type Progress = Mutex<Stage>;
+
+fn reached(progress: &Progress, stage: Stage) {
+    *progress.lock().expect("stage lock") = stage;
+}
+
+impl SmtpSubmitter {
+    async fn hand_over(
+        &self,
+        submission: &Submission,
+        times: Times,
+        progress: &Progress,
+    ) -> DomainResult<Receipt> {
+        let envelope =
+            Envelope::new(submission).inspect_err(|_| reached(progress, Stage::NotTaken))?;
+        let late = || unavailable("no answer in time");
+        let reserved = timeout_at(times.start_by, self.reserve())
             .await
-            .unwrap_or_else(|_| Err(unavailable("no answer in time")))?;
+            .map_err(|_| late())?;
+        reached(progress, Stage::NotTaken);
+        let deadline = times.finish_by;
+        let started = self.start(submission, &envelope, reserved?, progress);
+        let mut delivery = timeout_at(deadline, started)
+            .await
+            .unwrap_or_else(|_| Err(late()))?;
         while let Some(group) = delivery.retry.pop() {
-            let next = transaction(&mut delivery.connection, &envelope, &group);
+            reached(progress, Stage::NotTaken);
+            let next = transaction(&mut delivery.connection, &envelope, &group, progress);
             match timeout_at(deadline, next).await {
                 Ok(Ok(sent)) => delivery.add(sent),
                 // The connection is not used again.
@@ -327,6 +397,8 @@ impl Submitter for SmtpSubmitter {
                         Ok(Err(Failure::Unused(e) | Failure::Lost(e))) => unavailable(e),
                         _ => unavailable("no answer in time"),
                     };
+                    delivery.receipt.uncertain =
+                        *progress.lock().expect("stage lock") == Stage::Unknown;
                     return delivery.interrupted(group, reason);
                 }
             }
@@ -334,9 +406,7 @@ impl Submitter for SmtpSubmitter {
         self.keep(delivery.key, delivery.connection);
         Ok(delivery.receipt)
     }
-}
 
-impl SmtpSubmitter {
     #[must_use]
     pub fn new(destination: Destination) -> Self {
         Self {
@@ -347,14 +417,25 @@ impl SmtpSubmitter {
         }
     }
 
-    /// Offer the message for all recipients.
-    async fn start(&self, s: &Submission, envelope: &Envelope) -> DomainResult<Delivery<'_>> {
+    /// Wait for a free connection.
+    async fn reserve(&self) -> DomainResult<(Target, SemaphorePermit<'_>)> {
         let target = self.target().await?;
         let permit = self
             .permits
             .acquire()
             .await
             .map_err(|_| DomainError::internal("submission pool closed"))?;
+        Ok((target, permit))
+    }
+
+    /// Offer the message for all recipients.
+    async fn start<'a>(
+        &'a self,
+        s: &Submission,
+        envelope: &Envelope,
+        (target, permit): (Target, SemaphorePermit<'a>),
+        progress: &Progress,
+    ) -> DomainResult<Delivery<'a>> {
         let credentials = s.credentials.as_ref().filter(|_| target.authenticate);
         let key = PoolKey {
             host: target.host.clone(),
@@ -364,14 +445,14 @@ impl SmtpSubmitter {
 
         let all = &envelope.recipients;
         while let Some(mut connection) = self.take_idle(&key) {
-            match transaction(&mut connection, envelope, all).await {
+            match transaction(&mut connection, envelope, all, progress).await {
                 Ok(sent) => return Ok(Delivery::new(key, connection, permit, sent)),
                 Err(Failure::Unused(_)) => {}
                 Err(Failure::Lost(e)) => return Err(unavailable(e)),
             }
         }
         let mut connection = connect(&target, credentials).await?;
-        match transaction(&mut connection, envelope, all).await {
+        match transaction(&mut connection, envelope, all, progress).await {
             Ok(sent) => Ok(Delivery::new(key, connection, permit, sent)),
             Err(Failure::Unused(e) | Failure::Lost(e)) => Err(unavailable(e)),
         }
@@ -503,6 +584,7 @@ async fn transaction(
     connection: &mut AsyncSmtpConnection,
     envelope: &Envelope,
     recipients: &[Address],
+    progress: &Progress,
 ) -> Result<Sent, Failure> {
     let eight_bit = connection
         .server_info()
@@ -542,12 +624,19 @@ async fn transaction(
     }
 
     let stored = match connection.command(Data).await {
-        Ok(_) => connection.message(envelope.message.as_bytes()).await,
+        Ok(_) => {
+            reached(progress, Stage::Unknown);
+            connection.message(envelope.message.as_bytes()).await
+        }
         Err(e) => Err(e),
     };
     match stored {
         Ok(_) => sent.accepted = accepted.len(),
         Err(e) => {
+            // Every reply but a good one means that the server does not have it.
+            if e.status().is_some() {
+                reached(progress, Stage::NotTaken);
+            }
             let refused = refusal(e).map_err(Failure::Lost)?;
             if refused.1 && accepted.len() > 1 {
                 sent.refused = accepted;

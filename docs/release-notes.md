@@ -1,5 +1,16 @@
 # Release notes
 
+## v0.16.0: mail over HTTP, compatible with GreenArrow
+
+- **`/api/v1/send.json` works like GreenArrow's HTTP Submission API**: single mails or up to 500 in
+  one request, attachments, mailclass, and an `idempotence_key` that prevents sending twice, on all
+  nodes together. Templates (`individualize_messages`) are not supported.
+- **Clients of the Go version work again**: `/api/inject` takes the same request and gives the same
+  answers. The guide had wrongly said this of `/api/v1/inject`.
+- **Injection can have a port of its own**, away from the admin API: `IRIS_INJECTION_HTTP_ADDR=:8025`.
+  Nothing changes without it.
+- See [Mail over HTTP](greenarrow-injection.md).
+
 ## v0.15.0: Valkey balances itself
 
 - **Iris balances the Valkey cluster by itself.** After a node was away, another one holds two of the

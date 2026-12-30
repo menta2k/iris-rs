@@ -41,8 +41,10 @@ These change operator/integration habits even at full parity:
 - **API shape.** Go `iris` exposed a Kratos gRPC-gateway API; `iris-rs` exposes a
   clean HTTP/JSON REST API under `/api/v1` with a `{ "data": …, "meta"?: … }`
   envelope. Any external scripts calling the old gateway must be repointed.
-  The one deliberately wire-compatible surface is the **GreenArrow-style
-  injection listener** (`POST /api/v1/inject`), so existing injectors keep working.
+  The one deliberately wire-compatible surface is **injection on `/api/inject`**
+  (since v0.16.0). Set `IRIS_INJECTION_HTTP_ADDR=:8025` to keep the port too; without
+  it, the path is on the admin port. `/api/v1/inject` has another format. See
+  [Mail over HTTP](greenarrow-injection.md).
 - **Frontend.** The UI is rebuilt in Vue 3 + TypeScript. Bookmarks/deep links change.
 - **Policy generation.** `iris-rs` compiles a typed config snapshot into a
   **lint-gated, deterministic** KumoMTA Lua policy with dual checksums
@@ -193,7 +195,8 @@ Phase 2  Validate         parity-audit walk-through + smoke test green against
                           the real data; operators re-enroll MFA.
 Phase 3  Flip writer      stop Go iris policy writes; set iris-rs
                           kumomta.stub=false; POST /kumo-config/apply.
-Phase 4  Repoint clients  external API callers → /api/v1; verify /inject.
+Phase 4  Repoint clients  external API callers → /api/v1; injectors keep
+                          /api/inject; send one test mail.
 Phase 5  Decommission     retire Go iris; keep old DB read-only for the grace
                           period; rotate the old secret key out of use.
 ```
@@ -236,7 +239,7 @@ Phase 3 (the policy-writer flip).
 |------|------------|
 | Two control planes write kumod at once | Single-writer rule (§7); keep `iris-rs` in stub until Phase 3 |
 | Secret key mishandling during re-encryption | Offline on a trusted host; discard plaintext; never log/commit (§5) |
-| External callers break on API change | Inventory in §3; repoint in Phase 4; injection stays wire-compatible |
+| External callers break on API change | Inventory in §3; repoint in Phase 4; `/api/inject` stays wire-compatible |
 | MFA cannot be ported | Operators re-enroll TOTP post-cutover (§4) |
 | DKIM DNS churn from key regen | Prefer regen + DNS update, or port keys if DNS must stay fixed (§5) |
 | Generated policy differs textually | Diff behaviour not bytes; preview + lint gate before apply (§7) |

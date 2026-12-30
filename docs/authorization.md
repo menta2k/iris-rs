@@ -33,9 +33,10 @@ Fine-grained permissions (e.g. `vmta:write`, `mail:read`, `settings:write`,
 `AuthUser` extractor + `require(Permission)`. Built-in roles: `owner` (wildcard
 `*`), `operator`, `security_admin`, `viewer`; custom roles are supported.
 
-The injection listener (`POST /api/v1/inject`) is the one endpoint not behind a
-session: it authenticates a managed **injection credential** (GreenArrow-compatible)
-instead, rejecting invalid/disabled credentials with 401.
+Injection (`/api/v1/inject`, `/api/v1/send.json`, `/api/inject`) is not behind a
+session: it checks a managed **injection credential** instead. A wrong or disabled one
+gets 401; `send.json` answers 200 with `success: 0`, as GreenArrow does. Injection can
+have [a port of its own](greenarrow-injection.md#a-port-of-its-own).
 
 ## Admin permissions
 

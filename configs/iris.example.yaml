@@ -105,9 +105,14 @@ rspamd:
   add_headers: false         # stamp X-Spam-Score / X-Rspamd-Action / X-Spam* headers
   result_stream: ""          # Redis stream for per-scan result rows, e.g. "iris.rspamd.results"
 
-# How POST /inject hands messages to KumoMTA (spec 010). Empty: over SMTP to the
-# first enabled submission listener of this node, on 127.0.0.1.
+# Mail over HTTP: /api/v1/send.json (as GreenArrow), /api/inject (as the Go version)
+# and /api/v1/inject. See docs/greenarrow-injection.md.
 injection:
+  http_addr: ""              # a port of its own, away from the admin API, such as
+                             # ":8025"; empty = on server.http.addr. Restart after a
+                             # change. IRIS_INJECTION_HTTP_ADDR
+  # Where the messages go. Empty: over SMTP to the first enabled submission listener
+  # of this node, on 127.0.0.1.
   smtp_addr: ""              # "kumod:587" if KumoMTA runs in another container;
                              # IRIS_INJECTION_SMTP_ADDR
   smtp_auth: false           # sign in there with the injection credential

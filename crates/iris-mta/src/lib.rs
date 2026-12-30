@@ -18,13 +18,14 @@ mod compose;
 pub mod inspect;
 mod live;
 mod metrics;
+pub mod mime;
 mod submit;
 pub use admin::{ActiveSuspension, QueueSample};
 pub use compose::{text_message, TextMessage};
 pub use live::{Hook, LiveKumoMta};
 pub use submit::{
-    choose_listener, sender_from_header, Destination, Receipt, Rejection, SmtpSubmitter,
-    StubSubmitter, Submission, Submitter, Target,
+    choose_listener, sender_from_header, Destination, HandoverError, Receipt, Rejection,
+    SmtpSubmitter, Stage, StubSubmitter, Submission, Submitter, Target, Times,
 };
 
 /// Result of applying a policy to the MTA.

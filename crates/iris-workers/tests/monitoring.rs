@@ -33,6 +33,7 @@ impl Submitter for Mta {
             permanent: true,
         });
         Ok(Receipt {
+            uncertain: false,
             accepted: usize::from(rejected.is_none()),
             rejected: rejected.into_iter().collect(),
             simulated: false,

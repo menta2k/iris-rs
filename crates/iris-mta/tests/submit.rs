@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex};
 use iris_core::entity::Listener;
 use iris_core::ErrorKind;
 use iris_mta::{
-    choose_listener, sender_from_header, Destination, SmtpSubmitter, Submission, Submitter, Target,
+    choose_listener, sender_from_header, Destination, SmtpSubmitter, Stage, Submission, Submitter,
+    Target, Times,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -77,6 +78,9 @@ impl Server {
                             return None;
                         }
                     }
+                    if recipients.contains("slow@") {
+                        std::future::pending::<()>().await;
+                    }
                     let content = recipients.contains("content@");
                     let later = recipients.contains("lost-later@");
                     if recipients.contains("lost@") || later && !content {
@@ -84,6 +88,8 @@ impl Server {
                     }
                     if content {
                         "554 5.7.1 content refused"
+                    } else if recipients.contains("trouble@") {
+                        "421 4.3.0 technical difficulties"
                     } else if recipients.contains("full@") {
                         "452 4.3.1 spool full"
                     } else {
@@ -189,6 +195,7 @@ async fn an_interruption_after_some_were_accepted_is_reported_for_the_rest() {
     assert_eq!(receipt.accepted, 2);
     assert_eq!(receipt.rejected.len(), 2);
     assert!(receipt.rejected.iter().any(|r| !r.permanent));
+    assert!(receipt.uncertain, "it broke after the message was sent");
 }
 
 #[tokio::test]
@@ -229,6 +236,54 @@ async fn a_lost_connection_is_not_a_success() {
     let nobody = SmtpSubmitter::new(Destination::Fixed(target));
     let error = nobody.submit(&mail(&["a@x.com"])).await.unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Dependency);
+}
+
+fn within(start_ms: u64, finish_ms: u64) -> Times {
+    let from_now = |ms| tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
+    Times {
+        start_by: from_now(start_ms),
+        finish_by: from_now(finish_ms),
+    }
+}
+
+#[tokio::test]
+async fn a_failure_tells_whether_the_message_may_have_been_taken() {
+    let (_, submitter) = setup().await;
+    for (to, stage) in [
+        ("not an address", Stage::NotTaken),
+        ("hangup@x.com", Stage::NotTaken),
+        ("lost@x.com", Stage::Unknown),
+        ("trouble@x.com", Stage::NotTaken),
+        ("slow@x.com", Stage::Unknown),
+    ] {
+        let message = mail(&[to]);
+        let done = submitter.submit_within(&message, within(500, 500)).await;
+        assert_eq!(done.unwrap_err().stage, stage, "{to}");
+    }
+    // A refusal is an answer, and the connection is good for the next one.
+    let message = mail(&["content@x.com"]);
+    let done = submitter.submit_within(&message, within(500, 500)).await;
+    assert_eq!(done.unwrap().rejected.len(), 1);
+}
+
+#[tokio::test]
+async fn waiting_for_a_free_connection_ends_in_time() {
+    let (server, submitter) = setup().await;
+    let submitter = Arc::new(submitter);
+    for _ in 0..64 {
+        let submitter = submitter.clone();
+        tokio::spawn(async move {
+            let _ = submitter
+                .submit_within(&mail(&["slow@x.com"]), within(5_000, 5_000))
+                .await;
+        });
+    }
+    while server.connections.load(SeqCst) < 64 {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let message = mail(&["a@x.com"]);
+    let done = submitter.submit_within(&message, within(50, 5_000)).await;
+    assert_eq!(done.unwrap_err().stage, Stage::Waiting);
 }
 
 #[tokio::test]
