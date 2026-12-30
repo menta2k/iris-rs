@@ -17,6 +17,7 @@ fn catalog() -> ConfigCatalog {
     submission.require_auth = true;
     ConfigCatalog {
         record_message_events: false,
+        add_message_id: false,
         warmups: vec![],
         listeners: vec![submission],
         vmta_groups: vec![group("pool", &[&a])],
@@ -138,7 +139,7 @@ fn other_formats_are_refused_without_a_guess() {
         .unwrap()
         .remove("owner_node");
     for (snapshot, format, code) in [
-        (stored(&now), 4, "FORMAT_NOT_SUPPORTED"),
+        (stored(&now), 5, "FORMAT_NOT_SUPPORTED"),
         (
             serde_json::json!({ "listeners": 1 }),
             1,

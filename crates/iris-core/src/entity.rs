@@ -379,6 +379,8 @@ pub struct GlobalSettings {
     pub record_message_events: bool,
     /// Sending limits are counted over all nodes (spec 028).
     pub cluster_throttles: bool,
+    /// Mail without a Message-ID gets one (spec 036).
+    pub add_message_id: bool,
 }
 
 impl Default for GlobalSettings {
@@ -392,6 +394,7 @@ impl Default for GlobalSettings {
             fbl_require_verification: true,
             record_message_events: false,
             cluster_throttles: false,
+            add_message_id: false,
         }
     }
 }

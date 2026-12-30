@@ -7,7 +7,7 @@ use super::map_sqlx;
 
 /// Search individual fields, so a match cannot span adjacent columns.
 /// Timestamps use chrono's RFC3339 output with AutoSi fractional precision.
-fn predicate(fields: &[&str], time: Option<&str>) -> String {
+pub(super) fn predicate(fields: &[&str], time: Option<&str>) -> String {
     let mut clauses: Vec<_> = fields
         .iter()
         .map(|column| format!("strpos(lower({column}), needle) > 0"))

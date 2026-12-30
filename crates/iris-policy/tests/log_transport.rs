@@ -115,6 +115,34 @@ fn message_events_are_shipped_only_when_recorded() {
     assert!(!json.contains("record_message_events"), "changes revisions");
 }
 
+/// Spec 036: mail without a Message-ID gets one, if the setting says so.
+#[test]
+fn a_message_id_is_added_only_when_wanted() {
+    let policy = |add_message_id| {
+        let global = ResolvedGlobalSettings {
+            add_message_id,
+            ..Default::default()
+        };
+        let snapshot = ConfigSnapshot {
+            global,
+            ..Default::default()
+        };
+        render(&snapshot).unwrap()
+    };
+    let (off, on) = (policy(false), policy(true));
+    assert!(on.is_valid(), "{:?}", on.lint_issues);
+    let fix = "msg:check_fix_conformance('', 'MISSING_MESSAGE_ID_HEADER')";
+    assert!(!off.content.contains("check_fix_conformance"));
+    assert_eq!(on.content.matches(fix).count(), 1);
+    // Before the signature, and a refusal of the fix must not lose the mail.
+    let (fixed, signed) = (on.content.find(fix), on.content.find("dkim_sign"));
+    assert!(signed.is_none() || fixed < signed);
+    assert!(on.content.contains(&format!("pcall(function() {fix} end)")));
+    assert_eq!(off.init_checksum, on.init_checksum, "a reload is enough");
+    let json = serde_json::to_string(&ResolvedGlobalSettings::default()).unwrap();
+    assert!(!json.contains("add_message_id"), "changes revisions");
+}
+
 /// KumoMTA sets up log hooks at start only, so a reload is not enough.
 #[test]
 fn turning_logging_on_restarts_kumomta() {

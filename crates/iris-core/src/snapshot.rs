@@ -13,7 +13,10 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 /// The newest policy/template format version this binary renders. A node running an older
 /// binary refuses to render a snapshot it cannot (spec FR-026, research D3). A snapshot is
 /// stamped with the format it needs, see [`ConfigSnapshot::needed_format`].
-pub const CURRENT_POLICY_FORMAT: u32 = 3;
+pub const CURRENT_POLICY_FORMAT: u32 = 4;
+
+/// Mail without a Message-ID gets one (spec 036).
+const ADD_MESSAGE_ID_POLICY_FORMAT: u32 = 4;
 
 /// What every binary can render.
 const FIRST_POLICY_FORMAT: u32 = 1;
@@ -82,6 +85,10 @@ pub struct ResolvedGlobalSettings {
     /// off, so that the revision of existing configurations stays the same.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record_message_events: bool,
+    /// Spec 036: mail without a Message-ID gets one. Left out of the JSON when off, for
+    /// the same reason.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub add_message_id: bool,
     /// Spec 027: the VMTA or group for mail that no routing rule matches. Left out of the
     /// JSON when empty, for the same reason.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -370,7 +377,9 @@ impl ConfigSnapshot {
     /// The format that a node must know to render this.
     #[must_use]
     pub fn needed_format(&self) -> u32 {
-        if !self.global.default_route.is_empty() {
+        if self.global.add_message_id {
+            ADD_MESSAGE_ID_POLICY_FORMAT
+        } else if !self.global.default_route.is_empty() {
             DEFAULT_ROUTE_POLICY_FORMAT
         } else if self.global.verp.key_path.is_empty() {
             FIRST_POLICY_FORMAT
@@ -488,6 +497,8 @@ mod tests {
         assert_eq!(snap.needed_format(), 2);
         snap.global.default_route = "all".into();
         assert_eq!(snap.needed_format(), 3);
+        snap.global.add_message_id = true;
+        assert_eq!(snap.needed_format(), 4);
         assert!(snap.needed_format() <= CURRENT_POLICY_FORMAT);
     }
 

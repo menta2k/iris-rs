@@ -36,6 +36,69 @@ async fn mail_records_list_is_rbac_gated_and_paginated() {
     assert_eq!(status, 401);
 }
 
+/// Spec 036: an attempt that the other server put off is in the mail log too, so that
+/// waiting mail can be found without knowing an address.
+#[tokio::test]
+async fn failed_attempts_are_listed_with_the_results() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    h.exec(
+        "INSERT INTO mail_records (occurred_at, kumo_id, type, recipient, domain, response)
+         VALUES (now() - interval '1 minute', 'kd', 'Delivery', 'a@w.test', 'w.test', '250 ok')",
+    )
+    .await;
+    for (key, kind, minutes, answer) in [
+        ("e1", "Reception", 9, "NULL"),
+        ("e2", "TransientFailure", 5, "'452 4.2.2 mailbox full'"),
+        ("e3", "TransientFailure", 3, "'451 try later'"),
+    ] {
+        h.exec(&format!(
+            "INSERT INTO mail_events (occurred_at, event_key, kumo_id, type, sender, recipient,
+                                      domain, egress_source, response, queue, node, routing_rule)
+             VALUES (now() - interval '{minutes} minutes', '{key}', 'kw', '{kind}', 's@f.test',
+                     'b@w.test', 'w.test', 'node-1', {answer}, 'w.test', 'n1', 'bulk')"
+        ))
+        .await;
+    }
+    let list = |query: &'static str| {
+        let (h, t) = (&h, &t);
+        async move {
+            let uri = format!("/api/v1/mail-records?domain=w.test{query}");
+            let (status, r) = h.request("GET", &uri, Some(t), None).await;
+            assert_eq!(status, 200, "{r}");
+            let kinds: Vec<String> = r["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["type"].as_str().unwrap().to_owned())
+                .collect();
+            (r, kinds)
+        }
+    };
+    // Newest first. An arrival is not an attempt: only on request.
+    let (r, kinds) = list("").await;
+    assert_eq!(kinds, ["Delivery", "TransientFailure", "TransientFailure"]);
+    assert_eq!(r["meta"]["total"], 3);
+    let attempt = &r["data"][1];
+    assert_eq!(attempt["response"], "451 try later");
+    assert_eq!(attempt["recipient"], "b@w.test");
+    assert_eq!(attempt["kumo_id"], "kw");
+    assert_eq!(attempt["egress_source"], "node-1");
+    assert_eq!(attempt["routing_rule"], "bulk");
+    assert_ne!(attempt["id"], r["data"][2]["id"]);
+    // The same attempt has the same id each time.
+    assert_eq!(attempt["id"], list("").await.0["data"][1]["id"]);
+
+    assert_eq!(list("&kind=TransientFailure").await.1.len(), 2);
+    assert_eq!(list("&kind=Reception").await.1, ["Reception"]);
+    assert_eq!(list("&kind=Delivery").await.1, ["Delivery"]);
+    assert_eq!(list("&q=mailbox+full").await.1, ["TransientFailure"]);
+    assert_eq!(list("&recipient=b@w.test&source=node-1").await.1.len(), 2);
+    assert_eq!(list("&rule=bulk").await.1.len(), 2);
+}
+
 #[tokio::test]
 async fn mail_record_detail_and_next_attempt() {
     let Some(h) = Harness::setup().await else {

@@ -58,6 +58,7 @@ async fn every_setting_says_when_it_applies() {
             "signed_return_addresses",
             "record_message_events",
             "cluster_throttles",
+            "add_message_id",
         ]
         .contains(&name.as_str())
         {
@@ -115,6 +116,24 @@ async fn recording_message_events_changes_the_pending_configuration() {
     assert_eq!(r["data"]["record_message_events"], true);
     assert_ne!(revision().await, before);
     let off = body("record_message_events", json!(false));
+    h.request("PUT", URI, Some(&t), Some(off)).await;
+    assert_eq!(revision().await, before);
+
+    // Spec 036. An older client does not send it, which keeps the value.
+    let (_, r) = h.request("GET", URI, Some(&t), None).await;
+    assert_eq!(r["data"]["add_message_id"], false);
+    let on = body("add_message_id", json!(true));
+    h.request("PUT", URI, Some(&t), Some(on)).await;
+    let mut older = body("soft_bounce_threshold", json!(7));
+    older.as_object_mut().unwrap().remove("add_message_id");
+    let (_, r) = h.request("PUT", URI, Some(&t), Some(older)).await;
+    assert_eq!(r["data"]["add_message_id"], true);
+    assert_ne!(revision().await, before);
+    let (_, preview) = h
+        .request("GET", "/api/v1/kumo-config/preview", Some(&t), None)
+        .await;
+    assert!(preview.to_string().contains("MISSING_MESSAGE_ID_HEADER"));
+    let off = body("add_message_id", json!(false));
     h.request("PUT", URI, Some(&t), Some(off)).await;
     assert_eq!(revision().await, before);
 }

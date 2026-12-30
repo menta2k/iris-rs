@@ -110,42 +110,7 @@ impl MailRecordRepository for PgMailRepository {
         search: Search,
     ) -> DomainResult<Page<MailRecord>> {
         let p = search.page();
-        let (total, rows) = super::admin_search::rows(
-            &self.pool,
-            &search,
-            "SELECT * FROM mail_records",
-            &[
-                "recipient",
-                "sender",
-                "kumo_id",
-                "domain",
-                "classification",
-                "response",
-                "routing_rule",
-            ],
-            Some("occurred_at"),
-            |sql| {
-                if let Some(since) = filter.since {
-                    sql.push(" AND occurred_at >= ").push_bind(since);
-                }
-                for (column, value) in [
-                    ("type", &filter.kind),
-                    ("egress_source", &filter.source),
-                    ("domain", &filter.domain),
-                    ("recipient", &filter.recipient),
-                    ("classification", &filter.classification),
-                    ("routing_rule", &filter.routing_rule),
-                ] {
-                    if let Some(value) = value {
-                        sql.push(" AND ")
-                            .push(column)
-                            .push(" = ")
-                            .push_bind(value.clone());
-                    }
-                }
-            },
-        )
-        .await?;
+        let (total, rows) = super::mail_list::rows(&self.pool, &filter, &search).await?;
         Ok(Page {
             items: rows.iter().map(row_to_record).collect(),
             total,

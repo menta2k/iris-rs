@@ -195,7 +195,7 @@ onUnmounted(() => {
   <section>
     <PageHeader
       title="Mail Logs"
-      description="Delivery, bounce and feedback events as they happen. Click a row for the full record."
+      description="What happens to mail, as it happens: delivered, bounced, rejected, expired, and each attempt the other server put off (TransientFailure). Attempts are listed only while Record message details is on. Click a row for the full record."
     >
       <template #actions>
         <button v-if="state==='live'" class="btn-ghost" @click="paused ? catchUp() : pause()">{{ paused ? 'Resume' : 'Pause' }}</button>
@@ -209,7 +209,7 @@ onUnmounted(() => {
 
     <form class="card filters" @submit.prevent="search">
       <label>Event type<input v-model="filter.kind" list="event-types" placeholder="All types" /></label>
-      <datalist id="event-types"><option v-for="k in ['Delivery','Bounce','TransientFailure','Expiration','Reception','Rejection']" :key="k">{{k}}</option></datalist>
+      <datalist id="event-types"><option v-for="k in ['Delivery','Bounce','TransientFailure','Rejection','Expiration','Reception']" :key="k">{{k}}</option></datalist>
       <label>Domain<input v-model="filter.domain" placeholder="Any domain" /></label>
       <label class="wide">Search<input v-model="filter.q" placeholder="Sender, recipient, message ID, response…" /></label>
       <label>Time range<select v-model="hours"><option value="">All time</option><option v-for="h in [1,6,24,168,720]" :key="h" :value="String(h)">{{ h>24 ? h/24+' days' : h+'h' }}</option></select></label>

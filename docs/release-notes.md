@@ -1,5 +1,18 @@
 # Release notes
 
+## v0.17.0: a Message-ID for mail that has none
+
+- **Iris can add a `Message-ID` to mail that comes without one**, as monitoring systems often send
+  it. Spam filters count a missing one against the mail. Switch it on under Operations Console → Global Settings →
+  *Add a Message-ID to mail that has none*, then use Apply config. Mail that has one is not changed.
+- It is off by default. In a cluster, update all nodes first: an older node refuses the
+  configuration instead of leaving the header out.
+- Migration 0043 adds one column.
+- **Mail Logs also lists the attempts that the other server put off** (*TransientFailure*), with
+  its answer, so mail that is still waiting can be found without knowing an address. Until now
+  the filter offered that type but never found anything. Attempts are there only while *Record
+  message details* is on. Arrivals (*Reception*) are listed when the filter asks for them.
+
 ## v0.16.0: mail over HTTP, compatible with GreenArrow
 
 - **`/api/v1/send.json` works like GreenArrow's HTTP Submission API**: single mails or up to 500 in
