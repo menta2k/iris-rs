@@ -121,25 +121,23 @@ async fn plans() {
         .unwrap();
     let plans:Vec<(String,String)> = sqlx::query_as("SELECT name, statement FROM pg_prepared_statements WHERE statement LIKE 'SELECT %FROM (%CROSS JOIN (SELECT lower(%' AND statement NOT LIKE '%pg_prepared_statements%'").fetch_all(&pool).await.unwrap();
     for (name, stmt) in &plans {
-        let bounce = if stmt.contains("mail_records") {
-            ", 'Bounce'"
-        } else {
-            ""
-        };
-        let page = if stmt.starts_with("SELECT count") {
-            ""
-        } else {
-            ",50,0"
+        let counts = stmt.starts_with("SELECT count") || stmt.starts_with("SELECT (SELECT count");
+        // The mail log reads two tables, so it has each value twice.
+        let values = match (stmt.contains("mail_records"), counts) {
+            (true, true) => "'Needle%_','Bounce','Needle%_','Bounce'",
+            (true, false) => "'Needle%_','Bounce',50,'Needle%_','Bounce',50,50,0",
+            (false, true) => "'Needle%_'",
+            (false, false) => "'Needle%_',50,0",
         };
         let plan: Vec<String> = sqlx::query_scalar(&format!(
-            "EXPLAIN (ANALYZE, BUFFERS) EXECUTE {name}('Needle%_'{bounce}{page})"
+            "EXPLAIN (ANALYZE, BUFFERS) EXECUTE {name}({values})"
         ))
         .fetch_all(&pool)
         .await
         .unwrap();
         println!(
             "{} {}",
-            if page.is_empty() { "COUNT" } else { "PAGE" },
+            if counts { "COUNT" } else { "PAGE" },
             plan.iter()
                 .filter(|l| l.contains("Scan")
                     || l.contains("Execution Time")

@@ -60,6 +60,7 @@ pub struct ConfigCatalog {
     pub signed_return_addresses: bool,
     pub record_message_events: bool,
     pub cluster_throttles: bool,
+    pub add_message_id: bool,
     /// The name of a VMTA or group, or empty.
     pub default_route: String,
     /// Of enabled VMTAs.

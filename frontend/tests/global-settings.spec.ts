@@ -21,6 +21,7 @@ const saved = {
   fbl_require_verification: true,
   record_message_events: false,
   cluster_throttles: false,
+  add_message_id: false,
 }
 const applies = {
   bounce_domain: 'apply',
@@ -31,6 +32,7 @@ const applies = {
   fbl_require_verification: 'live',
   record_message_events: 'apply',
   cluster_throttles: 'apply',
+  add_message_id: 'apply',
 }
 
 const domain = (from: string) => ({
@@ -86,6 +88,9 @@ describe('Global settings', () => {
 
     await wrapper.get('[data-setting="record_message_events"] input').setValue(true)
     expect(await save(wrapper)).toContain('Apply config to start recording')
+
+    await wrapper.get('[data-setting="add_message_id"] input').setValue(true)
+    expect(await save(wrapper)).toContain('Apply config to start adding a Message-ID')
   })
 
   it('lists the DNS records after signed return addresses are turned on', async () => {

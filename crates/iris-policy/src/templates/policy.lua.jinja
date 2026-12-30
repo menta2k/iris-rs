@@ -496,6 +496,11 @@ IRIS_ALLOWED_FROM[{{ a.via | lua_str }}] = { {% for d in a.domains %}[{{ d | lua
 
 kumo.on('smtp_server_message_received', function(msg)
   msg:set_meta('iris_received', true)
+{%- if global.add_message_id %}
+  -- Spec 036: mail without a Message-ID gets one, before it is signed. Mail that
+  -- cannot be parsed goes on as it is.
+  pcall(function() msg:check_fix_conformance('', 'MISSING_MESSAGE_ID_HEADER') end)
+{%- endif %}
 {%- if allowed_from %}
   -- Spec 007 guardrail: an authenticated submission on a listener with an allowed
   -- From: list must use one of those domains (header From:, case-insensitive). The

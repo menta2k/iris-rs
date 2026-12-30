@@ -416,7 +416,8 @@ async fn mail_is_counted_per_routing_rule() {
     assert!(table.deferrals_since.is_some());
 
     let mail = iris_db::PgMailRepository::new(env.db.pool().clone());
-    for (rule, ids) in [(Some("News"), vec!["1"]), (Some(""), vec!["3"])] {
+    // The attempt that failed is listed with the result (spec 036).
+    for (rule, ids) in [(Some("News"), vec!["1", "1"]), (Some(""), vec!["3"])] {
         let filter = iris_core::MailRecordFilter {
             routing_rule: rule.map(Into::into),
             ..Default::default()

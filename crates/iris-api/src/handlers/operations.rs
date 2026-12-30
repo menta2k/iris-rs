@@ -85,6 +85,7 @@ fn settings_json(svc: &Services, g: &GlobalSettings) -> Value {
             "fbl_require_verification": "live",
             "record_message_events": "apply",
             "cluster_throttles": "apply",
+            "add_message_id": "apply",
         },
         "shared_limits": { "clustered": clustered, "from_file": from_file },
     })
@@ -107,6 +108,8 @@ pub struct SettingsBody {
     pub record_message_events: Option<bool>,
     /// Missing in requests of older clients, which keeps the value.
     pub cluster_throttles: Option<bool>,
+    /// Missing in requests of older clients, which keeps the value.
+    pub add_message_id: Option<bool>,
 }
 
 impl SettingsBody {
@@ -141,6 +144,7 @@ impl SettingsBody {
                 .record_message_events
                 .unwrap_or(old.record_message_events),
             cluster_throttles: self.cluster_throttles.unwrap_or(old.cluster_throttles),
+            add_message_id: self.add_message_id.unwrap_or(old.add_message_id),
         })
     }
 }

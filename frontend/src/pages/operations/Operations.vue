@@ -18,6 +18,7 @@ interface GlobalSettings {
   fbl_require_verification: boolean
   record_message_events: boolean
   cluster_throttles: boolean
+  add_message_id: boolean
 }
 /** When a saved setting is followed: by itself, or only after Apply config. */
 type Applies = 'live' | 'apply'
@@ -38,6 +39,7 @@ const settings = reactive<GlobalSettings>({
   fbl_require_verification: true,
   record_message_events: false,
   cluster_throttles: false,
+  add_message_id: false,
 })
 const unit = ref(1)
 const duration = computed({
@@ -52,7 +54,7 @@ useUnsavedChanges(() => dirty.value || monitorDirty.value)
 const saving = ref(false)
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The settings as stored that need Apply config, to tell whether saving changed them. */
-const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false })
+const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false, add_message_id: false })
 const sharing = ref<SettingsReply['shared_limits'] | null>(null)
 const records = ref<InstanceType<typeof ReturnAddressRecords> | null>(null)
 const diagnoseSender = ref('')
@@ -86,8 +88,8 @@ function assignSettings(reply: SettingsReply): void {
   ready.value = true
   applies.value = reply.applies
   sharing.value = reply.shared_limits
-  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles } = reply.data
-  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles }
+  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id } = reply.data
+  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id }
 }
 function appliesText(name: keyof GlobalSettings): string {
   const when = applies.value[name]
@@ -117,6 +119,9 @@ async function saveSettings(): Promise<void> {
     }
     if (saved.value.cluster_throttles !== before.cluster_throttles && sharing.value?.clustered && !sharing.value.from_file) {
       return `Global settings saved. Use Apply config to ${saved.value.cluster_throttles ? 'share sending limits between all nodes' : 'let each node count its own sending limits'}. KumoMTA restarts once, one node at a time.`
+    }
+    if (saved.value.add_message_id !== before.add_message_id) {
+      return `Global settings saved. Use Apply config to ${saved.value.add_message_id ? 'start' : 'stop'} adding a Message-ID.`
     }
     return saved.value.record_message_events === before.record_message_events
       ? 'Global settings saved'
@@ -206,6 +211,14 @@ function diagnose(): Promise<void> {
             Also records when a message arrived and every failed attempt, shown in Message Search.
             <MessageEventsCost /> In a cluster, first update all nodes.
             {{ appliesText('record_message_events') }}
+          </p>
+        </div>
+        <div data-setting="add_message_id">
+          <label class="check"><input v-model="settings.add_message_id" type="checkbox" /> Add a Message-ID to mail that has none</label>
+          <p class="hint">
+            Some programs, such as monitoring systems, send mail without this header, and spam filters
+            count that against it. Mail that has one is not changed. In a cluster, first update all nodes.
+            {{ appliesText('add_message_id') }}
           </p>
         </div>
         <div data-setting="cluster_throttles">
