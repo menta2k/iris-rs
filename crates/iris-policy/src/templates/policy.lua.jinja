@@ -4,6 +4,17 @@
     return kumo.make_listener_domain { relay_to = true }
   end
 {% endmacro -%}
+{#- Spec 042: the queue of an LMTP route speaks LMTP to its mailbox server, in plain. -#}
+{%- macro lmtp_paths(routes) -%}
+{%- for r in routes %}
+{%- if r.kind == 'lmtp' %}
+
+  if domain == 'iris_route_{{ loop.index0 }}' then
+    return kumo.make_egress_path { use_lmtp = true, smtp_port = {{ r.destination | lmtp_port }}, enable_tls = 'Disabled' }
+  end
+{%- endif %}
+{%- endfor %}
+{%- endmacro -%}
 {%- macro log_meta() %}{% set sender = global.verp.enabled and global.suppression_redis_url %}{% set facts = global.record_message_facts %}{% if sender or records_rules or facts %}
   log_parameters = { meta = { {% if sender %}'iris_sender'{% endif %}{% if sender and records_rules %}, {% endif %}{% if records_rules %}'iris_rule'{% endif %}{% if facts %}{% if sender or records_rules %}, {% endif %}'received_via', 'received_from', 'authn_id', 'authz_id', 'iris_group', 'iris_dkim'{% endif %} } },{% endif %}{% endmacro -%}
 {%- macro redis_limits() %}, connect_timeout = '2 seconds', wait_timeout = '2 seconds', response_timeout = '2 seconds'{% endmacro -%}
@@ -614,7 +625,7 @@ kumo.on('smtp_server_message_received', function(msg)
 {%- endif %}
     msg:set_meta('iris_route_kind', {{ r.kind | lua_str }})
     msg:set_meta('iris_route_dest', {{ r.destination | lua_str }})
-{%- if r.kind == 'maildir' or r.kind == 'webhook' or r.kind == 'forward' %}
+{%- if r.kind == 'maildir' or r.kind == 'webhook' or r.kind == 'forward' or r.kind == 'lmtp' %}
     msg:set_meta('queue', 'iris_route_{{ loop.index0 }}')
 {%- endif %}
   end
@@ -747,6 +758,19 @@ kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
       egress_pool = (tenant ~= nil and tenant ~= '' and tenant or nil),
     }
   end
+{%- elif r.kind == 'lmtp' %}
+  -- Spec 042: to a mailbox server over LMTP, from this node itself (no sending address).
+  if domain == 'iris_route_{{ loop.index0 }}' then
+    return kumo.make_queue_config {
+      protocol = { smtp = { mx_list = { {{ r.destination | lmtp_host | lua_str }} } } },
+      -- An own server that is down or a full mailbox is tried again soon.
+      retry_interval = '60s',
+      max_retry_interval = '20m',
+{% if global.max_retry_secs %}
+      max_age = '{{ global.max_retry_secs }}s',
+{% endif %}
+    }
+  end
 {%- elif r.kind == 'webhook' %}
   if domain == 'iris_route_{{ loop.index0 }}' then
     return kumo.make_queue_config {
@@ -834,8 +858,16 @@ kumo.on('get_egress_source', function(source_name)
 end)
 
 {%- if global.shaping.enabled %}
+{%- if inbound_routes | selectattr('kind', 'equalto', 'lmtp') | list %}
+-- Shaping automation owns per-path config, except for the mailbox servers of LMTP routes.
+kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
+{{- lmtp_paths(inbound_routes) }}
+  return iris_shaper.get_egress_path_config(domain, egress_source, site_name)
+end)
+{%- else %}
 -- Shaping automation owns per-path config (subsumes the manual tuning handler).
 kumo.on('get_egress_path_config', iris_shaper.get_egress_path_config)
+{%- endif %}
 {%- else %}
 {%- if warmups %}
 
@@ -868,6 +900,7 @@ local function iris_warmup_rates(id, first_day)
 end{{ "\n" }}
 {%- endif %}
 kumo.on('get_egress_path_config', function(domain, egress_source, site_name)
+{{- lmtp_paths(inbound_routes) }}
   -- A per-domain TLS policy (US4) overrides the source's default TLS mode for
   -- that destination, e.g. require STARTTLS to a given receiver.
   local domain_tls = nil

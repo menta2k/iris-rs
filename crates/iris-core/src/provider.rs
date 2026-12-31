@@ -121,6 +121,12 @@ impl Provider {
         }
     }
 
+    /// Mail that was not sent to a mail server of the internet.
+    #[must_use]
+    pub fn internal() -> Self {
+        Self(&PROVIDERS[INTERNAL])
+    }
+
     /// Only from the domain, so company domains are "Other".
     #[must_use]
     pub fn of_domain(domain: &str) -> Self {

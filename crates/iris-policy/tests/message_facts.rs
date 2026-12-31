@@ -118,8 +118,9 @@ fn no_secret_becomes_a_fact() {
 
 #[test]
 fn the_switch_needs_the_newest_format() {
-    assert_eq!(snapshot(true).needed_format(), CURRENT_POLICY_FORMAT);
-    assert!(snapshot(false).needed_format() < CURRENT_POLICY_FORMAT);
+    assert_eq!(snapshot(true).needed_format(), 7);
+    assert!(snapshot(false).needed_format() < 7);
+    const { assert!(CURRENT_POLICY_FORMAT >= 7) };
 }
 
 #[test]

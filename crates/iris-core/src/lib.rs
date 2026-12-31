@@ -27,6 +27,7 @@ pub mod idempotence;
 pub mod integration;
 pub mod investigation;
 pub mod ip_health;
+pub mod lmtp;
 pub mod logrecord;
 pub mod message_event;
 pub mod message_facts;

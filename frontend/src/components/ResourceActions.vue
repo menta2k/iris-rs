@@ -39,7 +39,7 @@ function completed(note: unknown) {
     :label="String(row.username || label)" @changed="emit('changed')" @failed="emit('failed', $event)" />
   <button v-if="writable && spec.editable" type="button" class="btn-ghost small" @click="emit('edit')">Edit</button>
   <ConfirmAction
-    v-if="id && action && auth.can(action.permission) && !(action.doneKey && row[action.doneKey])"
+    v-if="id && action && auth.can(action.permission) && !(action.doneKey && row[action.doneKey]) && (action.when?.(row) ?? true)"
     :question="action.confirm" :run="execute" @done="completed" @failed="emit('failed', $event)"
   >{{ action.label }}</ConfirmAction>
   <ConfirmAction

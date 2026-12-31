@@ -671,9 +671,12 @@ impl NewInboundRoute {
     /// Returns a validation error describing the first field that is invalid.
     pub fn validate(&self) -> crate::DomainResult<()> {
         use crate::DomainError;
-        if !matches!(self.kind.as_str(), "maildir" | "forward" | "webhook") {
+        if !matches!(
+            self.kind.as_str(),
+            "maildir" | "forward" | "webhook" | crate::lmtp::KIND
+        ) {
             return Err(DomainError::validation(
-                "type must be maildir|forward|webhook",
+                "type must be maildir|forward|webhook|lmtp",
             ));
         }
         if !matches!(self.spam_scan.as_str(), "off" | "tag" | "enforce") {
@@ -683,6 +686,14 @@ impl NewInboundRoute {
             return Err(DomainError::validation("match_kind must be address|domain"));
         }
         match self.kind.as_str() {
+            crate::lmtp::KIND => {
+                crate::lmtp::LmtpTarget::parse(&self.destination)?;
+                if self.webhook_sign {
+                    return Err(DomainError::validation(
+                        "webhook_sign is only for webhook routes",
+                    ));
+                }
+            }
             "maildir" => {
                 if !self.destination.starts_with('/') {
                     return Err(DomainError::validation(

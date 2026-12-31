@@ -12,6 +12,7 @@ pub mod dkim;
 pub mod dns;
 pub mod engine;
 pub mod live;
+pub mod lmtp;
 pub mod probe;
 pub mod proxy;
 pub mod report;
