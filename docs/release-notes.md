@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.20.0: DMARC reports and complaints are read from mail
+
+- **Deliverability → DMARC Reports fills by itself.** A DMARC aggregate report that arrives by
+  mail on a bounce domain is unpacked (gzip, zip or plain XML) and stored. Until now such mail
+  was filed as a bounce and the page stayed empty. Point `rua=` of your DMARC record at an
+  address of a bounce domain.
+- **Feedback-loop complaints** that arrive on a bounce domain are stored as complaints. One
+  suppresses its recipient only when it carries a return address signed by Iris for a message
+  in Mail Logs; any other is recorded as unverified.
+- Nothing to configure in Iris and no Apply config. Mail that arrived earlier is not converted.
+  See [DMARC reports and complaints by mail](dmarc-reports.md).
+- A report attachment is unpacked only up to 20 MB, and a report cannot replace one of another
+  sender or domain.
+- Mail with bytes that are not UTF-8 no longer loses its content on the way to the bounce
+  worker.
+
 ## v0.19.0: a wizard for adding a sending domain
 
 - **Deliverability → Add Sending Domain**: twelve guided steps from a new domain to mail that

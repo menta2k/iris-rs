@@ -327,14 +327,21 @@ impl DmarcRepository for PgDmarcRepository {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
         let row = sqlx::query(
             "INSERT INTO dmarc_reports (org_name, report_id, domain) VALUES ($1,$2,$3)
-             ON CONFLICT (report_id) DO UPDATE SET org_name = EXCLUDED.org_name RETURNING id",
+             ON CONFLICT (report_id) DO UPDATE SET org_name = EXCLUDED.org_name
+             WHERE dmarc_reports.domain IS NOT DISTINCT FROM EXCLUDED.domain
+               AND dmarc_reports.org_name IS NOT DISTINCT FROM EXCLUDED.org_name
+             RETURNING id",
         )
         .bind(&report.org_name)
         .bind(&report.report_id)
         .bind(&report.domain)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(map_sqlx)?;
+        // The id is taken by a report of another sender or domain: that one is kept.
+        let Some(row) = row else {
+            return Ok(());
+        };
         let report_id: Uuid = row.get("id");
         sqlx::query("DELETE FROM dmarc_records WHERE report_id = $1")
             .bind(report_id)

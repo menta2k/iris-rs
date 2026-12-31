@@ -140,6 +140,11 @@ async fn main() -> anyhow::Result<()> {
     let causes = Arc::new(iris_db::PgCausePolicyRepository::new(pool.clone()));
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
+    let dmarc_reports: Arc<dyn iris_core::DmarcRepository> = dmarc.clone();
+    let complaint_stores: (
+        Arc<dyn iris_core::FeedbackRepository>,
+        Arc<dyn iris_core::SuppressionRepository>,
+    ) = (feedback.clone(), suppressions.clone());
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
     // Plain (uncached) injection repo for config assembly + credential materialization
     // (the apply/reconcile read path, not the hot /inject path which uses the cache
@@ -477,8 +482,11 @@ async fn main() -> anyhow::Result<()> {
         &cfg,
         &supervisor,
         ingest,
-        worker_settings,
-        return_address_keys,
+        worker_settings.clone(),
+        return_address_keys.clone(),
+        dmarc_reports,
+        iris_workers::FblIngestor::new(complaint_stores.0, complaint_stores.1, worker_settings)
+            .with_keys(return_address_keys),
     );
     workers::spawn_suppression_sync(&supervisor, pool.clone(), suppression_cache);
     if cfg.integration_settings().mailbox_status().mode != iris_core::IntegrationMode::Disabled {

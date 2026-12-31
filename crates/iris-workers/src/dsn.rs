@@ -9,16 +9,26 @@ use std::time::Duration;
 use async_trait::async_trait;
 use iris_core::{
     classify_bounce, decode_verp, dsn_failure_text, dsn_is_final_failure, parse_final_recipient,
-    DomainResult, IngestEffect, IngestRepository, NewDsn, VerpKey,
+    DmarcRepository, DomainResult, IngestEffect, IngestRepository, NewDsn, VerpKey,
 };
 use iris_redis::StreamMessage;
 use tokio::time::Instant;
 
+use crate::dmarc::DmarcIngestor;
+use crate::fbl::FblIngestor;
 use crate::return_address::ReturnAddressKeys;
 use crate::settings::{failure_effect, Failure, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
 use iris_core::cause_policy::Failed;
+
+/// What [`DsnOutcome::classification`] says of a DMARC report, which is no bounce.
+pub const DMARC_REPORT: &str = "dmarc-report";
+/// The same of a feedback-loop complaint.
+pub const COMPLAINT: &str = "complaint";
+
+/// How the local part of a return address signed here begins.
+const OWN_RETURN_PATH: &str = "b+";
 
 /// Result of ingesting one DSN.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -70,6 +80,10 @@ pub struct DsnIngestor {
     record_wait: Duration,
     /// Stream entries waiting for the record of their message, since when.
     waiting: Arc<Mutex<HashMap<String, Instant>>>,
+    /// Where DMARC reports that arrive on a bounce address go, if anywhere.
+    dmarc: Option<DmarcIngestor>,
+    /// Where complaints that arrive on a bounce address go, if anywhere.
+    complaints: Option<FblIngestor>,
 }
 
 impl std::fmt::Debug for DsnIngestor {
@@ -89,6 +103,8 @@ impl DsnIngestor {
             proof: Proof::None,
             record_wait: RECORD_WAIT,
             waiting: Arc::default(),
+            dmarc: None,
+            complaints: None,
         }
     }
 
@@ -118,6 +134,86 @@ impl DsnIngestor {
             proof: Proof::Signature(keys),
             ..self
         }
+    }
+
+    /// Keep DMARC aggregate reports that arrive on a bounce address (`rua=mailto:…@<bounce
+    /// domain>`) as reports, not as bounces.
+    #[must_use]
+    pub fn with_dmarc_reports(self, reports: Arc<dyn DmarcRepository>) -> Self {
+        Self {
+            dmarc: Some(DmarcIngestor::new(reports)),
+            ..self
+        }
+    }
+
+    /// Keep feedback-loop complaints that arrive on a bounce address as complaints.
+    #[must_use]
+    pub fn with_complaints(self, complaints: FblIngestor) -> Self {
+        Self {
+            complaints: Some(complaints),
+            ..self
+        }
+    }
+
+    /// What the message was stored as, if it is no bounce: a DMARC report or a complaint.
+    /// Mail to a return address of ours is always a bounce, also when it quotes a report.
+    async fn kept_as_other(
+        &self,
+        verp: Option<&str>,
+        raw: &str,
+    ) -> DomainResult<Option<&'static str>> {
+        if verp.is_some_and(|address| address.starts_with(OWN_RETURN_PATH)) {
+            return Ok(None);
+        }
+        if self.kept_as_report(raw).await? {
+            return Ok(Some(DMARC_REPORT));
+        }
+        if self.kept_as_complaint(raw).await? {
+            return Ok(Some(COMPLAINT));
+        }
+        Ok(None)
+    }
+
+    async fn kept_as_report(&self, raw: &str) -> DomainResult<bool> {
+        let Some(dmarc) = &self.dmarc else {
+            return Ok(false);
+        };
+        // Unpacking takes time, so it stays off the threads that serve everything else.
+        let text = raw.to_string();
+        let xml =
+            tokio::task::spawn_blocking(move || iris_core::dmarc_mail::dmarc_report_xml(&text))
+                .await
+                .map_err(|e| iris_core::DomainError::internal(format!("unpack report: {e}")))?;
+        match xml {
+            Some(xml) => dmarc.ingest_xml(&xml).await,
+            None => Ok(false),
+        }
+    }
+
+    async fn kept_as_complaint(&self, raw: &str) -> DomainResult<bool> {
+        let Some(complaints) = &self.complaints else {
+            return Ok(false);
+        };
+        if !iris_core::is_complaint(raw) {
+            return Ok(false);
+        }
+        let proven = self.complained_message(raw).await?;
+        complaints.ingest_mail(raw, proven).await?;
+        Ok(true)
+    }
+
+    /// The message (id, recipient) a complaint is about, if a return address in it was
+    /// signed here and its message is in Mail Logs.
+    async fn complained_message(&self, raw: &str) -> DomainResult<Option<(String, String)>> {
+        for address in iris_core::complaint_return_paths(raw) {
+            let Some(id) = self.message_id(Some(&address)).await? else {
+                continue;
+            };
+            if let Some(recipient) = self.repo.message_recipient(&id).await? {
+                return Ok(Some((id, recipient)));
+            }
+        }
+        Ok(None)
     }
 
     /// Change how long a bounce waits for the record of its message.
@@ -166,6 +262,12 @@ impl DsnIngestor {
         raw: &str,
         stream_id: Option<&str>,
     ) -> DomainResult<DsnOutcome> {
+        if let Some(kind) = self.kept_as_other(verp, raw).await? {
+            return Ok(DsnOutcome {
+                classification: kind.to_string(),
+                ..DsnOutcome::default()
+            });
+        }
         let subject = self.subject(verp, raw).await?;
         self.store(subject, verp, raw, stream_id).await
     }
@@ -239,6 +341,10 @@ impl EntryHandler for DsnIngestor {
     async fn handle(&self, entry: &StreamMessage) -> DomainResult<Handled> {
         let verp = entry.fields.get("verp").map(String::as_str);
         let raw = entry.fields.get("raw").map_or("", String::as_str);
+        if let Some(kind) = self.kept_as_other(verp, raw).await? {
+            tracing::info!(id = %entry.id, kind, "mail on a bounce address stored, not as a bounce");
+            return Ok(Handled::Done);
+        }
         let subject = self.subject(verp, raw).await?;
         // Other messages have no consequences, so there is nothing to wait for.
         let unrecorded = matches!(subject, Subject::Unrecorded(_)) && dsn_is_final_failure(raw);
