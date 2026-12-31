@@ -46,6 +46,7 @@ fn row_to_settings(r: &sqlx::postgres::PgRow) -> GlobalSettings {
         max_retry_secs: r
             .get::<Option<i32>, _>("max_retry_secs")
             .and_then(|secs| u32::try_from(secs).ok()),
+        check_dns_servers: r.get("check_dns_servers"),
     }
 }
 
@@ -68,7 +69,7 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
             "UPDATE global_settings SET bounce_domain=$1, suppression_ttl_secs=$2,
              auto_suppress_hard_bounces=$3, soft_bounce_threshold=$4, fbl_require_verification=$5,
              record_message_events=$6, signed_return_addresses=$7, cluster_throttles=$8,
-             add_message_id=$9, max_retry_secs=$10,
+             add_message_id=$9, max_retry_secs=$10, check_dns_servers=$11,
              updated_at=now() WHERE id=1 RETURNING *",
         )
         .bind(&s.bounce_domain)
@@ -81,6 +82,7 @@ impl GlobalSettingsRepository for PgGlobalSettingsRepository {
         .bind(s.cluster_throttles)
         .bind(s.add_message_id)
         .bind(s.max_retry_secs.and_then(|secs| i32::try_from(secs).ok()))
+        .bind(&s.check_dns_servers)
         .fetch_one(&self.pool)
         .await
         .map_err(map_sqlx)?;

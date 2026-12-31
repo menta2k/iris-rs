@@ -87,6 +87,7 @@ fn settings_json(svc: &Services, g: &GlobalSettings) -> Value {
             "cluster_throttles": "apply",
             "add_message_id": "apply",
             "max_retry_secs": "apply",
+            "check_dns_servers": "live",
         },
         "shared_limits": { "clustered": clustered, "from_file": from_file },
     })
@@ -117,6 +118,9 @@ pub struct SettingsBody {
     /// clients, which keeps the value.
     #[serde(default, deserialize_with = "super::bounce_rules::given")]
     pub max_retry_secs: Option<Option<i64>>,
+    /// `ip` or `ip:port` each; empty: the resolver of the node. Missing in requests of
+    /// older clients, which keeps the value.
+    pub check_dns_servers: Option<Vec<String>>,
 }
 
 impl SettingsBody {
@@ -154,8 +158,16 @@ impl SettingsBody {
                     })?,
             ),
         };
+        let check_dns_servers = match &self.check_dns_servers {
+            None => old.check_dns_servers.clone(),
+            Some(entries) => iris_core::dns_servers::parse_dns_servers(entries)?
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+        };
         Ok(GlobalSettings {
             max_retry_secs,
+            check_dns_servers,
             bounce_domain,
             signed_return_addresses,
             suppression_ttl_secs: self.suppression_ttl_secs,

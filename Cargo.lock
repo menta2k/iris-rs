@@ -2238,6 +2238,7 @@ dependencies = [
  "chrono",
  "flate2",
  "futures",
+ "hickory-resolver",
  "iris-acme",
  "iris-cluster",
  "iris-core",

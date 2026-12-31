@@ -58,6 +58,17 @@ describe('SelfTest page', () => {
     expect(text).toContain('mx') // the unknown check still renders
     expect(text).toContain('nothing to check') // empty DKIM/SPF/TLS categories
     expect(text).toContain('1234 ms')
+    expect(text).toContain("DNS answers from this node's resolver")
+  })
+
+  it('names the DNS servers that were asked', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({ ...report(), dns_servers: ['1.1.1.1:53', '8.8.8.8:53'] })
+    const wrapper = mount(SelfTest)
+
+    await wrapper.find('button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('DNS answers from 1.1.1.1:53, 8.8.8.8:53')
   })
 
   it('disables the action while a run is in flight (no duplicate runs)', async () => {

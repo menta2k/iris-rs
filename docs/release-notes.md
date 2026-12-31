@@ -1,5 +1,17 @@
 # Release notes
 
+## v0.21.0: DNS checks can ask public servers
+
+- **Operations Console → Global Settings → DNS servers for checks** (for example
+  `1.1.1.1, 8.8.8.8`): Self Test, Domain Health and Add Sending Domain ask these servers
+  instead of the resolver of each node, so a local cache cannot show an old record. The
+  setting is for the whole cluster and is followed within 10 seconds, without a restart.
+  Empty, the default, keeps the resolver of the node.
+- The Self Test page says where its DNS answers came from.
+- Blocklist lookups keep using the node's resolver, because blocklists refuse questions
+  from public resolvers.
+- Migration 0046.
+
 ## v0.20.0: DMARC reports and complaints are read from mail
 
 - **Deliverability → DMARC Reports fills by itself.** A DMARC aggregate report that arrives by

@@ -21,6 +21,8 @@ interface GlobalSettings {
   add_message_id: boolean
   /** Seconds for which mail is retried; null: as long as KumoMTA does by itself. */
   max_retry_secs: number | null
+  /** DNS servers the checks ask; empty: the resolver of the node. */
+  check_dns_servers: string[]
 }
 /** When a saved setting is followed: by itself, or only after Apply config. */
 type Applies = 'live' | 'apply'
@@ -43,6 +45,14 @@ const settings = reactive<GlobalSettings>({
   cluster_throttles: false,
   add_message_id: false,
   max_retry_secs: null,
+  check_dns_servers: [],
+})
+/** The DNS servers as one line, separated by commas or spaces. */
+const dnsServers = computed<string>({
+  get: () => settings.check_dns_servers.join(', '),
+  set: (value) => {
+    settings.check_dns_servers = value.split(/[\s,]+/).filter(Boolean)
+  },
 })
 const unit = ref(1)
 const duration = computed({
@@ -251,6 +261,18 @@ function diagnose(): Promise<void> {
             Some programs, such as monitoring systems, send mail without this header, and spam filters
             count that against it. Mail that has one is not changed. In a cluster, first update all nodes.
             {{ appliesText('add_message_id') }}
+          </p>
+        </div>
+        <div data-setting="check_dns_servers">
+          <label>
+            DNS servers for checks
+            <input v-model.lazy="dnsServers" type="text" placeholder="this node's resolver" />
+          </label>
+          <p class="hint">
+            Self Test, Domain Health and Add Sending Domain ask these servers, for example
+            <code>1.1.1.1, 8.8.8.8</code>, so that a local cache cannot show an old record. Empty: the
+            resolver of each node. Leave it empty if your host names exist only in an internal DNS.
+            Blocklist lookups always use the node's resolver. {{ appliesText('check_dns_servers') }}
           </p>
         </div>
         <div data-setting="max_retry_secs">

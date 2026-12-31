@@ -28,6 +28,7 @@ chrono = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+hickory-resolver = { workspace = true }
 iris-db = { workspace = true }
 sqlx = { workspace = true }
 flate2 = { workspace = true }

@@ -75,6 +75,15 @@ configured key), SPF (`v=spf1` presence/single-record + egress-IP scan), and TLS
 aggregated report (`healthy` / `warnings` / `failures`). It changes nothing and is
 gated by the `tools:read` permission (granted to `owner`, `operator`, and `viewer`).
 
+DNS questions go to the resolver of the node, which may answer from its cache for a while
+after you change a record. To ask public servers directly, enter them under **Operations
+Console → Global Settings → DNS servers for checks**, for example `1.1.1.1, 8.8.8.8`. Self
+Test, Domain Health and Add Sending Domain then use these servers on every node, and the
+Self Test page names them. Public servers cache too, for the lifetime (TTL) of a record.
+Blocklist lookups keep using the node's resolver, because blocklists refuse questions from
+public resolvers. Leave the field empty if your host names exist only in an internal DNS:
+public servers do not know them.
+
 ## Audit
 
 Privileged actions (config apply, service control, …) are recorded to the audit

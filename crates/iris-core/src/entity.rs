@@ -392,6 +392,9 @@ pub struct GlobalSettings {
     /// Seconds for which a message is retried (spec 037). `None`: as long as KumoMTA
     /// does by itself.
     pub max_retry_secs: Option<u32>,
+    /// DNS servers (`ip:port`) that the checks ask instead of the resolver of the node.
+    /// Empty: the resolver of the node.
+    pub check_dns_servers: Vec<String>,
 }
 
 impl Default for GlobalSettings {
@@ -407,6 +410,7 @@ impl Default for GlobalSettings {
             cluster_throttles: false,
             add_message_id: false,
             max_retry_secs: None,
+            check_dns_servers: Vec::new(),
         }
     }
 }
