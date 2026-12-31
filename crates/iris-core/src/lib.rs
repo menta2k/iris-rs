@@ -16,6 +16,7 @@ pub mod database_state;
 pub mod deliverability;
 pub mod deployment;
 pub mod dkim_rotation;
+pub mod dmarc_mail;
 pub mod domain_health;
 mod domain_name;
 pub mod egress;
@@ -68,9 +69,9 @@ pub use config_history::{
     MAX_NOTE_CHARS,
 };
 pub use deliverability::{
-    classify_bounce, decode_verp, decompress_report, encode_verp_return_path, parse_arf,
-    parse_dmarc_xml, parse_final_recipient, verify_verp_return_path, ArfReport, VerpKey,
-    VERP_DEFAULT_HMAC_LEN,
+    classify_bounce, complaint_return_paths, decode_verp, decompress_report,
+    encode_verp_return_path, is_complaint, parse_arf, parse_dmarc_xml, parse_final_recipient,
+    verify_verp_return_path, ArfReport, VerpKey, VERP_DEFAULT_HMAC_LEN,
 };
 pub use deployment::{DeploymentRepository, MaintenanceRepository};
 pub use dkim_rotation::DkimRotationRepository;

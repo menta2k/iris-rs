@@ -364,9 +364,10 @@ fn stream_id_to_message(id: redis::streams::StreamId) -> StreamMessage {
         .map
         .iter()
         .filter_map(|(k, v)| {
-            redis::from_redis_value::<String>(v)
+            // Mail may hold bytes that are not UTF-8; the field is kept all the same.
+            redis::from_redis_value::<Vec<u8>>(v)
                 .ok()
-                .map(|s| (k.clone(), s))
+                .map(|bytes| (k.clone(), String::from_utf8_lossy(&bytes).into_owned()))
         })
         .collect();
     StreamMessage { id: id.id, fields }

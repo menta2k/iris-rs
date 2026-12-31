@@ -163,7 +163,8 @@ pub fn return_address_keys(
     iris_workers::ReturnAddressKeys::configured(key).with_stored(secrets, cipher)
 }
 
-/// Ingest bounce messages (spec 004 US1). They suppress only with a return address
+/// Ingest bounce messages (spec 004 US1), and the DMARC reports and complaints that arrive
+/// with them. They suppress only with a return address
 /// that was signed here, and only the recipient of the signed message;
 /// anything else could be forged, and is just recorded.
 pub fn spawn_dsn(
@@ -172,8 +173,13 @@ pub fn spawn_dsn(
     repo: Arc<dyn IngestRepository>,
     settings: Arc<SettingsProvider>,
     keys: iris_workers::ReturnAddressKeys,
+    dmarc: Arc<dyn iris_core::DmarcRepository>,
+    complaints: iris_workers::FblIngestor,
 ) {
-    let ingestor = DsnIngestor::new(repo, settings).with_keys(keys);
+    let ingestor = DsnIngestor::new(repo, settings)
+        .with_keys(keys)
+        .with_dmarc_reports(dmarc)
+        .with_complaints(complaints);
     supervisor.spawn(Arc::new(DsnWorker::new(source(cfg, DSN_STREAM), ingestor)));
 }
 

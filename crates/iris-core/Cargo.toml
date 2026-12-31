@@ -15,6 +15,7 @@ chrono = { workspace = true }
 async-trait = "0.1"
 quick-xml = { workspace = true }
 flate2 = { workspace = true }
+base64 = "0.22"
 csv = { workspace = true }
 sha2 = { workspace = true }
 hmac = { workspace = true }

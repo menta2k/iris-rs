@@ -42,7 +42,7 @@ A full-checksum change reloads; an init-block change restarts.
 
 ## Workers
 
-Supervised, restart-on-panic loops: log-stream, dsn, dmarc, rspamd-ingest,
+Supervised, restart-on-panic loops: log-stream, dsn (bounces and DMARC reports), rspamd-ingest,
 service-control, acme-renewer, monitoring, alerts (check, send), sending addresses (blocklists and
 DNS, warm-up), and periodic maintenance (retention/sysmon/classification). Each ingestor is a pure, unit-tested
 unit wrapped by a stream loop.

@@ -69,7 +69,9 @@ pub fn parse_arf(raw: &str) -> ArfReport {
             let value = value.trim().to_string();
             match key.trim().to_ascii_lowercase().as_str() {
                 "feedback-type" => report.feedback_type = Some(value),
-                "original-rcpt-to" | "original-rcpt" => report.original_rcpt = Some(value),
+                "original-rcpt-to" | "original-rcpt" => {
+                    report.original_rcpt = Some(value.trim_matches(['<', '>']).to_string());
+                }
                 "original-mail-from" => {
                     report.original_mail_from = Some(value.trim_matches(['<', '>']).to_string());
                 }
@@ -79,6 +81,38 @@ pub fn parse_arf(raw: &str) -> ArfReport {
         }
     }
     report
+}
+
+/// Whether a raw message is a feedback-loop complaint (ARF, RFC 5965).
+#[must_use]
+pub fn is_complaint(raw: &str) -> bool {
+    let mut marked = false;
+    let mut typed = false;
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        marked |= lower.contains("feedback-report");
+        typed |= lower.starts_with("feedback-type:");
+    }
+    marked && typed
+}
+
+/// The most return addresses of one complaint that are checked for a signature.
+const MAX_RETURN_PATHS: usize = 16;
+
+/// The return addresses a complaint names for the message it is about: the
+/// `Original-Mail-From` of the report and the `Return-Path` of the quoted message.
+#[must_use]
+pub fn complaint_return_paths(raw: &str) -> Vec<String> {
+    raw.lines()
+        .filter_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            let key = key.trim().to_ascii_lowercase();
+            (key == "original-mail-from" || key == "return-path")
+                .then(|| value.trim().trim_matches(['<', '>']).to_string())
+        })
+        .filter(|address| address.contains('@'))
+        .take(MAX_RETURN_PATHS)
+        .collect()
 }
 
 /// Parse a DMARC aggregate report (RUA XML). Best-effort: extracts the report
@@ -315,20 +349,10 @@ pub fn parse_final_recipient(raw: &str) -> Option<String> {
     None
 }
 
-/// Decompress a DMARC report attachment: gzip (magic `1f 8b`) is inflated,
-/// otherwise the bytes are assumed to already be XML. (ZIP support is deferred.)
+/// Unpack a DMARC report attachment: gzip, zip or already XML, up to a size limit.
 ///
 /// # Errors
-/// Returns a validation error if gzip decompression fails.
+/// A validation error if it cannot be unpacked or is too large.
 pub fn decompress_report(bytes: &[u8]) -> Result<String, crate::error::DomainError> {
-    use std::io::Read;
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        let mut d = flate2::read::GzDecoder::new(bytes);
-        let mut out = String::new();
-        d.read_to_string(&mut out)
-            .map_err(|e| crate::error::DomainError::validation(format!("gunzip: {e}")))?;
-        Ok(out)
-    } else {
-        Ok(String::from_utf8_lossy(bytes).into_owned())
-    }
+    crate::dmarc_mail::inflate_report(bytes)
 }

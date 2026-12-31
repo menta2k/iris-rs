@@ -11,6 +11,20 @@ use iris_redis::Consumer;
 
 use crate::{Worker, WorkerContext};
 
+/// The most rows kept of one report that arrived by mail; anybody can send one.
+const MAX_RECORDS: usize = 10_000;
+
+/// The longest text kept of one field of a report that arrived by mail.
+const MAX_FIELD_CHARS: usize = 255;
+
+fn short(value: &mut Option<String>) {
+    if let Some(text) = value {
+        if let Some((at, _)) = text.char_indices().nth(MAX_FIELD_CHARS) {
+            text.truncate(at);
+        }
+    }
+}
+
 /// Parses + persists a single DMARC aggregate report.
 #[derive(Clone)]
 pub struct DmarcIngestor {
@@ -39,6 +53,38 @@ impl DmarcIngestor {
         let domain = report.domain.clone().unwrap_or_default();
         self.reports.upsert_report(&report).await?;
         Ok(domain)
+    }
+
+    /// Store the report in the XML of a mail attachment. `false` if it is not a usable
+    /// report (no report id or domain, or not well-formed): such mail is left to the caller.
+    ///
+    /// # Errors
+    /// Only persistence errors, so that the caller tries again later.
+    pub async fn ingest_xml(&self, xml: &str) -> DomainResult<bool> {
+        let Ok(mut report) = parse_dmarc_xml(xml) else {
+            return Ok(false);
+        };
+        if report.report_id.is_none() || report.domain.is_none() {
+            return Ok(false);
+        }
+        if report.records.len() > MAX_RECORDS {
+            tracing::warn!(
+                rows = report.records.len(),
+                "dmarc report cut to {MAX_RECORDS} rows"
+            );
+            report.records.truncate(MAX_RECORDS);
+        }
+        short(&mut report.org_name);
+        short(&mut report.report_id);
+        short(&mut report.domain);
+        for row in &mut report.records {
+            short(&mut row.source_ip);
+            short(&mut row.disposition);
+            short(&mut row.dkim_result);
+            short(&mut row.spf_result);
+        }
+        self.reports.upsert_report(&report).await?;
+        Ok(true)
     }
 
     /// Ingest a base64-encoded (gzipped) attachment, as carried on the stream.

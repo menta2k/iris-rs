@@ -57,6 +57,67 @@ impl FblIngestor {
         Self { keys, ..self }
     }
 
+    /// A complaint that arrived by mail. Anybody can write one, so it suppresses only when
+    /// `proven` names the message (id, recipient) that a signed return address in it
+    /// belongs to; then that recipient is suppressed, whoever the complaint claims.
+    ///
+    /// # Errors
+    /// Propagates persistence errors.
+    pub async fn ingest_mail(
+        &self,
+        raw: &str,
+        proven: Option<(String, String)>,
+    ) -> DomainResult<FblOutcome> {
+        let arf = parse_arf(raw);
+        let verified = proven.is_some();
+        let (message_id, rcpt) = match proven {
+            Some((id, recipient)) => (Some(id), Some(recipient)),
+            None => (None, arf.original_rcpt),
+        };
+        self.feedback
+            .record_report(NewFeedbackReport {
+                feedback_type: arf.feedback_type,
+                original_rcpt: rcpt.clone(),
+                user_agent: arf.user_agent,
+                verified,
+                // Postgres cannot store NUL.
+                raw: raw.replace('\0', ""),
+                message_id,
+            })
+            .await?;
+        let mut outcome = FblOutcome {
+            original_rcpt: rcpt.clone(),
+            ..Default::default()
+        };
+        match rcpt {
+            Some(address) if verified => {
+                let settings = self.settings.current().await?;
+                self.suppress(address, &settings).await?;
+                outcome.suppressed = true;
+            }
+            Some(_) => outcome.withheld_unverified = true,
+            None => {}
+        }
+        Ok(outcome)
+    }
+
+    async fn suppress(
+        &self,
+        address: String,
+        settings: &iris_core::entity::GlobalSettings,
+    ) -> DomainResult<()> {
+        self.suppressions
+            .upsert(NewSuppression {
+                address,
+                mailclass: String::new(),
+                reason: "fbl-complaint".into(),
+                source: "fbl".into(),
+                ttl_secs: suppression_ttl(settings),
+            })
+            .await?;
+        Ok(())
+    }
+
     /// Ingest a raw ARF message.
     ///
     /// # Errors
@@ -102,15 +163,7 @@ impl FblIngestor {
         };
         if let Some(addr) = rcpt {
             if verified {
-                self.suppressions
-                    .upsert(NewSuppression {
-                        address: addr,
-                        mailclass: String::new(),
-                        reason: "fbl-complaint".into(),
-                        source: "fbl".into(),
-                        ttl_secs: suppression_ttl(&settings),
-                    })
-                    .await?;
+                self.suppress(addr, &settings).await?;
                 outcome.suppressed = true;
             } else {
                 outcome.withheld_unverified = true;
