@@ -25,6 +25,7 @@ mod injection;
 mod ip_health;
 mod mail;
 mod mail_list;
+mod message_facts;
 mod messages;
 mod monitoring;
 mod node_services;

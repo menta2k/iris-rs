@@ -81,7 +81,7 @@ describe('Message search', () => {
   it('finds a message and shows what happened to it', async () => {
     const wrapper = open()
     await search(wrapper, 'anna@example.com')
-    const [path] = vi.mocked(apiFetch).mock.calls[0]
+    const [path] = vi.mocked(apiFetch).mock.calls.find(([called]) => called.startsWith('/messages?'))!
     expect(path).toContain('recipient=anna%40example.com')
     expect(path).not.toContain('sender=')
     expect(wrapper.text()).toContain('Delivered')
@@ -122,6 +122,48 @@ describe('Message search', () => {
     const wrapper = open()
     await flushPromises()
     expect(wrapper.text()).toContain('Delivered')
+  })
+
+  it('finds messages by how they were handled and says since when that is known', async () => {
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path === '/messages/filters') {
+        return { data: { vmtas: ['vmta-1'], groups: ['bulk'], providers: ['gmail'], nodes: [], config_versions: [12], facts_since: null } }
+      }
+      return {
+        data: [message],
+        meta: { page: 1, page_size: 50, has_more: false, truncated: false, needs_facts: true, facts_since: '2027-01-02T10:00:00Z' },
+      }
+    })
+    const wrapper = open()
+    await flushPromises()
+    expect(wrapper.find('[data-filters]').exists()).toBe(false)
+    await wrapper.findAll('button').find((b) => b.text() === 'More filters')!.trigger('click')
+    const field = (label: string) =>
+      wrapper.findAll('[data-filters] label').find((l) => l.text().startsWith(label))!
+    await field('SMTP login').get('input').setValue(' app-mailer ')
+    await field('SMTP response code').get('input').setValue('4xx')
+    await field('Attempts, at least').get('input').setValue('3')
+    await field('Provider').get('select').setValue('gmail')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    const path = vi.mocked(apiFetch).mock.lastCall![0]
+    expect(path).toContain('submitted_by=app-mailer')
+    expect(path).toContain('response_code=4xx')
+    expect(path).toContain('attempts_min=3')
+    expect(path).toContain('provider=gmail')
+    expect(path).not.toContain('vmta=')
+    expect(wrapper.get('[data-notice="facts"]').text()).toContain('recorded since')
+    expect(wrapper.text()).toContain('Investigate')
+  })
+
+  it('opens with the filters of a shared address and searches at once', async () => {
+    query.group = 'bulk'
+    const wrapper = open()
+    await flushPromises()
+    delete query.group
+    const searched = vi.mocked(apiFetch).mock.calls.map(([p]) => p).find((p) => p.startsWith('/messages?'))!
+    expect(searched).toContain('group=bulk')
+    expect(wrapper.find('[data-filters]').exists()).toBe(true)
   })
 
   it('shows why a search was refused', async () => {

@@ -38,6 +38,8 @@ mod injection;
 mod injection_port;
 #[path = "contract/integrations.rs"]
 mod integrations;
+#[path = "contract/investigation.rs"]
+mod investigation;
 #[path = "contract/maintenance.rs"]
 mod maintenance;
 #[path = "contract/messages.rs"]

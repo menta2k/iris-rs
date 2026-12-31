@@ -19,6 +19,7 @@ interface GlobalSettings {
   record_message_events: boolean
   cluster_throttles: boolean
   add_message_id: boolean
+  record_message_facts: boolean
   /** Seconds for which mail is retried; null: as long as KumoMTA does by itself. */
   max_retry_secs: number | null
   /** DNS servers the checks ask; empty: the resolver of the node. */
@@ -44,6 +45,7 @@ const settings = reactive<GlobalSettings>({
   record_message_events: false,
   cluster_throttles: false,
   add_message_id: false,
+  record_message_facts: false,
   max_retry_secs: null,
   check_dns_servers: [],
 })
@@ -86,7 +88,7 @@ useUnsavedChanges(() => dirty.value || monitorDirty.value)
 const saving = ref(false)
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The settings as stored that need Apply config, to tell whether saving changed them. */
-const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false, add_message_id: false, max_retry_secs: null as number | null })
+const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false, add_message_id: false, record_message_facts: false, max_retry_secs: null as number | null })
 const sharing = ref<SettingsReply['shared_limits'] | null>(null)
 const records = ref<InstanceType<typeof ReturnAddressRecords> | null>(null)
 const diagnoseSender = ref('')
@@ -122,8 +124,8 @@ function assignSettings(reply: SettingsReply): void {
   ready.value = true
   applies.value = reply.applies
   sharing.value = reply.shared_limits
-  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id, max_retry_secs } = reply.data
-  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id, max_retry_secs: max_retry_secs ?? null }
+  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id, record_message_facts, max_retry_secs } = reply.data
+  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id, record_message_facts, max_retry_secs: max_retry_secs ?? null }
 }
 function appliesText(name: keyof GlobalSettings): string {
   const when = applies.value[name]
@@ -156,6 +158,9 @@ async function saveSettings(): Promise<void> {
     }
     if (saved.value.max_retry_secs !== before.max_retry_secs) {
       return `Global settings saved. Use Apply config to retry mail ${retryText(saved.value.max_retry_secs)}.`
+    }
+    if (saved.value.record_message_facts !== before.record_message_facts) {
+      return `Global settings saved. Use Apply config to ${saved.value.record_message_facts ? 'start' : 'stop'} recording how messages are handled. KumoMTA restarts once.`
     }
     if (saved.value.add_message_id !== before.add_message_id) {
       return `Global settings saved. Use Apply config to ${saved.value.add_message_id ? 'start' : 'stop'} adding a Message-ID.`
@@ -253,6 +258,16 @@ function diagnose(): Promise<void> {
             Also records when a message arrived and every failed attempt, shown in Message Search.
             <MessageEventsCost /> In a cluster, first update all nodes.
             {{ appliesText('record_message_events') }}
+          </p>
+        </div>
+        <div data-setting="record_message_facts">
+          <label class="check"><input v-model="settings.record_message_facts" type="checkbox" /> Record how messages were handled</label>
+          <p class="hint">
+            Keeps with every message the login and listener it came in on, the group and sending IP
+            that routing chose, its DKIM signature and the configuration version, shown on the
+            investigation page of a message and searchable in Message Search. Apply config restarts
+            KumoMTA once for this. In a cluster, first update all nodes.
+            {{ appliesText('record_message_facts') }}
           </p>
         </div>
         <div data-setting="add_message_id">

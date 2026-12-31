@@ -59,6 +59,7 @@ impl Env {
             to: Utc::now() + Duration::minutes(1),
             page: 1,
             page_size: 50,
+            filters: Default::default(),
         };
         change(&mut query);
         self.messages

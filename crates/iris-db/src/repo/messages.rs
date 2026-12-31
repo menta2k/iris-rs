@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
+use iris_core::investigation::{FactRow, Known};
 use iris_core::message_event::{
-    is_final, message_created_at, EntryKind, MessageEntry, MessagePage, MessageQuery,
+    is_final, message_created_at, EntryKind, FilterValues, MessageEntry, MessagePage, MessageQuery,
     MessageRepository, MessageSummary, MessageTimeline, StorageEstimate, MAX_SEARCH_RESULTS,
     STATUS_QUEUED,
 };
@@ -45,8 +46,12 @@ pub(super) async fn insert_event<'e>(
         "INSERT INTO mail_events
             (occurred_at, event_key, kumo_id, type, sender, recipient, domain, egress_source,
              peer, response, queue, node, attempt, size_bytes, provider,
-             routing_rule, cause)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+             routing_rule, cause, submitted_via, submitted_by, client_address, submitted_at,
+             vmta_group, source_address, dkim_identity, response_code, return_address,
+             config_version)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+                 $18,$19,$20,$21,$22,$23,$24,$25,$26,
+                 (SELECT max(version) FROM config_versions WHERE created_at <= $21))
          ON CONFLICT (event_key, occurred_at) DO NOTHING",
     )
     .bind(rec.occurred_at)
@@ -66,6 +71,15 @@ pub(super) async fn insert_event<'e>(
     .bind(&rec.provider)
     .bind(&rec.routing_rule)
     .bind(&rec.cause)
+    .bind(&rec.facts.submitted_via)
+    .bind(&rec.facts.submitted_by)
+    .bind(&rec.facts.client_address)
+    .bind(rec.facts.submitted_at)
+    .bind(&rec.facts.vmta_group)
+    .bind(&rec.facts.source_address)
+    .bind(&rec.facts.dkim_identity)
+    .bind(rec.facts.response_code)
+    .bind(&rec.facts.return_address)
     .execute(db)
     .await
     .map_err(map_sqlx)?;
@@ -93,6 +107,7 @@ fn push_matches(sql: &mut QueryBuilder<'_, Postgres>, table: &'static str, q: &M
     if let Some(id) = &q.message_id {
         sql.push(" AND kumo_id = ").push_bind(id.clone());
     }
+    super::message_facts::push_filters(sql, table, &q.filters);
     sql.push(" ORDER BY occurred_at DESC LIMIT ")
         .push_bind(MAX_MATCHES)
         .push(")");
@@ -300,6 +315,19 @@ impl MessageRepository for PgMessageRepository {
             rows.into_iter().map(|r| r.entry).chain(returned).collect();
         events.sort_by_key(|e| e.at);
         Ok(Some(MessageTimeline { message, events }))
+    }
+
+    async fn fact_rows(&self, message_id: &str) -> DomainResult<Vec<FactRow>> {
+        let (from, to) = lifetime(message_id);
+        super::message_facts::fact_rows(&self.pool, message_id, from, to).await
+    }
+
+    async fn known(&self) -> DomainResult<Known> {
+        super::message_facts::known(&self.pool).await
+    }
+
+    async fn filter_values(&self) -> DomainResult<FilterValues> {
+        super::message_facts::filter_values(&self.pool).await
     }
 
     async fn storage_estimate(&self) -> DomainResult<StorageEstimate> {

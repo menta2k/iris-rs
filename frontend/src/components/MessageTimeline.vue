@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { investigationPath } from '../services/investigation'
 import { causeLabel } from '../services/suppressionCauses'
 import {
   entryTitle,
@@ -52,6 +53,9 @@ watch(() => props.messageId, load, { immediate: true })
         <span :class="['badge', statusBadge(timeline.message.status)]">
           {{ statusName(timeline.message.status) }}
         </span>
+        <RouterLink class="investigate" :to="investigationPath(props.messageId)">
+          Open the investigation
+        </RouterLink>
       </p>
       <dl>
         <dt>From</dt>
@@ -84,6 +88,10 @@ watch(() => props.messageId, load, { immediate: true })
 </template>
 
 <style scoped>
+.investigate {
+  margin-left: 0.75rem;
+  font-size: 0.875rem;
+}
 .soft {
   color: var(--color-ink-soft);
   font-size: 0.8125rem;

@@ -3,6 +3,7 @@
 use axum::extract::{Path, Query, State};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
+use iris_core::message_filter::{CodeFilter, MessageFilters};
 use iris_core::{DomainError, MessageQuery, Permission};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -26,6 +27,22 @@ pub struct SearchParams {
     pub to: Option<DateTime<Utc>>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
+    /// The SMTP login that submitted it.
+    pub submitted_by: Option<String>,
+    /// The listener it came in on, as `address:port`.
+    pub submitted_via: Option<String>,
+    /// The IP address an attempt left from.
+    pub source_address: Option<String>,
+    pub vmta: Option<String>,
+    pub group: Option<String>,
+    pub provider: Option<String>,
+    /// KumoMTA's id of the node.
+    pub node: Option<String>,
+    /// A code (`421`) or a class (`4xx`) that an answer had.
+    pub response_code: Option<String>,
+    pub attempts_min: Option<i32>,
+    pub attempts_max: Option<i32>,
+    pub config_version: Option<i64>,
 }
 
 impl SearchParams {
@@ -40,6 +57,23 @@ impl SearchParams {
             to,
             page: self.page.unwrap_or(1),
             page_size: self.page_size.unwrap_or(50),
+            filters: MessageFilters {
+                submitted_by: self.submitted_by,
+                submitted_via: self.submitted_via,
+                source_address: self.source_address,
+                vmta: self.vmta,
+                group: self.group,
+                provider: self.provider,
+                node: self.node,
+                response_code: self
+                    .response_code
+                    .filter(|code| !code.trim().is_empty())
+                    .map(|code| CodeFilter::parse(&code))
+                    .transpose()?,
+                attempts_min: self.attempts_min,
+                attempts_max: self.attempts_max,
+                config_version: self.config_version,
+            },
         }
         .checked()
     }
@@ -47,8 +81,11 @@ impl SearchParams {
 
 #[utoipa::path(get, path = "/api/v1/messages", params(SearchParams), responses(
     (status = 200, description = "Messages, the latest first. `status` is the type of the result, \
-        or `Queued`. `meta.truncated`: so much matched that only the newest was looked at"),
-    (status = 400, description = "No recipient, sender or message id, or a range over 90 days"),
+        or `Queued`. `meta.truncated`: so much matched that only the newest was looked at. \
+        `meta.needs_facts`: a filter was on a fact that is noted only while \
+        `record_message_facts` is on, `meta.facts_since` the oldest message that has them"),
+    (status = 400, description = "No recipient, sender, message id or filter, a filter that cannot be \
+        right, or a range over 90 days"),
     (status = 403, description = "`mail:read` is missing"),
 ))]
 pub async fn search(
@@ -58,7 +95,14 @@ pub async fn search(
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
     let query = p.query()?;
-    let found = s.services()?.messages.search(&query).await?;
+    let messages = &s.services()?.messages;
+    let found = messages.search(&query).await?;
+    // Older messages cannot match these filters; say since when they can.
+    let facts_since = if query.filters.needs_facts() {
+        json!(messages.filter_values().await?.facts_since)
+    } else {
+        Value::Null
+    };
     Ok(Json(json!({
         "data": found.items,
         "meta": {
@@ -66,6 +110,8 @@ pub async fn search(
             "page_size": query.page_size,
             "has_more": found.has_more,
             "truncated": found.truncated,
+            "needs_facts": query.filters.needs_facts(),
+            "facts_since": facts_since,
         },
     })))
 }

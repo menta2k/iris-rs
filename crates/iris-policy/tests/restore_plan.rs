@@ -18,6 +18,7 @@ fn catalog() -> ConfigCatalog {
     ConfigCatalog {
         record_message_events: false,
         add_message_id: false,
+        record_message_facts: false,
         causes: Default::default(),
         max_retry_secs: None,
         onboarding_tests: vec![],
@@ -142,7 +143,7 @@ fn other_formats_are_refused_without_a_guess() {
         .unwrap()
         .remove("owner_node");
     for (snapshot, format, code) in [
-        (stored(&now), 7, "FORMAT_NOT_SUPPORTED"),
+        (stored(&now), 8, "FORMAT_NOT_SUPPORTED"),
         (
             serde_json::json!({ "listeners": 1 }),
             1,

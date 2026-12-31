@@ -60,8 +60,12 @@ pub(super) async fn insert_mail<'e>(
          INSERT INTO mail_records
             (occurred_at, kumo_id, type, recipient, sender, from_header, domain,
              mailclass, classification, egress_source, diagnostic, response, next_attempt,
-             size_bytes, attempt, peer, queue, node, provider, routing_rule, cause)
-         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$16,$17,$18,$19,$20,$21,$22
+             size_bytes, attempt, peer, queue, node, provider, routing_rule, cause,
+             submitted_via, submitted_by, client_address, submitted_at, vmta_group,
+             source_address, dkim_identity, response_code, return_address, config_version)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$16,$17,$18,$19,$20,$21,$22,
+                $23,$24,$25,$26,$27,$28,$29,$30,$31,
+                (SELECT max(version) FROM config_versions WHERE created_at <= $26)
          WHERE mail_record_is_new($2, $1)
          RETURNING 1),
          cleared AS (
@@ -98,6 +102,15 @@ pub(super) async fn insert_mail<'e>(
     .bind(&rec.provider)
     .bind(&rec.routing_rule)
     .bind(&rec.cause)
+    .bind(&rec.facts.submitted_via)
+    .bind(&rec.facts.submitted_by)
+    .bind(&rec.facts.client_address)
+    .bind(rec.facts.submitted_at)
+    .bind(&rec.facts.vmta_group)
+    .bind(&rec.facts.source_address)
+    .bind(&rec.facts.dkim_identity)
+    .bind(rec.facts.response_code)
+    .bind(&rec.facts.return_address)
     .fetch_one(db)
     .await
     .map_err(map_sqlx)?;

@@ -1,5 +1,26 @@
 # Release notes
 
+## v0.22.0: Message investigation
+
+- **One page per message** tells how it was submitted (SMTP login, listener, client address,
+  time), how it was routed (rule, group, VMTA, sending IP, node, configuration version), how
+  it was signed (DKIM domain and selector, return address) and every attempt to deliver it.
+  Open it with "Investigate" in Message Search, or "Open the investigation" in the drawer of
+  a message. See [message-investigation.md](message-investigation.md).
+- **The page shows the past.** The facts are kept with the message when it is handled. A rule,
+  group, VMTA or key that was renamed or deleted later is still shown, marked as gone, and
+  nothing is filled in from today's configuration.
+- **Message Search has more filters**: SMTP login, sending IP, VMTA, group, provider, cluster
+  node, SMTP response code (`421` or `4xx`), number of attempts and configuration version. A
+  filter alone is enough, and the search is part of the page address.
+- **Switch it on** in Operations Console → Global Settings → "Record how messages were
+  handled", then Apply config. KumoMTA restarts once. Off, the default, the policy is
+  unchanged, and VMTA, node, provider, attempts and answers are shown as before.
+- Not in this version: the name of the injection API credential (such mail shows the SMTP
+  login Iris used), and grouping the messages of one submission.
+- Migration 0047 (new columns on mail records and events; quick, no data is rewritten).
+  Policy format 7 when the switch is on: in a cluster, update all nodes before switching.
+
 ## v0.21.0: DNS checks can ask public servers
 
 - **Operations Console → Global Settings → DNS servers for checks** (for example

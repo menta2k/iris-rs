@@ -129,7 +129,7 @@ fn without_either_the_policy_is_as_before() {
     // And nothing new is in the stored form of a configuration without them.
     let json = serde_json::to_string(&snapshot()).unwrap();
     assert!(!json.contains("onboarding_tests") && !json.contains("match_sender_domain"));
-    assert_eq!(CURRENT_POLICY_FORMAT, 6);
+    const { assert!(CURRENT_POLICY_FORMAT >= 6) };
 }
 
 #[test]

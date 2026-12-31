@@ -44,6 +44,10 @@ const routes: RouteRecordRaw[] = [
   { path: '/operations/config-history', component: () => import('../pages/operations/ConfigHistory.vue') },
   // US3 observation
   { path: '/operations/messages', component: () => import('../pages/operations/Messages.vue') },
+  {
+    path: '/operations/messages/:id',
+    component: () => import('../pages/operations/Investigation.vue'),
+  },
   { path: '/operations/mail-logs', component: () => import('../pages/operations/MailLogs.vue') },
   { path: '/operations/workers', component: () => import('../pages/operations/Workers.vue') },
   { path: '/operations/worker-errors', redirect: '/operations/workers' },
