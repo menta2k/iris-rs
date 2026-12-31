@@ -19,6 +19,8 @@ use serde_json::json;
 struct FakeRepo {
     seen: Mutex<HashSet<String>>,
     suppressed: Mutex<Vec<NewSuppression>>,
+    /// Addresses a delivery was counted for.
+    delivered: Mutex<Vec<String>>,
     /// Types of the events, which are stored apart from results.
     events: Mutex<Vec<(String, String)>>,
 }
@@ -34,6 +36,9 @@ impl IngestRepository for FakeRepo {
         effect: IngestEffect,
     ) -> DomainResult<IngestOutcome> {
         let inserted = self.seen.lock().unwrap().insert(rec.kumo_id);
+        if let IngestEffect::Delivered { address } = &effect {
+            self.delivered.lock().unwrap().push(address.clone());
+        }
         let suppression = match effect {
             IngestEffect::Suppress(s) => Some(s),
             _ => None,
@@ -108,6 +113,34 @@ async fn a_rejection_for_the_recipients_fault_suppresses_once() {
         (made[0].reason.as_str(), made[0].source.as_str()),
         ("hard-bounce", "log")
     );
+}
+
+/// Spec 042: a mailbox of an own inbound route that its server refuses is not a
+/// recipient to stop sending to.
+#[tokio::test]
+async fn a_refused_mailbox_of_an_own_route_is_not_suppressed() {
+    let repo = Arc::new(FakeRepo::default());
+    let ing = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
+    for (id, queue) in [("r-1", "iris_route_0"), ("r-2", "bulk@iris_route_3")] {
+        let mut rec = bounce(id, "ghost@example.test", UNKNOWN_USER);
+        rec["queue"] = queue.into();
+        rec["peer_address"] = json!({ "name": "mail.internal", "addr": "10.0.0.5" });
+        let out = ing.ingest(&rec).await.unwrap();
+        assert!(out.inserted && !out.suppressed, "{queue}");
+    }
+    assert!(repo.suppressed.lock().unwrap().is_empty());
+}
+
+/// A delivery into an own mailbox does not clear what is known about sending elsewhere.
+#[tokio::test]
+async fn a_delivery_of_an_own_route_changes_nothing_for_the_address() {
+    let repo = Arc::new(FakeRepo::default());
+    let ing = LogIngestor::new(repo.clone(), settings(GlobalSettings::default()));
+    let delivery = |id: &str, queue: &str| json!({ "type": "Delivery", "id": id, "recipient": "a@b.c", "queue": queue });
+    ing.ingest(&delivery("d-1", "iris_route_0")).await.unwrap();
+    assert!(repo.delivered.lock().unwrap().is_empty());
+    ing.ingest(&delivery("d-2", "b.c")).await.unwrap();
+    assert_eq!(*repo.delivered.lock().unwrap(), ["a@b.c"]);
 }
 
 /// FR-018: a blocklisted IP or an unclear reason must not suppress the reader.

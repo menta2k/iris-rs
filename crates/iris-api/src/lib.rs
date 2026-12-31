@@ -414,6 +414,10 @@ pub fn build_router(state: AppState) -> Router {
             "/inbound-routes/:id",
             patch(handlers::inbound::update_route).delete(handlers::inbound::delete_route),
         )
+        .route(
+            "/inbound-routes/:id/test",
+            post(handlers::inbound::test_route),
+        )
         .route("/rspamd-results", get(handlers::inbound::list_rspamd))
         // ---- Monitoring (US6) ----
         .route(

@@ -131,7 +131,13 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
         .as_deref()
         .filter(|_| !matches!(kind.as_str(), "Reception" | "Rejection"));
     let site = str_field(v, "site");
-    let provider = Provider::of(server, site.as_deref(), domain.as_deref());
+    let queue = str_field(v, "queue");
+    // Mail of an inbound route stayed here, whatever server it was handed to.
+    let provider = if queue.as_deref().is_some_and(crate::lmtp::is_route_queue) {
+        Provider::internal()
+    } else {
+        Provider::of(server, site.as_deref(), domain.as_deref())
+    };
 
     let response = response_text(v);
     let refused = own_refusal(v, &kind, &kumo_id, response.as_deref());

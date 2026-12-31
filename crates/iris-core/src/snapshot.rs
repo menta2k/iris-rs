@@ -13,10 +13,13 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 /// The newest policy/template format version this binary renders. A node running an older
 /// binary refuses to render a snapshot it cannot (spec FR-026, research D3). A snapshot is
 /// stamped with the format it needs, see [`ConfigSnapshot::needed_format`].
-pub const CURRENT_POLICY_FORMAT: u32 = 7;
+pub const CURRENT_POLICY_FORMAT: u32 = 8;
 
 /// Log records that say how their message was handled (spec 041).
 const MESSAGE_FACTS_POLICY_FORMAT: u32 = 7;
+/// Spec 042: an inbound route that delivers over LMTP. An older node would send its mail
+/// out to the internet instead.
+const LMTP_POLICY_FORMAT: u32 = 8;
 
 /// Routing by the domain of the From address, and test messages of a domain that is being
 /// set up (spec 038).
@@ -437,7 +440,10 @@ impl ConfigSnapshot {
     #[must_use]
     pub fn needed_format(&self) -> u32 {
         let by_from = |r: &RoutingRule| r.enabled && r.match_type == "sender_domain";
-        if self.global.record_message_facts {
+        let lmtp = |r: &InboundRouteEntry| r.kind == crate::lmtp::KIND;
+        if self.inbound_routes.iter().any(lmtp) {
+            LMTP_POLICY_FORMAT
+        } else if self.global.record_message_facts {
             MESSAGE_FACTS_POLICY_FORMAT
         } else if !self.global.onboarding_tests.is_empty() || self.routing_rules.iter().any(by_from)
         {

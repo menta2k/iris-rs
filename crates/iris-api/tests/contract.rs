@@ -32,6 +32,8 @@ mod domains;
 mod greenarrow;
 #[path = "contract/inbound.rs"]
 mod inbound;
+#[path = "contract/inbound_lmtp.rs"]
+mod inbound_lmtp;
 #[path = "contract/injection.rs"]
 mod injection;
 #[path = "contract/injection_port.rs"]

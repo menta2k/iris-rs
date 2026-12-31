@@ -108,6 +108,13 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     let valkey = super::valkey::checks(svc);
     targets.extend(valkey.into_iter().map(CheckTarget::Known));
 
+    // Whether the mailbox servers of LMTP routes answer this node (spec 042).
+    // They name routes, so only for someone who may read those.
+    if u.require(Permission::WebhookRead).is_ok() {
+        let mailboxes = super::inbound::checks(svc).await?;
+        targets.extend(mailboxes.into_iter().map(CheckTarget::Known));
+    }
+
     // Where other systems can hand in mail (spec 035).
     targets.extend(super::injection::check(svc).map(CheckTarget::Known));
 

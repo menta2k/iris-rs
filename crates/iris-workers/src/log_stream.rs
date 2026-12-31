@@ -115,8 +115,19 @@ fn effect_of(rec: &NewMailRecord, live: &LiveSettings) -> (Option<String>, Inges
     let Some(address) = rec.recipient.clone() else {
         return (None, IngestEffect::None);
     };
+    // A mailbox of an own inbound route (spec 042): what its server answers, good or bad,
+    // says nothing about sending to that address elsewhere.
+    let own_route = rec
+        .queue
+        .as_deref()
+        .is_some_and(iris_core::lmtp::is_route_queue);
     if is_delivery(&rec.kind) {
-        return (None, IngestEffect::Delivered { address });
+        let effect = if own_route {
+            IngestEffect::None
+        } else {
+            IngestEffect::Delivered { address }
+        };
+        return (None, effect);
     }
     let answer = [&rec.response, &rec.diagnostic]
         .into_iter()
@@ -125,6 +136,11 @@ fn effect_of(rec: &NewMailRecord, live: &LiveSettings) -> (Option<String>, Inges
         .collect::<Vec<_>>()
         .join(" ");
     let expired = is_expiration(&rec.kind);
+    if own_route {
+        let failed = !rec.kind.eq_ignore_ascii_case(REJECTION);
+        let cause = name(recognise(&answer)).filter(|_| failed && !expired);
+        return (cause, IngestEffect::None);
+    }
     let failed = if rec.kind.eq_ignore_ascii_case(ATTEMPT) {
         Failed::Attempt
     } else if expired || is_hard_bounce(&rec.kind) {

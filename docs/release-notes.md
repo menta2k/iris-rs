@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.23.0: Inbound mail into Dovecot (LMTP)
+
+- **Inbound → Routes has a new delivery, LMTP**, for a mailbox server such as Dovecot: give
+  its host and port (`mail.internal:24`). See [inbound-lmtp.md](inbound-lmtp.md).
+- **Each recipient gets its own result**, with the answer of the mailbox server in Mail Logs,
+  Message Search and the investigation page. A full mailbox or a server that is down is
+  tried again after a minute; nothing bounces while the server is only unreachable.
+- **Test connection** on an LMTP route, and a Self Test check per route, tell whether the
+  mailbox server answers.
+- The connection is plain and without a login, for a trusted network. Dovecot gets the full
+  address; for mailboxes named by the part before `@` set `auth_username_format = %n` there.
+- Changed for all inbound routes: their mail counts as "Own routes" in the provider
+  statistics, and a refused recipient of a route is no longer added to the suppression list.
+- Needs KumoMTA 2025.01.23 or newer. Policy format 8 when an LMTP route exists: in a
+  cluster, update all nodes before adding one. No migration.
+
 ## v0.22.0: Message investigation
 
 - **One page per message** tells how it was submitted (SMTP login, listener, client address,

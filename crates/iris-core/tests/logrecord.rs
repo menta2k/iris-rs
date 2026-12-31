@@ -145,3 +145,19 @@ fn a_refusal_for_a_missing_domain_gets_an_id_and_its_recipient() {
     assert_eq!(odd.recipient.as_deref(), Some(""));
     assert_eq!(odd.domain.as_deref(), Some("gone.test"));
 }
+
+/// Spec 042: mail of an inbound route stayed here, whatever server took it.
+#[test]
+fn mail_of_an_inbound_route_is_own_mail() {
+    let record = |queue: &str| {
+        serde_json::json!({
+            "type": "Delivery", "id": "m1", "recipient": "anna@gmail.com", "queue": queue,
+            "site": "unspecified->mx_list:10.0.0.5@smtp_client",
+            "peer_address": { "name": "10.0.0.5", "addr": "10.0.0.5" },
+        })
+    };
+    let own = iris_core::parse_record(&record("iris_route_0")).unwrap();
+    assert_eq!(own.provider.as_deref(), Some("internal"));
+    let sent = iris_core::parse_record(&record("gmail.com")).unwrap();
+    assert_ne!(sent.provider.as_deref(), Some("internal"));
+}

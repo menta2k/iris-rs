@@ -121,6 +121,8 @@ export interface ResourceSpec {
     confirm?: string
     /** Describes the answer (its `data`). */
     note?: (data: Record<string, unknown>) => ActionNote
+    /** Rows that have the button; all of them if left out. */
+    when?: (row: Record<string, unknown>) => boolean
   }
 }
 
@@ -459,7 +461,8 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   inboundRoutes: {
     deletable: true,
     title: 'Inbound Routes',
-    description: 'Route inbound mail to a maildir, a forward smarthost or a webhook, with optional spam scanning.',
+    description:
+      'Route inbound mail to a maildir, a forward smarthost, a webhook or a mailbox server (LMTP, for example Dovecot), with optional spam scanning.',
     path: '/inbound-routes',
     columns: ['domain', 'match_kind', 'type', 'destination', 'spam_scan', 'webhook_sign', 'enabled'],
     fields: [
@@ -489,6 +492,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
           { value: 'maildir', label: 'Maildir (write to a mailbox path)' },
           { value: 'forward', label: 'Forward (relay to a smarthost)' },
           { value: 'webhook', label: 'Webhook (HTTP POST the raw message)' },
+          { value: 'lmtp', label: 'LMTP (mailbox server such as Dovecot: host:port, plain, on a trusted network)' },
         ],
       },
       {
@@ -497,7 +501,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         type: 'text',
         required: true,
         placeholder:
-          'maildir: /var/mail/{{ domain_part }}/{{ local_part }} · forward: relay.internal:25 · webhook: https://app.example.com/inbound',
+          'maildir: /var/mail/{{ domain_part }}/{{ local_part }} · forward: relay.internal:25 · webhook: https://app.example.com/inbound · LMTP: mail.internal:24',
       },
       {
         key: 'webhook_sign',
@@ -527,6 +531,16 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     ],
     writePermission: 'webhook:write',
     editable: true,
+    rowAction: {
+      label: 'Test connection',
+      suffix: 'test',
+      permission: 'webhook:write',
+      when: row => row.kind === 'lmtp',
+      note: ({ ok, greeting, reason }) =>
+        ok
+          ? { ok: true, text: `The mailbox server answered: ${greeting}` }
+          : { ok: false, text: `The mailbox server did not answer: ${reason ?? 'unknown reason'}` },
+    },
   },
   rspamd: {
     paged: true,

@@ -152,6 +152,7 @@ pub async fn health() -> &'static str {
         crate::handlers::messages::timeline,
         crate::handlers::investigation::investigation,
         crate::handlers::investigation::filters,
+        crate::handlers::inbound::test_route,
         crate::handlers::messages::storage_estimate,
         crate::handlers::operations::get_global_settings,
         crate::handlers::operations::update_global_settings,

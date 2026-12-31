@@ -92,6 +92,17 @@ fn inbound_view(snap: &ConfigSnapshot) -> InboundView {
     }
 }
 
+/// The server of an LMTP route. Destinations are checked when saved; one that still does
+/// not parse gives a name that cannot resolve, so its mail waits instead of going elsewhere.
+fn lmtp_host(value: String) -> String {
+    iris_core::lmtp::LmtpTarget::parse(&value)
+        .map_or_else(|_| "invalid.invalid".into(), |t| t.server())
+}
+
+fn lmtp_port(value: String) -> u16 {
+    iris_core::lmtp::LmtpTarget::parse(&value).map_or(24, |t| t.port)
+}
+
 /// `host[:port]` as kumod wants it: an address without a name goes in brackets.
 fn smarthost(value: String) -> String {
     let value = value.trim();
@@ -161,6 +172,8 @@ fn environment() -> Environment<'static> {
     env.add_filter("lua_str", lua_str);
     env.add_filter("lua_comment", lua_comment);
     env.add_filter("smarthost", smarthost);
+    env.add_filter("lmtp_host", lmtp_host);
+    env.add_filter("lmtp_port", lmtp_port);
     env.add_template("policy", TEMPLATE)
         .expect("policy template compiles");
     env.add_template("return_address", RETURN_ADDRESS)
