@@ -111,13 +111,18 @@ pub async fn self_test(State(s): State<AppState>, u: AuthUser) -> Result<Json<Va
     // Where other systems can hand in mail (spec 035).
     targets.extend(super::injection::check(svc).map(CheckTarget::Known));
 
+    // A stored value was validated when it was saved.
+    let chosen = svc.global_settings.get().await?.check_dns_servers;
+    let dns_servers = iris_core::dns_servers::parse_dns_servers(&chosen)?;
+
     let report = iris_selftest::run(
         targets,
         SelfTestOptions::default(),
-        Arc::new(LiveDns::from_system()),
+        Arc::new(LiveDns::with_servers(&dns_servers)),
         Arc::new(LiveTls::new()),
     )
     .await;
 
-    Ok(Json(json!({ "data": report })))
+    let dns_servers: Vec<String> = dns_servers.iter().map(ToString::to_string).collect();
+    Ok(Json(json!({ "data": report, "dns_servers": dns_servers })))
 }

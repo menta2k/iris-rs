@@ -171,6 +171,10 @@ async fn main() -> anyhow::Result<()> {
     let mta = mta::adapter(&cfg);
     let mta_for_queues = mta.clone();
     let global_settings = Arc::new(PgGlobalSettingsRepository::new(pool.clone()));
+    // DNS for the checks: the servers of the global settings, or this node's resolver.
+    let check_dns: Arc<dyn iris_selftest::probe::DnsProbe> = Arc::new(iris_workers::CheckDns::new(
+        Arc::new(SettingsProvider::new(global_settings.clone())),
+    ));
     let mut policy_service = PolicyService::new(
         Arc::new(PgConfigCatalogRepository::new(pool.clone())),
         config_state.clone(),
@@ -274,7 +278,7 @@ async fn main() -> anyhow::Result<()> {
     let ip_checks = Arc::new(iris_workers::IpHealthJob::new(
         ip_health.clone(),
         blocklists.clone(),
-        Arc::new(iris_selftest::live::LiveDns::from_system()),
+        check_dns.clone(),
     ));
     let warmups = Arc::new(iris_db::PgWarmupRepository::new(pool.clone()));
     // Injection auth is wrapped in a Valkey write-through cache so the `/inject`
@@ -370,7 +374,7 @@ async fn main() -> anyhow::Result<()> {
         dkim.clone(),
         outbound.clone(),
         domain_health.clone(),
-        Arc::new(iris_selftest::live::LiveDns::from_system()),
+        check_dns.clone(),
     ));
     let warmup_job = iris_workers::WarmupJob {
         schedules: warmups.clone(),

@@ -23,6 +23,7 @@ const saved = {
   cluster_throttles: false,
   add_message_id: false,
   max_retry_secs: null as number | null,
+  check_dns_servers: [] as string[],
 }
 const applies = {
   bounce_domain: 'apply',
@@ -35,6 +36,7 @@ const applies = {
   cluster_throttles: 'apply',
   add_message_id: 'apply',
   max_retry_secs: 'apply',
+  check_dns_servers: 'live',
 }
 
 const domain = (from: string) => ({
@@ -93,6 +95,23 @@ describe('Global settings', () => {
 
     await wrapper.get('[data-setting="add_message_id"] input').setValue(true)
     expect(await save(wrapper)).toContain('Apply config to start adding a Message-ID')
+  })
+
+  it('sets the DNS servers that the checks ask, or leaves it to the node', async () => {
+    const wrapper = await open()
+    const field = wrapper.get('[data-setting="check_dns_servers"]')
+    expect((field.get('input').element as HTMLInputElement).value).toBe('')
+    expect(field.text()).toContain('Takes effect within 10 seconds.')
+
+    await field.get('input').setValue('1.1.1.1,  8.8.8.8')
+    await save(wrapper)
+    expect(vi.mocked(apiFetch).mock.calls.at(-2)![1]).toMatchObject({
+      body: { check_dns_servers: ['1.1.1.1', '8.8.8.8'] },
+    })
+
+    await field.get('input').setValue('')
+    await save(wrapper)
+    expect(vi.mocked(apiFetch).mock.calls.at(-2)![1]).toMatchObject({ body: { check_dns_servers: [] } })
   })
 
   it('sets for how long mail is retried, in hours or days, or leaves it to KumoMTA', async () => {

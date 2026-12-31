@@ -183,3 +183,58 @@ async fn the_retry_time_is_limited_and_changes_the_pending_configuration() {
     assert_eq!(r["data"]["max_retry_secs"], Value::Null);
     assert!(!preview().await.contains("max_age"));
 }
+
+/// The DNS servers that the checks ask are a setting for the whole cluster.
+#[tokio::test]
+async fn dns_servers_for_checks_are_validated_and_stored() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let (_, r) = h.request("GET", URI, Some(&t), None).await;
+    assert_eq!(r["data"]["check_dns_servers"], json!([]));
+    assert_eq!(r["applies"]["check_dns_servers"], "live");
+
+    let chosen = body(
+        "check_dns_servers",
+        json!(["1.1.1.1", " 8.8.8.8:5353 ", "", "1.1.1.1"]),
+    );
+    let (status, r) = h.request("PUT", URI, Some(&t), Some(chosen)).await;
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(
+        r["data"]["check_dns_servers"],
+        json!(["1.1.1.1:53", "8.8.8.8:5353"])
+    );
+
+    for bad in [
+        json!(["dns.example.com"]),
+        json!(["1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9"]),
+    ] {
+        let (status, r) = h
+            .request(
+                "PUT",
+                URI,
+                Some(&t),
+                Some(body("check_dns_servers", bad.clone())),
+            )
+            .await;
+        assert!(matches!(status.as_u16(), 400 | 422), "{bad}: {status} {r}");
+    }
+
+    // An older client does not send it, which keeps the value; an empty list clears it.
+    let older = body("soft_bounce_threshold", json!(7));
+    let (_, r) = h.request("PUT", URI, Some(&t), Some(older)).await;
+    assert_eq!(
+        r["data"]["check_dns_servers"],
+        json!(["1.1.1.1:53", "8.8.8.8:5353"])
+    );
+    let (_, r) = h
+        .request(
+            "PUT",
+            URI,
+            Some(&t),
+            Some(body("check_dns_servers", json!([]))),
+        )
+        .await;
+    assert_eq!(r["data"]["check_dns_servers"], json!([]));
+}

@@ -1,11 +1,13 @@
 //! Live implementations of the probe traits. The pure check logic is tested against fakes; this
 //! file is the real network/filesystem boundary and is exercised by the quickstart, not unit tests.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, TimeZone, Utc};
+use hickory_resolver::config::{NameServerConfig, Protocol, ResolverConfig, ResolverOpts};
 use hickory_resolver::error::{ResolveError, ResolveErrorKind};
 use hickory_resolver::proto::op::ResponseCode;
 use hickory_resolver::proto::rr::rdata::TXT;
@@ -30,6 +32,33 @@ impl LiveDns {
         let (config, mut opts) = read_system_conf().unwrap_or_default();
         // An operator who has just changed a record wants to see the new one.
         opts.cache_size = 0;
+        Self {
+            resolver: TokioAsyncResolver::tokio(config, opts),
+        }
+    }
+}
+
+/// How long one chosen server may take to answer, and how often it is asked.
+const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
+const SERVER_ATTEMPTS: usize = 2;
+
+impl LiveDns {
+    /// Ask these servers instead of the resolver of this machine, for example public
+    /// ones, so that a local cache cannot show an old record. None: [`Self::from_system`].
+    #[must_use]
+    pub fn with_servers(servers: &[SocketAddr]) -> Self {
+        if servers.is_empty() {
+            return Self::from_system();
+        }
+        let mut config = ResolverConfig::new();
+        for &server in servers {
+            config.add_name_server(NameServerConfig::new(server, Protocol::Udp));
+            config.add_name_server(NameServerConfig::new(server, Protocol::Tcp));
+        }
+        let mut opts = ResolverOpts::default();
+        opts.cache_size = 0;
+        opts.timeout = SERVER_TIMEOUT;
+        opts.attempts = SERVER_ATTEMPTS;
         Self {
             resolver: TokioAsyncResolver::tokio(config, opts),
         }

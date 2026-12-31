@@ -6,6 +6,7 @@
 pub mod alerts;
 pub mod cert_files;
 pub mod certificates;
+pub mod check_dns;
 pub mod config_reconcile;
 mod deployment;
 pub mod dkim_rotation;
@@ -41,6 +42,7 @@ pub use config_reconcile::{
 };
 // The trait moved to iris-core (shared by the reconcile worker and the standalone
 // apply path); keep re-exporting it here for callers that used iris_workers::SecretMaterializer.
+pub use check_dns::CheckDns;
 pub use deployment::DeploymentJob;
 pub use dkim_rotation::{old_key_users, KeyFilesJob, RetireKeysJob};
 pub use dmarc::{DmarcIngestor, DmarcWorker};

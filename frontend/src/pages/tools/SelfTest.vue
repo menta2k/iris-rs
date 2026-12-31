@@ -74,8 +74,9 @@ async function run(): Promise<void> {
   busy.value = true
   report.value = null
   try {
-    const reply = await apiFetch<{ data: SelfTestReport }>('/tools/self-test', { method: 'POST' })
+    const reply = await apiFetch<{ data: SelfTestReport; dns_servers?: string[] }>('/tools/self-test', { method: 'POST' })
     report.value = reply.data
+    dnsServers.value = reply.dns_servers ?? []
   } catch (e: unknown) {
     error.value = messageOf(e)
   } finally {
@@ -83,6 +84,10 @@ async function run(): Promise<void> {
   }
 }
 
+const dnsServers = ref<string[]>([])
+const dnsSource = computed(() =>
+  dnsServers.value.length ? dnsServers.value.join(', ') : "this node's resolver",
+)
 const generatedAt = computed(() =>
   report.value ? new Date(report.value.generated_at).toLocaleString() : '',
 )
@@ -115,7 +120,7 @@ function byTarget(group: CheckGroup): { label: string; results: CheckResult[] }[
         {{ busy ? 'Running self test…' : 'Run self test' }}
       </button>
       <span v-if="busy" class="hint">Running many DNS and TLS lookups — this can take a little while.</span>
-      <span v-else-if="report" class="hint">Last run {{ generatedAt }} · {{ report.duration_ms }} ms</span>
+      <span v-else-if="report" class="hint">Last run {{ generatedAt }} · {{ report.duration_ms }} ms · DNS answers from {{ dnsSource }}</span>
     </div>
 
     <div v-if="busy && !report" class="card" aria-live="polite">
