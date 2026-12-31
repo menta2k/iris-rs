@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::{DomainError, DomainResult};
+use crate::investigation::{FactRow, Known};
 
 /// Log records that do not end the life of a message in the queue.
 pub const INTERMEDIATE_TYPES: [&str; 7] = [
@@ -76,7 +77,7 @@ pub fn message_created_at(message_id: &str) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp(i64::try_from(secs).ok()?, nanos)
 }
 
-/// Finds messages. At least one of recipient, sender and id is given.
+/// Finds messages. At least one of recipient, sender, id and the filters is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageQuery {
     pub recipient: Option<String>,
@@ -86,6 +87,7 @@ pub struct MessageQuery {
     pub to: DateTime<Utc>,
     pub page: u32,
     pub page_size: u32,
+    pub filters: crate::message_filter::MessageFilters,
 }
 
 impl MessageQuery {
@@ -104,11 +106,14 @@ impl MessageQuery {
             message_id: trim(self.message_id),
             page: self.page.max(1),
             page_size: self.page_size.clamp(1, 200),
+            filters: self.filters.checked()?,
             ..self
         };
-        if query.recipient.is_none() && query.sender.is_none() && query.message_id.is_none() {
+        let named =
+            query.recipient.is_some() || query.sender.is_some() || query.message_id.is_some();
+        if !named && query.filters.is_empty() {
             return Err(DomainError::validation(
-                "enter a recipient, a sender or a message id",
+                "enter a recipient, a sender, a message id or a filter",
             ));
         }
         if query.from >= query.to {
@@ -126,6 +131,18 @@ impl MessageQuery {
         }
         Ok(query)
     }
+}
+
+/// What the filters with a choice offer (spec 041).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FilterValues {
+    pub vmtas: Vec<String>,
+    pub groups: Vec<String>,
+    pub providers: Vec<String>,
+    pub nodes: Vec<String>,
+    pub config_versions: Vec<i64>,
+    /// Since when an applied configuration notes the facts. `None`: never yet.
+    pub facts_since: Option<DateTime<Utc>>,
 }
 
 /// Shown for a message without a result.
@@ -245,4 +262,9 @@ pub trait MessageRepository: Send + Sync {
     /// `None` if nothing is known about the message.
     async fn timeline(&self, message_id: &str) -> DomainResult<Option<MessageTimeline>>;
     async fn storage_estimate(&self) -> DomainResult<StorageEstimate>;
+    /// Every row of a message with what was recorded about how it was handled (spec 041).
+    async fn fact_rows(&self, message_id: &str) -> DomainResult<Vec<FactRow>>;
+    /// The names the configuration has now.
+    async fn known(&self) -> DomainResult<Known>;
+    async fn filter_values(&self) -> DomainResult<FilterValues>;
 }

@@ -246,6 +246,11 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::messages::storage_estimate),
         )
         .route("/messages/:id", get(handlers::messages::timeline))
+        .route("/messages/filters", get(handlers::investigation::filters))
+        .route(
+            "/messages/:id/investigation",
+            get(handlers::investigation::investigation),
+        )
         .route("/workers", get(handlers::workers::list))
         .route("/worker-errors", get(handlers::observe::list_worker_errors))
         // ---- Deliverability (US4) ----

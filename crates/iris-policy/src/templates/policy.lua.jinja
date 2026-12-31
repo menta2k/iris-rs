@@ -4,8 +4,8 @@
     return kumo.make_listener_domain { relay_to = true }
   end
 {% endmacro -%}
-{%- macro log_meta() %}{% set sender = global.verp.enabled and global.suppression_redis_url %}{% if sender or records_rules %}
-  log_parameters = { meta = { {% if sender %}'iris_sender'{% endif %}{% if sender and records_rules %}, {% endif %}{% if records_rules %}'iris_rule'{% endif %} } },{% endif %}{% endmacro -%}
+{%- macro log_meta() %}{% set sender = global.verp.enabled and global.suppression_redis_url %}{% set facts = global.record_message_facts %}{% if sender or records_rules or facts %}
+  log_parameters = { meta = { {% if sender %}'iris_sender'{% endif %}{% if sender and records_rules %}, {% endif %}{% if records_rules %}'iris_rule'{% endif %}{% if facts %}{% if sender or records_rules %}, {% endif %}'received_via', 'received_from', 'authn_id', 'authz_id', 'iris_group', 'iris_dkim'{% endif %} } },{% endif %}{% endmacro -%}
 {%- macro redis_limits() %}, connect_timeout = '2 seconds', wait_timeout = '2 seconds', response_timeout = '2 seconds'{% endmacro -%}
 {#- Connections stay counted per node (32 is KumoMTA's own limit) unless a limit is configured:
     in Redis, they would keep all mail waiting while it is down. -#}
@@ -88,7 +88,7 @@ local iris_shaper -- set below, used at start
 kumo.on('init', function()
 {%- if (global.log_transport.RedisStream and global.suppression_redis_url) or global.log_hook_url %}
 
-  --[[ The log hook{% if global.verp.enabled and global.suppression_redis_url %} (with the sender){% endif %}{% if records_rules %} (with the routing rule){% endif %} is set up at start: a change of this line restarts KumoMTA. ]]
+  --[[ The log hook{% if global.verp.enabled and global.suppression_redis_url %} (with the sender){% endif %}{% if records_rules %} (with the routing rule){% endif %}{% if global.record_message_facts %} (with how each message was handled){% endif %} is set up at start: a change of this line restarts KumoMTA. ]]
 {%- endif %}
 {%- for l in listeners %}
 {%- if l.enabled %}
@@ -670,6 +670,17 @@ kumo.on('smtp_server_message_received', function(msg)
   -- Mail that no rule matched is recorded as such, except what stays here.
   if (msg:get_meta('iris_route_kind') or 'forward') == 'forward' and msg:get_meta('iris_rule') == nil then msg:set_meta('iris_rule', '') end
 {% endif %}
+{%- if global.record_message_facts %}
+
+  -- Spec 041: the group as routing chose it, before a pinned source is added to its name, and
+  -- that nothing is signed yet. '-' says "none", which is not the same as "not noted".
+  do
+    local _g = msg:get_meta('tenant')
+    if _g == nil or _g == '' then _g = {{ (global.default_route or '-') | lua_str }} end
+    msg:set_meta('iris_group', _g)
+    msg:set_meta('iris_dkim', '-')
+  end
+{%- endif %}
 {%- if global.pinned_pools %}
 
   do local _t = msg:get_meta('tenant'){% if global.default_route in global.pinned_pools %} or msg:get_meta('iris_route_kind') == nil and {{ global.default_route | lua_str }}{% endif %}; if _t and _t ~= '' then msg:set_meta('tenant', iris_pin_pool(_t, msg:id())) end end
@@ -696,6 +707,9 @@ kumo.on('smtp_server_message_received', function(msg)
           key = {{ d.key_path | lua_str }},
         })
         _signed = true
+{%- if global.record_message_facts %}
+        msg:set_meta('iris_dkim', {{ (d.domain ~ '/' ~ d.selector) | lua_str }})
+{%- endif %}
       end
 {% endfor %}
       _domain = _domain:match('%.(.+)$')

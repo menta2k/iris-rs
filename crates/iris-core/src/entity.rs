@@ -389,6 +389,8 @@ pub struct GlobalSettings {
     pub cluster_throttles: bool,
     /// Mail without a Message-ID gets one (spec 036).
     pub add_message_id: bool,
+    /// The policy notes how each message was submitted, routed and signed (spec 041).
+    pub record_message_facts: bool,
     /// Seconds for which a message is retried (spec 037). `None`: as long as KumoMTA
     /// does by itself.
     pub max_retry_secs: Option<u32>,
@@ -409,6 +411,7 @@ impl Default for GlobalSettings {
             record_message_events: false,
             cluster_throttles: false,
             add_message_id: false,
+            record_message_facts: false,
             max_retry_secs: None,
             check_dns_servers: Vec::new(),
         }

@@ -316,6 +316,7 @@ impl PolicyService {
             verp: resolve(&self.verp, catalog),
             record_message_events: catalog.record_message_events,
             add_message_id: catalog.add_message_id,
+            record_message_facts: catalog.record_message_facts,
             causes: catalog.causes,
             max_retry_secs: catalog.max_retry_secs,
             onboarding_tests: catalog.onboarding_tests.clone(),
@@ -357,6 +358,12 @@ impl PolicyService {
     /// The snapshot of the active version, without credentials.
     pub async fn active_snapshot(&self) -> DomainResult<Option<serde_json::Value>> {
         Ok(self.state.active_version().await?.map(|v| v.snapshot))
+    }
+
+    /// Whether the active configuration notes how each message was handled (spec 041).
+    pub async fn records_message_facts(&self) -> DomainResult<bool> {
+        let active = self.state.active_version().await?;
+        Ok(active.is_some_and(|a| a.snapshot["global"]["record_message_facts"] == true))
     }
 
     /// Whether the active configuration records receptions and failed attempts.

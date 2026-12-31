@@ -13,7 +13,10 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 /// The newest policy/template format version this binary renders. A node running an older
 /// binary refuses to render a snapshot it cannot (spec FR-026, research D3). A snapshot is
 /// stamped with the format it needs, see [`ConfigSnapshot::needed_format`].
-pub const CURRENT_POLICY_FORMAT: u32 = 6;
+pub const CURRENT_POLICY_FORMAT: u32 = 7;
+
+/// Log records that say how their message was handled (spec 041).
+const MESSAGE_FACTS_POLICY_FORMAT: u32 = 7;
 
 /// Routing by the domain of the From address, and test messages of a domain that is being
 /// set up (spec 038).
@@ -106,6 +109,10 @@ pub struct ResolvedGlobalSettings {
     /// the same reason.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub add_message_id: bool,
+    /// Spec 041: every log record says how its message was submitted, routed and signed.
+    /// Left out of the JSON when off, for the same reason.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record_message_facts: bool,
     /// Spec 027: the VMTA or group for mail that no routing rule matches. Left out of the
     /// JSON when empty, for the same reason.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -430,7 +437,10 @@ impl ConfigSnapshot {
     #[must_use]
     pub fn needed_format(&self) -> u32 {
         let by_from = |r: &RoutingRule| r.enabled && r.match_type == "sender_domain";
-        if !self.global.onboarding_tests.is_empty() || self.routing_rules.iter().any(by_from) {
+        if self.global.record_message_facts {
+            MESSAGE_FACTS_POLICY_FORMAT
+        } else if !self.global.onboarding_tests.is_empty() || self.routing_rules.iter().any(by_from)
+        {
             FROM_DOMAIN_POLICY_FORMAT
         } else if !self.global.causes.is_none() || self.global.max_retry_secs.is_some() {
             CAUSES_POLICY_FORMAT

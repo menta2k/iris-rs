@@ -18,6 +18,7 @@ pub mod greenarrow;
 pub mod inbound;
 pub mod injection;
 pub mod integrations;
+pub mod investigation;
 pub mod kumo_config;
 pub mod maintenance;
 pub mod messages;

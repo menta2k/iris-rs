@@ -190,6 +190,7 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
         routing_rule: v.get("meta").and_then(|m| str_field(m, "iris_rule")),
         // Judged when it is stored.
         cause: None,
+        facts: crate::message_facts::MessageFacts::of(v),
     })
 }
 

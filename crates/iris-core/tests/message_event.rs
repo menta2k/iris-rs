@@ -99,6 +99,7 @@ fn query() -> MessageQuery {
         to: Utc::now(),
         page: 1,
         page_size: 50,
+        filters: Default::default(),
     }
 }
 

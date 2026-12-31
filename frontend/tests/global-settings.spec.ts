@@ -22,6 +22,7 @@ const saved = {
   record_message_events: false,
   cluster_throttles: false,
   add_message_id: false,
+  record_message_facts: false,
   max_retry_secs: null as number | null,
   check_dns_servers: [] as string[],
 }
@@ -35,6 +36,7 @@ const applies = {
   record_message_events: 'apply',
   cluster_throttles: 'apply',
   add_message_id: 'apply',
+  record_message_facts: 'apply',
   max_retry_secs: 'apply',
   check_dns_servers: 'live',
 }
@@ -95,6 +97,11 @@ describe('Global settings', () => {
 
     await wrapper.get('[data-setting="add_message_id"] input').setValue(true)
     expect(await save(wrapper)).toContain('Apply config to start adding a Message-ID')
+
+    await wrapper.get('[data-setting="record_message_facts"] input').setValue(true)
+    const text = await save(wrapper)
+    expect(text).toContain('Apply config to start recording how messages are handled')
+    expect(text).toContain('KumoMTA restarts once')
   })
 
   it('sets the DNS servers that the checks ask, or leaves it to the node', async () => {

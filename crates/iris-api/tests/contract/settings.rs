@@ -59,6 +59,7 @@ async fn every_setting_says_when_it_applies() {
             "record_message_events",
             "cluster_throttles",
             "add_message_id",
+            "record_message_facts",
             "max_retry_secs",
         ]
         .contains(&name.as_str())
@@ -135,6 +136,23 @@ async fn recording_message_events_changes_the_pending_configuration() {
         .await;
     assert!(preview.to_string().contains("MISSING_MESSAGE_ID_HEADER"));
     let off = body("add_message_id", json!(false));
+    h.request("PUT", URI, Some(&t), Some(off)).await;
+    assert_eq!(revision().await, before);
+
+    // Spec 041. Off at first; an older client keeps it; off again is the policy of before.
+    let (_, r) = h.request("GET", URI, Some(&t), None).await;
+    assert_eq!(r["data"]["record_message_facts"], false);
+    let on = body("record_message_facts", json!(true));
+    h.request("PUT", URI, Some(&t), Some(on)).await;
+    let mut older = body("soft_bounce_threshold", json!(6));
+    older
+        .as_object_mut()
+        .unwrap()
+        .remove("record_message_facts");
+    let (_, r) = h.request("PUT", URI, Some(&t), Some(older)).await;
+    assert_eq!(r["data"]["record_message_facts"], true);
+    assert_ne!(revision().await, before);
+    let off = body("record_message_facts", json!(false));
     h.request("PUT", URI, Some(&t), Some(off)).await;
     assert_eq!(revision().await, before);
 }

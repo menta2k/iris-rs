@@ -86,6 +86,7 @@ fn settings_json(svc: &Services, g: &GlobalSettings) -> Value {
             "record_message_events": "apply",
             "cluster_throttles": "apply",
             "add_message_id": "apply",
+            "record_message_facts": "apply",
             "max_retry_secs": "apply",
             "check_dns_servers": "live",
         },
@@ -114,6 +115,8 @@ pub struct SettingsBody {
     pub cluster_throttles: Option<bool>,
     /// Missing in requests of older clients, which keeps the value.
     pub add_message_id: Option<bool>,
+    /// Missing in requests of older clients, which keeps the value.
+    pub record_message_facts: Option<bool>,
     /// Seconds; null: as long as KumoMTA retries by itself. Missing in requests of older
     /// clients, which keeps the value.
     #[serde(default, deserialize_with = "super::bounce_rules::given")]
@@ -179,6 +182,9 @@ impl SettingsBody {
                 .unwrap_or(old.record_message_events),
             cluster_throttles: self.cluster_throttles.unwrap_or(old.cluster_throttles),
             add_message_id: self.add_message_id.unwrap_or(old.add_message_id),
+            record_message_facts: self
+                .record_message_facts
+                .unwrap_or(old.record_message_facts),
         })
     }
 }

@@ -53,6 +53,18 @@ export interface MessageSearch {
   to?: string
   page?: number
   page_size?: number
+  /** How it was handled (spec 041). */
+  submitted_by?: string
+  source_address?: string
+  vmta?: string
+  group?: string
+  provider?: string
+  node?: string
+  /** A code (`421`) or a class (`4xx`). */
+  response_code?: string
+  attempts_min?: number | string
+  attempts_max?: number | string
+  config_version?: number | string
 }
 
 export interface SearchMeta {
@@ -61,6 +73,10 @@ export interface SearchMeta {
   has_more: boolean
   /** So much matched that only the newest was looked at. */
   truncated: boolean
+  /** A filter was on a fact that only newer messages have. */
+  needs_facts?: boolean
+  /** The oldest message that has those facts. Null: none yet. */
+  facts_since?: string | null
 }
 
 export interface StorageEstimate {

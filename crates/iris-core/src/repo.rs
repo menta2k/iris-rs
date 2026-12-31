@@ -394,6 +394,8 @@ pub struct NewMailRecord {
     pub routing_rule: Option<String>,
     /// Name of the [`crate::cause::Cause`] of a failure. `None`: no failure, or not judged.
     pub cause: Option<String>,
+    /// How the message was submitted, routed and signed (spec 041).
+    pub facts: crate::message_facts::MessageFacts,
 }
 
 /// Filters for the Mail Logs query.

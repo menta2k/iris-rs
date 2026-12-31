@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import MessageTimeline from '../../components/MessageTimeline.vue'
 import PageHeader from '../../components/PageHeader.vue'
+import { getFilterValues, investigationPath, type FilterValues } from '../../services/investigation'
 import {
   searchMessages,
   statusBadge,
@@ -20,12 +21,33 @@ const given = (key: string): string => {
   const value = query[key]
   return typeof value === 'string' ? value : ''
 }
+const DAYS = [1, 7, 30, 90]
 const terms = reactive({
   recipient: given('recipient'),
   sender: given('sender'),
   message_id: given('message_id'),
-  days: 7,
+  days: DAYS.includes(Number(given('days'))) ? Number(given('days')) : 7,
 })
+/** How a message was handled (spec 041). Text, so that an empty field is no filter. */
+const FILTERS = [
+  'submitted_by',
+  'source_address',
+  'vmta',
+  'group',
+  'provider',
+  'node',
+  'response_code',
+  'attempts_min',
+  'attempts_max',
+  'config_version',
+] as const
+const filters = reactive(
+  Object.fromEntries(FILTERS.map((name) => [name, given(name)])) as Record<(typeof FILTERS)[number], string>,
+)
+const filtered = (): boolean => FILTERS.some((name) => String(filters[name]).trim() !== '')
+const showFilters = ref(filtered())
+const choices = ref<FilterValues | null>(null)
+const router = useRouter()
 const messages = ref<Message[] | null>(null)
 const meta = ref<SearchMeta | null>(null)
 const selected = ref<string | null>(null)
@@ -53,12 +75,23 @@ async function load(page: number): Promise<void> {
 function search(): Promise<void> {
   selected.value = null
   const { days, ...words } = terms
-  searched = { ...words, from: new Date(Date.now() - days * DAY_MS).toISOString() }
+  const given = Object.fromEntries(
+    Object.entries({ ...words, ...filters })
+      .map(([name, value]) => [name, String(value).trim()])
+      .filter(([, value]) => value !== ''),
+  )
+  searched = { ...given, from: new Date(Date.now() - days * DAY_MS).toISOString() }
+  // The search is in the address, so that it can be shared and repeated.
+  void router?.replace({ query: { ...given, ...(days === 7 ? {} : { days: String(days) }) } })
   return load(1)
 }
 
 onMounted(() => {
-  if (terms.recipient || terms.sender || terms.message_id) void search()
+  if (terms.recipient || terms.sender || terms.message_id || filtered()) void search()
+  // Only suggestions: every filter also takes what is typed.
+  getFilterValues()
+    .then((values) => (choices.value = values))
+    .catch(() => (choices.value = null))
 })
 </script>
 
@@ -82,9 +115,59 @@ onMounted(() => {
         </select>
       </label>
       <button type="submit" :disabled="busy">{{ busy ? 'Searching…' : 'Search' }}</button>
+      <button type="button" class="btn-ghost" :aria-expanded="showFilters" @click="showFilters = !showFilters">
+        {{ showFilters ? 'Fewer filters' : 'More filters' }}
+      </button>
+      <fieldset v-if="showFilters" class="more" data-filters>
+        <legend>How it was handled</legend>
+        <label>SMTP login <input v-model="filters.submitted_by" type="text" autocomplete="off" /></label>
+        <label>Sending IP <input v-model="filters.source_address" type="text" autocomplete="off" /></label>
+        <label>
+          VMTA <input v-model="filters.vmta" type="text" list="choices-vmta" autocomplete="off" />
+        </label>
+        <label>
+          Group <input v-model="filters.group" type="text" list="choices-group" autocomplete="off" />
+        </label>
+        <label>
+          Provider
+          <select v-model="filters.provider">
+            <option value="">Any</option>
+            <option v-for="p in choices?.providers ?? []" :key="p" :value="p">{{ p }}</option>
+          </select>
+        </label>
+        <label>
+          Cluster node <input v-model="filters.node" type="text" list="choices-node" autocomplete="off" />
+        </label>
+        <label>
+          SMTP response code
+          <input v-model="filters.response_code" type="text" placeholder="421 or 4xx" autocomplete="off" />
+        </label>
+        <label>Attempts, at least <input v-model="filters.attempts_min" type="number" min="1" /></label>
+        <label>Attempts, at most <input v-model="filters.attempts_max" type="number" min="1" /></label>
+        <label>
+          Configuration version
+          <input v-model="filters.config_version" type="number" min="1" list="choices-version" />
+        </label>
+        <datalist id="choices-vmta"><option v-for="v in choices?.vmtas ?? []" :key="v" :value="v" /></datalist>
+        <datalist id="choices-group"><option v-for="g in choices?.groups ?? []" :key="g" :value="g" /></datalist>
+        <datalist id="choices-node"><option v-for="n in choices?.nodes ?? []" :key="n" :value="n" /></datalist>
+        <datalist id="choices-version">
+          <option v-for="v in choices?.config_versions ?? []" :key="v" :value="v" />
+        </datalist>
+      </fieldset>
     </form>
     <p v-if="problem" class="error" role="alert">{{ problem }}</p>
 
+    <p v-if="messages && meta?.needs_facts" class="soft facts" data-notice="facts">
+      <template v-if="meta.facts_since">
+        Some of these filters use facts that are recorded since
+        {{ new Date(meta.facts_since).toLocaleString() }}; older messages are not found by them.
+      </template>
+      <template v-else>
+        Some of these filters use facts that no message has yet. Switch on “Record how messages were
+        handled” in Global Settings and use Apply config.
+      </template>
+    </p>
     <div v-if="messages" class="card results">
       <p v-if="!messages.length">
         No message found. Addresses must be complete, and messages that are still waiting are only
@@ -102,6 +185,7 @@ onMounted(() => {
               <th>Recipient</th>
               <th>Sender</th>
               <th>Answer</th>
+              <th><span class="sr-only">Details</span></th>
             </tr>
           </thead>
           <tbody>
@@ -120,6 +204,9 @@ onMounted(() => {
               <td data-label="Recipient" class="address">{{ m.recipient ?? '—' }}</td>
               <td data-label="Sender" class="address">{{ m.sender || '—' }}</td>
               <td data-label="Answer" class="answer">{{ m.response ?? '—' }}</td>
+              <td data-label="Details">
+                <RouterLink :to="investigationPath(m.message_id)">Investigate</RouterLink>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -163,6 +250,23 @@ onMounted(() => {
   display: grid;
   gap: 0.25rem;
   font-size: 0.875rem;
+}
+.more {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.5rem;
+}
+.more legend {
+  padding: 0 0.4rem;
+  color: var(--color-ink-soft);
+  font-size: 0.8125rem;
+}
+.facts {
+  margin-bottom: 0.75rem;
 }
 .results {
   overflow-x: auto;
