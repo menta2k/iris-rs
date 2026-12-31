@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::bounce_fault::{bounce_fault, status_codes, without_addresses, BounceFault};
+use crate::cause::Cause;
 use crate::entity::GlobalSettings;
 use crate::{DomainError, DomainResult};
 
@@ -23,6 +24,8 @@ pub enum RuleAction {
     Soft,
     /// No consequences.
     Ignore,
+    /// Give the answer a cause; the policy of the cause decides (spec 037).
+    Assign,
 }
 
 impl RuleAction {
@@ -32,6 +35,7 @@ impl RuleAction {
             Self::Suppress => "suppress",
             Self::Soft => "soft",
             Self::Ignore => "ignore",
+            Self::Assign => "assign",
         }
     }
 }
@@ -56,6 +60,9 @@ pub struct BounceRuleSettings {
     /// Seconds; `None`: as in Global settings. Only for [`RuleAction::Suppress`].
     pub suppress_ttl: Option<u32>,
     pub enabled: bool,
+    /// Exactly for [`RuleAction::Assign`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Cause>,
 }
 
 impl BounceRuleSettings {
@@ -84,6 +91,14 @@ impl BounceRuleSettings {
         }
         if self.suppress_ttl.is_some_and(|t| !TTL_SECS.contains(&t)) {
             return refuse("the time must be from one minute to ten years");
+        }
+        match (self.action, self.cause) {
+            (RuleAction::Assign, None | Some(Cause::Unknown)) => {
+                return refuse("say which cause the rule gives");
+            }
+            (RuleAction::Assign, Some(_)) => {}
+            (_, Some(_)) => return refuse("only a rule that gives a cause has one"),
+            (_, None) => {}
         }
         Ok(Self {
             pattern,
@@ -179,6 +194,14 @@ pub struct Decision<'a> {
     fault: BounceFault,
 }
 
+/// The first enabled rule whose pattern matches the answer.
+#[must_use]
+pub fn first_match<'a>(rules: &'a [BounceRule], response: &str) -> Option<&'a BounceRule> {
+    rules
+        .iter()
+        .find(|r| r.settings.enabled && Pattern::of(&r.settings.pattern).matches(response))
+}
+
 /// Decide by the server's answer. `expired`: the message waited too long; this alone is no
 /// proof that the address is bad, whatever the last answer was.
 #[must_use]
@@ -202,9 +225,8 @@ pub fn decide<'a>(
         BounceFault::Recipient if expired => BounceFault::Unclear,
         fault => fault,
     };
-    let rule = rules
-        .iter()
-        .find(|r| r.settings.enabled && Pattern::of(&r.settings.pattern).matches(response));
+    // A rule that only gives a cause has no effect of its own.
+    let rule = first_match(rules, response).filter(|r| r.settings.action != RuleAction::Assign);
     let verdict = match rule.map(|r| &r.settings) {
         Some(r) if r.action == RuleAction::Suppress => {
             let ttl_secs = r.suppress_ttl.map(u64::from).or(default_ttl);
@@ -272,7 +294,7 @@ impl Decision<'_> {
 }
 
 /// `30 days`, `2 hours`: the largest unit that needs no rounding.
-fn span(secs: u64) -> String {
+pub(crate) fn span(secs: u64) -> String {
     let (n, unit) = [(86_400, "day"), (3_600, "hour"), (60, "minute")]
         .into_iter()
         .find(|(size, _)| secs.is_multiple_of(*size))
@@ -311,6 +333,7 @@ mod tests {
             min_attempts: 1,
             suppress_ttl: None,
             enabled: true,
+            cause: None,
         }
     }
 

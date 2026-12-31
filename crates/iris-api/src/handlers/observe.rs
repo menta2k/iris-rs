@@ -29,6 +29,8 @@ pub struct MailQuery {
     /// Only mail that no routing rule matched.
     #[serde(default)]
     pub no_rule: bool,
+    /// Name of a cause of failures, such as `mailbox_full` (spec 037).
+    pub cause: Option<String>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
 }
@@ -53,6 +55,7 @@ impl MailQuery {
             } else {
                 self.rule.clone().filter(|r| !r.is_empty())
             },
+            cause: self.cause.clone().filter(|c| !c.is_empty()),
         }
     }
 }
@@ -70,6 +73,7 @@ fn mail_json(r: &iris_core::MailRecord) -> Value {
         "classification": r.classification,
         "egress_source": r.egress_source,
         "routing_rule": r.routing_rule,
+        "cause": r.cause,
         "diagnostic": r.diagnostic,
         "response": r.response,
         "next_attempt": r.next_attempt.map(|t| t.to_rfc3339()),

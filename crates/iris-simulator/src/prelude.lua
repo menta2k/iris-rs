@@ -64,6 +64,12 @@ local kumo = {
   end }, 'kumo.cidr.'),
 }
 
+-- Whether a domain exists is known only when mail arrives.
+kumo.dns = strict({ lookup_mx = function(domain)
+  step('domain', 'KumoMTA looks up whether ' .. tostring(domain) .. ' exists when mail arrives. The simulator takes the domain to exist.')
+  return { hosts = { 'mx.' .. tostring(domain) } }
+end }, 'kumo.dns.')
+
 -- Only the spam scanner is ever asked, and gets the answer that the message assumes.
 kumo.http = strict({ build_client = function()
   return strict({ post = function(_, url)
@@ -89,6 +95,9 @@ local function redis_query(_, command, key)
       step('suppression', 'Whether the recipient is suppressed was not checked: you may not see suppressions.')
       return 0
     end
+    -- Iris's answer covers the address and its whole domain (`@domain`), so the second
+    -- question of the policy adds nothing.
+    if key:match('^suppress:@') then return 0 end
     local hit = key == 'suppress:' .. input.recipient:lower() and input.suppressed
     step('suppression', hit and 'The recipient is suppressed.' or 'The recipient is not suppressed.')
     return hit and 1 or 0

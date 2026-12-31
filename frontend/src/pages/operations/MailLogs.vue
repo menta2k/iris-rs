@@ -12,6 +12,7 @@ import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 import MessageTimeline from '../../components/MessageTimeline.vue'
 import Pager from '../../components/Pager.vue'
+import { CAUSE_LABELS, causeLabel } from '../../services/suppressionCauses'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -51,13 +52,13 @@ const filter = reactive<MailFilter>({
   domain: qp('domain'),
   recipient: qp('recipient'),
   q: qp('q'), source: qp('source'), classification: qp('classification'),
-  rule: qp('rule'), no_rule: qp('no_rule')==='true' ? 'true' : '',
+  rule: qp('rule'), no_rule: qp('no_rule')==='true' ? 'true' : '', cause: qp('cause'),
 })
 /** What the list shows. Live updates must not use what is still being typed. */
 const applied = ref<MailFilter>({ ...filter })
 const hours = ref(['1','6','24','168','720'].includes(qp('hours')) ? qp('hours') : '')
 const appliedHours = ref(hours.value)
-const chipNames:Record<string,string> = {q:'Search',rule:'Routing rule',source:'VMTA'}
+const chipNames:Record<string,string> = {q:'Search',rule:'Routing rule',source:'VMTA',cause:'Cause'}
 const chips = computed(()=>Object.entries(applied.value).filter(([,v])=>v))
 function restore(saved:Record<string,string>) {
   for (const k of Object.keys(filter)) Object.assign(filter,{[k]:saved[k] ?? ''})
@@ -217,6 +218,7 @@ onUnmounted(() => {
         <label>Recipient<input v-model="filter.recipient" placeholder="Exact address" /></label>
         <label>VMTA<input v-model="filter.source" placeholder="Source name" /></label>
         <label>Classification<input v-model="filter.classification" /></label>
+        <label>Cause<select v-model="filter.cause"><option value="">Any cause</option><option v-for="(name, value) in CAUSE_LABELS" :key="value" :value="value">{{ name }}</option></select></label>
         <label>Routing rule<input v-model="filter.rule" placeholder="Exact name" :disabled="filter.no_rule==='true'" /></label>
         <label class="check"><input v-model="filter.no_rule" type="checkbox" true-value="true" false-value="" /> No rule matched</label>
       </template>
@@ -224,7 +226,7 @@ onUnmounted(() => {
       <button type="submit">Filter</button>
     </form>
     <div class="chips">
-      <button v-for="[key,v] in chips" :key="key" class="btn-ghost" @click="clear(key)">{{ key==='no_rule' ? 'No rule matched' : (chipNames[key] ?? key)+' · '+v }} ×</button>
+      <button v-for="[key,v] in chips" :key="key" class="btn-ghost" @click="clear(key)">{{ key==='no_rule' ? 'No rule matched' : (chipNames[key] ?? key)+' · '+(key==='cause' ? causeLabel(String(v)) : v) }} ×</button>
       <button v-if="appliedHours" class="btn-ghost" @click="clear('hours')">{{appliedHours}}h ×</button>
       <button v-if="chips.length || appliedHours" class="btn-ghost" @click="clear()">Clear all</button>
       <button v-if="unseen" @click="catchUp">{{unseen}} new {{ unseen === 1 ? 'event' : 'events' }} · Show latest</button>
@@ -236,7 +238,7 @@ onUnmounted(() => {
       :describe="r=>'View '+r.type+' record for '+r.recipient" @open="r=>{selected=r;tab='Overview'}">
       <template #occurred_at="{text}"><time class="mono" :title="text">{{stamp(text)}}</time></template>
       <template #type="{text}"><span class="badge" :class="text==='Delivery' ? 'badge-ok' : text==='Bounce'||text==='Expiration' ? 'badge-bad':'badge-warn'">{{ text }}</span></template>
-      <template #response="{text}"><span class="response" :title="text">{{ text }}</span></template>
+      <template #response="{text,row}"><span class="response" :title="text">{{ text }}</span><span v-if="causeLabel(row.cause)" class="cause">{{ causeLabel(row.cause) }}</span></template>
     </DataTable>
 
     <Pager
@@ -267,6 +269,7 @@ onUnmounted(() => {
         <dt>Routing rule</dt><dd>{{ ruleName(selected.routing_rule) }}</dd>
         <dt>Egress source</dt><dd>{{ selected.egress_source ?? '—' }}</dd>
         <dt>Response</dt><dd>{{ selected.response ?? '—' }}</dd>
+        <dt>Cause</dt><dd>{{ causeLabel(selected.cause) || '—' }}</dd>
         <dt>Diagnostic</dt><dd>{{ selected.diagnostic ?? '—' }}</dd>
         <dt>Next attempt</dt><dd>{{ selected.next_attempt ?? '—' }}</dd>
       </dl>
@@ -300,6 +303,7 @@ onUnmounted(() => {
 .chips button {overflow-wrap:anywhere;max-width:100%}
 .btn-live {background:var(--color-success)!important;color:var(--color-canvas)!important}
 .response {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.cause {display:block;color:var(--color-text-muted,#64748b);font-size:0.8125rem}
 .drawer {width:34rem;overflow-wrap:anywhere}
 .close {float:right}
 pre {white-space:pre-wrap}

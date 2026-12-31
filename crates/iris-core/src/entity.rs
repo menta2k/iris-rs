@@ -209,6 +209,8 @@ pub struct MailRecord {
     pub occurred_at: chrono::DateTime<chrono::Utc>,
     /// Message size in bytes as reported by KumoMTA, or `None`.
     pub size_bytes: Option<i64>,
+    /// Name of the cause of a failure (spec 037). `None`: no failure, or not judged.
+    pub cause: Option<String>,
 }
 
 /// A recorded worker failure (`worker_error_logs`).
@@ -381,6 +383,9 @@ pub struct GlobalSettings {
     pub cluster_throttles: bool,
     /// Mail without a Message-ID gets one (spec 036).
     pub add_message_id: bool,
+    /// Seconds for which a message is retried (spec 037). `None`: as long as KumoMTA
+    /// does by itself.
+    pub max_retry_secs: Option<u32>,
 }
 
 impl Default for GlobalSettings {
@@ -395,6 +400,7 @@ impl Default for GlobalSettings {
             record_message_events: false,
             cluster_throttles: false,
             add_message_id: false,
+            max_retry_secs: None,
         }
     }
 }

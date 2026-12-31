@@ -18,6 +18,8 @@ export interface MailRecord {
   routing_rule?: string | null
   diagnostic: string | null
   response: string | null
+  /** Why it failed, such as `mailbox_full`; null for a delivery or when not recognised. */
+  cause?: string | null
   next_attempt: string | null
   occurred_at: string
 }
@@ -36,6 +38,8 @@ export interface MailFilter {
   domain?: string
   recipient?: string
   classification?: string
+  /** Such as `mailbox_full`. */
+  cause?: string
   rule?: string
   /** `true`: only mail that no routing rule matched. */
   no_rule?: string

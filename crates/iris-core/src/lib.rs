@@ -8,6 +8,8 @@ pub mod analytics;
 pub mod api_key;
 pub mod bounce_fault;
 pub mod bounce_rule;
+pub mod cause;
+pub mod cause_policy;
 pub mod certificate;
 pub mod config_history;
 pub mod database_state;

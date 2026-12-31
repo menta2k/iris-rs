@@ -28,7 +28,7 @@ log_hooks:new {
 {%- if not global.record_message_events %}
     local r = msg:get_meta 'log_record'
     local t = r and r.type or ''
-    if t == 'Reception' or t == 'TransientFailure' then
+    if t == 'Reception'{% if not causes.count_attempts %} or t == 'TransientFailure'{% endif %} then
       return true -- drop (filtered out)
     end
 {%- endif %}
@@ -60,7 +60,7 @@ log_hooks:new {
 {%- if not global.record_message_events %}
     local r = msg:get_meta 'log_record'
     local t = r and r.type or ''
-    if t == 'Reception' or t == 'TransientFailure' then
+    if t == 'Reception'{% if not causes.count_attempts %} or t == 'TransientFailure'{% endif %} then
       return true -- drop (filtered out)
     end
 {%- endif %}
@@ -296,6 +296,47 @@ local iris_is_suppressed = kumo.memoize(iris_supp_lookup, {
   ttl = '60 seconds',
   capacity = 100000,
   allow_stale_reads = true,
+})
+{%- if causes.end_waiting %}
+
+-- Spec 037: mail that waits for a recipient who was suppressed meanwhile is not tried
+-- again: it ends as a bounce at its next failed attempt. Only mail that was submitted
+-- for sending; never Iris's own records, and not mail of inbound routes. Attempts are far
+-- apart, so this lookup never gives the answer of the attempt before.
+local iris_suppressed_now = kumo.memoize(iris_supp_lookup, {
+  name = 'iris_suppression_now',
+  ttl = '60 seconds',
+  capacity = 100000,
+})
+kumo.on('requeue_message', function(msg)
+  if not msg:get_meta('iris_received') or msg:get_meta('iris_route_kind') ~= nil then return end
+  local r = msg:recipient()
+  if iris_suppressed_now(r.email) or iris_suppressed_now('@' .. string.lower(r.domain)) then
+    kumo.reject(550, '5.1.1 iris: recipient is suppressed')
+  end
+end)
+{%- endif %}
+{%- endif %}
+{%- if causes.refuse_missing_domains %}
+
+-- Spec 037: is there such a domain? Our own name lookup answers, once per domain in five
+-- minutes. Only its plain "no such domain" (or a domain that says it accepts no mail)
+-- refuses mail: any other failure, such as a name service that does not answer, lets it in.
+local function iris_domain_lookup(domain)
+  local ok, res = pcall(kumo.dns.lookup_mx, domain)
+  if ok then
+    if type(res) == 'table' and type(res.hosts) == 'table' and #res.hosts == 1 and res.hosts[1] == '.' then
+      return 'nomail'
+    end
+    return 'ok'
+  end
+  if string.find(tostring(res), 'NXDOMAIN', 1, true) then return 'missing' end
+  return 'unknown'
+end
+local iris_domain_state = kumo.memoize(iris_domain_lookup, {
+  name = 'iris_domain_state',
+  ttl = '5 minutes',
+  capacity = 100000,
 })
 {%- endif %}
 {%- if global.verp.enabled and global.suppression_redis_url %}
@@ -559,7 +600,19 @@ kumo.on('smtp_server_message_received', function(msg)
 {%- if global.suppression_redis_url %}
 
   -- Reject suppressed recipients (outbound/relay only; inbound-routed mail is exempt).
-  if msg:get_meta('iris_route_kind') == nil and iris_is_suppressed(msg:recipient().email) then kumo.reject(550, '5.7.1 recipient is suppressed') end
+  if msg:get_meta('iris_route_kind') == nil and {% if causes.count_attempts %}(iris_is_suppressed(msg:recipient().email) or iris_is_suppressed('@' .. string.lower(msg:recipient().domain))){% else %}iris_is_suppressed(msg:recipient().email){% endif %} then kumo.reject(550, '5.7.1 recipient is suppressed') end
+{% endif %}
+{%- if causes.refuse_missing_domains %}
+
+  -- Spec 037: no mail for a domain that does not exist (outbound/relay only).
+  if msg:get_meta('iris_route_kind') == nil then
+    local d = string.lower(msg:recipient().domain)
+    local state = iris_domain_state(d)
+    -- The record of a refusal has no recipient, so the answer names it for Mail Logs.
+    local who = ': <' .. msg:recipient().email .. '>'
+    if state == 'missing' then kumo.reject(550, '5.1.2 iris: domain ' .. d .. ' does not exist' .. who) end
+    if state == 'nomail' then kumo.reject(556, '5.1.10 iris: domain ' .. d .. ' accepts no mail' .. who) end
+  end
 {% endif %}
 {%- if global.verp.enabled and global.suppression_redis_url %}
   -- Rewrite the envelope return-path to a verifiable per-message VERP address so
@@ -664,6 +717,10 @@ kumo.on('get_queue_config', function(domain, tenant, campaign, routing_domain)
 {%- endfor %}
   return kumo.make_queue_config {
     egress_pool = (tenant ~= nil and tenant ~= '' and tenant or {% if global.default_route %}{{ global.default_route | lua_str }}{% else %}nil{% endif %}),
+{% if global.max_retry_secs %}
+    -- Spec 037: a message that is still put off after this time expires.
+    max_age = '{{ global.max_retry_secs }}s',
+{% endif %}
   }
 end)
 

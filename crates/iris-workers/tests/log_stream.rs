@@ -56,6 +56,18 @@ impl IngestRepository for FakeRepo {
         }
         Ok(new)
     }
+    async fn ingest_attempt(
+        &self,
+        rec: NewMailRecord,
+        key: &str,
+        _: IngestEffect,
+    ) -> DomainResult<IngestOutcome> {
+        let inserted = self.ingest_event(rec, key).await?;
+        Ok(IngestOutcome {
+            inserted,
+            suppressed: false,
+        })
+    }
     async fn ingest_dsn(&self, _: NewDsn, _: IngestEffect) -> DomainResult<IngestOutcome> {
         Err(DomainError::internal("not used"))
     }
@@ -235,6 +247,7 @@ async fn an_own_rule_decides_first() {
             min_attempts: 1,
             suppress_ttl: Some(3_600),
             enabled: true,
+            cause: None,
         },
     };
     let rules = Rules(vec![

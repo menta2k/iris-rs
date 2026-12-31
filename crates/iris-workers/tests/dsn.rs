@@ -30,6 +30,14 @@ impl IngestRepository for FakeRepo {
     async fn ingest_event(&self, _: NewMailRecord, _: &str) -> DomainResult<bool> {
         Err(DomainError::internal("not used"))
     }
+    async fn ingest_attempt(
+        &self,
+        _: NewMailRecord,
+        _: &str,
+        _: IngestEffect,
+    ) -> DomainResult<IngestOutcome> {
+        Err(DomainError::internal("not used"))
+    }
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome> {
         let suppressed = matches!(effect, IngestEffect::Suppress(_));
         self.stored.lock().unwrap().push((dsn, effect));

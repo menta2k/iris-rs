@@ -78,6 +78,8 @@ mod settings;
 mod shared_limits;
 #[path = "contract/simulator.rs"]
 mod simulator;
+#[path = "contract/suppression_causes.rs"]
+mod suppression_causes;
 #[path = "contract/suppressions.rs"]
 mod suppressions;
 #[path = "contract/users.rs"]

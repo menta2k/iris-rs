@@ -10,6 +10,7 @@ use iris_redis::SuppressionCache;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
+use super::cause_effect::count_failure;
 use super::mail::insert_mail;
 use super::map_sqlx;
 use super::messages::insert_event;
@@ -36,6 +37,11 @@ impl PgIngestRepository {
         occurred_at: DateTime<Utc>,
         effect: IngestEffect,
     ) -> DomainResult<IngestOutcome> {
+        // A policy on watch leaves the judgement of before in force.
+        let (count, effect) = match effect {
+            IngestEffect::Cause { count, legacy } => (Some(count), *legacy),
+            other => (None, other),
+        };
         let entry = match effect {
             _ if !inserted => None,
             IngestEffect::Suppress(new) => Some(store(&mut tx, &new).await?),
@@ -61,15 +67,22 @@ impl PgIngestRepository {
                     None
                 }
             }
-            IngestEffect::None | IngestEffect::Delivered { .. } => None,
+            // Unwrapped above; a policy has no second one inside.
+            IngestEffect::None | IngestEffect::Delivered { .. } | IngestEffect::Cause { .. } => {
+                None
+            }
+        };
+        let by_cause = match &count {
+            Some(count) if inserted => count_failure(&mut tx, count, occurred_at).await?,
+            _ => None,
         };
         tx.commit().await.map_err(map_sqlx)?;
-        if let Some(entry) = &entry {
+        for entry in entry.iter().chain(&by_cause) {
             sync_now(&self.pool, self.cache.as_ref(), &entry.address).await;
         }
         Ok(IngestOutcome {
             inserted,
-            suppressed: entry.is_some(),
+            suppressed: entry.is_some() || by_cause.is_some(),
         })
     }
 }
@@ -189,6 +202,24 @@ impl IngestRepository for PgIngestRepository {
 
     async fn ingest_event(&self, record: NewMailRecord, key: &str) -> DomainResult<bool> {
         insert_event(&self.pool, &record, key).await
+    }
+
+    async fn ingest_attempt(
+        &self,
+        record: NewMailRecord,
+        key: &str,
+        effect: IngestEffect,
+    ) -> DomainResult<IngestOutcome> {
+        if matches!(effect, IngestEffect::None) {
+            let inserted = insert_event(&self.pool, &record, key).await?;
+            return Ok(IngestOutcome {
+                inserted,
+                suppressed: false,
+            });
+        }
+        let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
+        let inserted = insert_event(&mut *tx, &record, key).await?;
+        self.finish(tx, inserted, record.occurred_at, effect).await
     }
 
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome> {

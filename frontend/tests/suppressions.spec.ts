@@ -122,7 +122,7 @@ describe('Bounce Rules', () => {
     await wrapper.find('.drawer form').trigger('submit')
     await flushPromises()
     expect(calls('POST').at(-1)).toEqual(['/bounce-rules', {
-      pattern: '5.2.2', note: '', action: 'suppress', min_attempts: 1, suppress_ttl: null, enabled: true,
+      pattern: '5.2.2', note: '', action: 'suppress', min_attempts: 1, suppress_ttl: null, cause: null, enabled: true,
     }])
     expect(wrapper.find('.drawer').exists()).toBe(false)
   })

@@ -18,6 +18,7 @@ use crate::return_address::ReturnAddressKeys;
 use crate::settings::{failure_effect, Failure, SettingsProvider};
 use crate::stream_loop::{consume, EntryHandler, Handled, StreamSource};
 use crate::{Worker, WorkerContext};
+use iris_core::cause_policy::Failed;
 
 /// Result of ingesting one DSN.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -181,16 +182,17 @@ impl DsnIngestor {
         let classification = classify_bounce(raw).to_string();
         let live = self.settings.live().await?;
         let effect = match &subject {
-            Subject::Proven(address) if dsn_is_final_failure(raw) => failure_effect(
-                &live,
-                Failure {
+            Subject::Proven(address) if dsn_is_final_failure(raw) => {
+                let failure = Failure {
                     address: address.clone(),
                     response: &dsn_failure_text(raw),
-                    expired: false,
+                    failed: Failed::Finally { expired: false },
                     hard_reason: format!("dsn:{classification}"),
                     source: "dsn",
-                },
-            ),
+                    own: false,
+                };
+                failure_effect(&live, failure).1
+            }
             _ => IngestEffect::None,
         };
         let recipient = match subject {

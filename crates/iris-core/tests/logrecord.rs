@@ -102,3 +102,46 @@ fn enhanced_status_code_is_kept_in_the_response() {
     let r = parse_record(&v).unwrap();
     assert_eq!(r.response.as_deref(), Some("550 user unknown"));
 }
+
+/// Spec 037: KumoMTA's record of a refusal has neither an id nor the recipient. For mail
+/// that Iris refused because its domain does not exist, both are taken from what there is,
+/// so that every such refusal is listed and can be found.
+#[test]
+fn a_refusal_for_a_missing_domain_gets_an_id_and_its_recipient() {
+    let refusal = |text: &str, at: &str| {
+        json!({
+            "type": "Rejection", "id": "", "sender": "", "recipient": "", "queue": "",
+            "response": { "code": 550, "enhanced_code": { "class": 5, "subject": 1, "detail": 2 },
+                          "content": text, "command": "DATA" },
+            "event_time": at, "timestamp": 1_798_646_382,
+            "session_id": "76b473e9-ce83-4f13-80b9-dcc57bef6f8a",
+        })
+    };
+    let text = "iris: domain gone.test does not exist: <Joe@Gone.test>";
+    let first = parse_record(&refusal(text, "2026-12-30T15:59:42.753466599Z")).unwrap();
+    assert_eq!(first.recipient.as_deref(), Some("Joe@Gone.test"));
+    assert_eq!(first.domain.as_deref(), Some("gone.test"));
+    assert!(
+        first.kumo_id.starts_with("refused-76b473e9"),
+        "{}",
+        first.kumo_id
+    );
+    // Two recipients of one connection are two refusals.
+    let second = parse_record(&refusal(text, "2026-12-30T15:59:42.753999999Z")).unwrap();
+    assert_ne!(first.kumo_id, second.kumo_id);
+    // The same record delivered twice is one.
+    let again = parse_record(&refusal(text, "2026-12-30T15:59:42.753466599Z")).unwrap();
+    assert_eq!(first.kumo_id, again.kumo_id);
+
+    // Other refusals stay as they were.
+    let other = parse_record(&refusal("recipient is suppressed", "2026-12-30T15:59:42Z")).unwrap();
+    assert_eq!(
+        (other.kumo_id.as_str(), other.recipient.as_deref()),
+        ("", Some(""))
+    );
+    // What is in the angle brackets is taken only if it is an address of that domain.
+    let odd = "iris: domain gone.test does not exist: <joe@else.test>";
+    let odd = parse_record(&refusal(odd, "2026-12-30T15:59:42Z")).unwrap();
+    assert_eq!(odd.recipient.as_deref(), Some(""));
+    assert_eq!(odd.domain.as_deref(), Some("gone.test"));
+}

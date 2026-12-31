@@ -22,6 +22,7 @@ const saved = {
   record_message_events: false,
   cluster_throttles: false,
   add_message_id: false,
+  max_retry_secs: null as number | null,
 }
 const applies = {
   bounce_domain: 'apply',
@@ -33,6 +34,7 @@ const applies = {
   record_message_events: 'apply',
   cluster_throttles: 'apply',
   add_message_id: 'apply',
+  max_retry_secs: 'apply',
 }
 
 const domain = (from: string) => ({
@@ -91,6 +93,35 @@ describe('Global settings', () => {
 
     await wrapper.get('[data-setting="add_message_id"] input').setValue(true)
     expect(await save(wrapper)).toContain('Apply config to start adding a Message-ID')
+  })
+
+  it('sets for how long mail is retried, in hours or days, or leaves it to KumoMTA', async () => {
+    const wrapper = await open()
+    const field = wrapper.get('[data-setting="max_retry_secs"]')
+    expect((field.get('input').element as HTMLInputElement).value).toBe('')
+    expect(field.text()).toContain('7 days')
+
+    await field.get('input').setValue(2)
+    expect(await save(wrapper)).toContain('Apply config to retry mail for 2 days')
+    expect(vi.mocked(apiFetch).mock.calls.at(-2)![1]).toMatchObject({ body: { max_retry_secs: 172800 } })
+
+    await field.get('select').setValue(3600)
+    await field.get('input').setValue(12)
+    expect(await save(wrapper)).toContain('Apply config to retry mail for 12 hours')
+
+    await field.get('input').setValue('')
+    expect(await save(wrapper)).toContain('Apply config to retry mail as long as KumoMTA does by itself')
+    const sent = vi.mocked(apiFetch).mock.calls.filter((c) => (c[1] as { method?: string } | undefined)?.method === 'PUT').at(-1)![1]
+    expect(sent).toMatchObject({ body: { max_retry_secs: null } })
+  })
+
+  it('shows a stored retry time in its largest whole unit', async () => {
+    saved.max_retry_secs = 129600
+    const wrapper = await open()
+    const field = wrapper.get('[data-setting="max_retry_secs"]')
+    expect((field.get('input').element as HTMLInputElement).value).toBe('36')
+    expect((field.get('select').element as HTMLSelectElement).value).toBe('3600')
+    saved.max_retry_secs = null
   })
 
   it('lists the DNS records after signed return addresses are turned on', async () => {

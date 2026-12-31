@@ -11,7 +11,7 @@ use super::map_sqlx;
 
 const RESULTS: &str = "SELECT id, kumo_id, type, recipient, sender, from_header, domain, mailclass,
             classification, egress_source, routing_rule, diagnostic, response, next_attempt,
-            occurred_at, size_bytes
+            occurred_at, size_bytes, cause
      FROM mail_records";
 const RESULT_FIELDS: [&str; 7] = [
     "recipient",
@@ -28,7 +28,7 @@ const EVENTS: &str =
     "SELECT md5(event_key || ' ' || extract(epoch FROM occurred_at)::text)::uuid AS id,
             kumo_id, type, recipient, sender, NULL AS from_header, domain, NULL AS mailclass,
             NULL AS classification, egress_source, routing_rule, NULL AS diagnostic, response,
-            NULL::timestamptz AS next_attempt, occurred_at, size_bytes
+            NULL::timestamptz AS next_attempt, occurred_at, size_bytes, cause
      FROM mail_events";
 const EVENT_FIELDS: [&str; 6] = [
     "recipient",
@@ -79,6 +79,7 @@ fn push_matches(
         ("domain", &filter.domain),
         ("recipient", &filter.recipient),
         ("routing_rule", &filter.routing_rule),
+        ("cause", &filter.cause),
     ] {
         if let Some(value) = value {
             sql.push(" AND ")

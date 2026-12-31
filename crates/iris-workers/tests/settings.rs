@@ -35,6 +35,15 @@ impl IngestRepository for Effects {
         self.0.lock().unwrap().push(IngestEffect::None);
         Ok(true)
     }
+    async fn ingest_attempt(
+        &self,
+        _: NewMailRecord,
+        _: &str,
+        e: IngestEffect,
+    ) -> DomainResult<IngestOutcome> {
+        self.0.lock().unwrap().push(e);
+        Ok(IngestOutcome::default())
+    }
     async fn ingest_dsn(&self, _: NewDsn, e: IngestEffect) -> DomainResult<IngestOutcome> {
         self.0.lock().unwrap().push(e);
         Ok(IngestOutcome::default())

@@ -59,6 +59,7 @@ async fn every_setting_says_when_it_applies() {
             "record_message_events",
             "cluster_throttles",
             "add_message_id",
+            "max_retry_secs",
         ]
         .contains(&name.as_str())
         {
@@ -136,4 +137,49 @@ async fn recording_message_events_changes_the_pending_configuration() {
     let off = body("add_message_id", json!(false));
     h.request("PUT", URI, Some(&t), Some(off)).await;
     assert_eq!(revision().await, before);
+}
+
+/// Spec 037: how long mail is retried. Empty: as long as KumoMTA does by itself.
+#[tokio::test]
+async fn the_retry_time_is_limited_and_changes_the_pending_configuration() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let preview = || async {
+        let (_, r) = h
+            .request("GET", "/api/v1/kumo-config/preview", Some(&t), None)
+            .await;
+        r.to_string()
+    };
+    let (_, r) = h.request("GET", URI, Some(&t), None).await;
+    assert_eq!(r["data"]["max_retry_secs"], Value::Null);
+    assert!(!preview().await.contains("max_age"));
+
+    for (value, want) in [
+        (json!(599), 400),
+        (json!(2_592_001), 400),
+        (json!(-5), 400),
+        (json!(600), 200),
+        (json!(2_592_000), 200),
+        (json!(172_800), 200),
+    ] {
+        let b = body("max_retry_secs", value.clone());
+        let (status, r) = h.request("PUT", URI, Some(&t), Some(b)).await;
+        assert!(
+            status.as_u16() == want || (want == 400 && status.as_u16() == 422),
+            "{value}: {status} {r}"
+        );
+    }
+    assert!(preview().await.contains("max_age = '172800s'"));
+
+    // An older client does not send it, which keeps the value; null clears it.
+    let older = body("soft_bounce_threshold", json!(7));
+    let (_, r) = h.request("PUT", URI, Some(&t), Some(older)).await;
+    assert_eq!(r["data"]["max_retry_secs"], 172_800);
+    let cleared = body("max_retry_secs", Value::Null);
+    let (status, r) = h.request("PUT", URI, Some(&t), Some(cleared)).await;
+    assert_eq!(status, 200, "{r}");
+    assert_eq!(r["data"]["max_retry_secs"], Value::Null);
+    assert!(!preview().await.contains("max_age"));
 }

@@ -71,6 +71,9 @@ struct Cluster {
     job: DeploymentJob,
 }
 
+/// The policies of causes are on in a new installation, which needs the newest format.
+const FORMAT: u32 = iris_core::snapshot::CURRENT_POLICY_FORMAT;
+
 fn reconciler(h: &Harness, mta: Arc<Mta>, node: &str) -> ConfigReconciler {
     let pool = h.db.pool().clone();
     ConfigReconciler::new(
@@ -78,7 +81,7 @@ fn reconciler(h: &Harness, mta: Arc<Mta>, node: &str) -> ConfigReconciler {
         Arc::new(PgNodeRegistryRepository::new(pool.clone())),
         mta,
         node,
-        1,
+        FORMAT as i32,
     )
     .with_deployments(Arc::new(PgDeploymentRepository::new(pool)))
 }
@@ -90,7 +93,7 @@ impl Cluster {
         let token = h.owner_token().await;
         let queues = PgQueueRepository::new(h.db.pool().clone());
         for node in NODES {
-            let body = json!({ "node_id": node, "policy_format_supported": 1 });
+            let body = json!({ "node_id": node, "policy_format_supported": FORMAT });
             let uri = "/api/v1/cluster/nodes/register";
             let (status, r) = h.request("POST", uri, Some(&token), Some(body)).await;
             assert_eq!(status, 200, "{r}");
@@ -521,7 +524,7 @@ async fn load_balancers_can_ask_without_a_login() {
         return;
     };
     let token = h.owner_token().await;
-    let body = json!({ "node_id": "iris-test", "policy_format_supported": 1 });
+    let body = json!({ "node_id": "iris-test", "policy_format_supported": FORMAT });
     h.request(
         "POST",
         "/api/v1/cluster/nodes/register",

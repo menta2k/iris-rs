@@ -19,6 +19,8 @@ interface GlobalSettings {
   record_message_events: boolean
   cluster_throttles: boolean
   add_message_id: boolean
+  /** Seconds for which mail is retried; null: as long as KumoMTA does by itself. */
+  max_retry_secs: number | null
 }
 /** When a saved setting is followed: by itself, or only after Apply config. */
 type Applies = 'live' | 'apply'
@@ -40,12 +42,32 @@ const settings = reactive<GlobalSettings>({
   record_message_events: false,
   cluster_throttles: false,
   add_message_id: false,
+  max_retry_secs: null,
 })
 const unit = ref(1)
 const duration = computed({
   get:()=>settings.suppression_ttl_secs / unit.value,
   set:(value:number)=>{settings.suppression_ttl_secs=Math.round(value*unit.value)},
 })
+const retryUnit = ref(86400)
+/** The retry time in its unit; empty: KumoMTA's own time. */
+const retry = computed<number | ''>({
+  get: () => (settings.max_retry_secs === null ? '' : settings.max_retry_secs / retryUnit.value),
+  set: (value) => {
+    settings.max_retry_secs = value === '' || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * retryUnit.value)
+  },
+})
+/** Keeps the number that is shown when the unit changes. */
+function setRetryUnit(event: Event): void {
+  const shown = retry.value
+  retryUnit.value = Number((event.target as HTMLSelectElement).value)
+  retry.value = shown
+}
+function retryText(secs: number | null): string {
+  if (secs === null) return 'as long as KumoMTA does by itself'
+  const [n, name] = secs % 86400 === 0 ? [secs / 86400, 'day'] : secs % 3600 === 0 ? [secs / 3600, 'hour'] : [secs / 60, 'minute']
+  return `for ${n} ${name}${n === 1 ? '' : 's'}`
+}
 const ready = ref(false)
 const initial = ref('')
 const monitorDirty = ref(false)
@@ -54,7 +76,7 @@ useUnsavedChanges(() => dirty.value || monitorDirty.value)
 const saving = ref(false)
 const applies = ref<Partial<Record<keyof GlobalSettings, Applies>>>({})
 /** The settings as stored that need Apply config, to tell whether saving changed them. */
-const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false, add_message_id: false })
+const saved = ref({ bounce_domain: '', signed_return_addresses: false, record_message_events: false, cluster_throttles: false, add_message_id: false, max_retry_secs: null as number | null })
 const sharing = ref<SettingsReply['shared_limits'] | null>(null)
 const records = ref<InstanceType<typeof ReturnAddressRecords> | null>(null)
 const diagnoseSender = ref('')
@@ -84,12 +106,14 @@ onMounted(async () => {
 function assignSettings(reply: SettingsReply): void {
   Object.assign(settings, reply.data)
   unit.value = [86400,3600,60,1].find(n=>settings.suppression_ttl_secs%n===0) ?? 1
+  const retrySecs = settings.max_retry_secs
+  if (retrySecs !== null) retryUnit.value = [86400, 3600, 60].find((n) => retrySecs % n === 0) ?? 60
   initial.value = JSON.stringify(settings)
   ready.value = true
   applies.value = reply.applies
   sharing.value = reply.shared_limits
-  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id } = reply.data
-  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id }
+  const { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id, max_retry_secs } = reply.data
+  saved.value = { bounce_domain, signed_return_addresses, record_message_events, cluster_throttles, add_message_id, max_retry_secs: max_retry_secs ?? null }
 }
 function appliesText(name: keyof GlobalSettings): string {
   const when = applies.value[name]
@@ -119,6 +143,9 @@ async function saveSettings(): Promise<void> {
     }
     if (saved.value.cluster_throttles !== before.cluster_throttles && sharing.value?.clustered && !sharing.value.from_file) {
       return `Global settings saved. Use Apply config to ${saved.value.cluster_throttles ? 'share sending limits between all nodes' : 'let each node count its own sending limits'}. KumoMTA restarts once, one node at a time.`
+    }
+    if (saved.value.max_retry_secs !== before.max_retry_secs) {
+      return `Global settings saved. Use Apply config to retry mail ${retryText(saved.value.max_retry_secs)}.`
     }
     if (saved.value.add_message_id !== before.add_message_id) {
       return `Global settings saved. Use Apply config to ${saved.value.add_message_id ? 'start' : 'stop'} adding a Message-ID.`
@@ -179,7 +206,9 @@ function diagnose(): Promise<void> {
             <option :value="3600">Hours</option><option :value="86400">Days</option>
           </select>
           <p class="hint">
-            For new automatic suppressions; 0 never expires. {{ appliesText('suppression_ttl_secs') }}
+            For new automatic suppressions; 0 never expires. Not for causes whose policy on
+            <router-link to="/operations/suppression-causes">Suppression Causes</router-link> is on:
+            those have their own durations. {{ appliesText('suppression_ttl_secs') }}
           </p>
         </div>
         <div data-setting="soft_bounce_threshold">
@@ -195,7 +224,10 @@ function diagnose(): Promise<void> {
         <div data-setting="auto_suppress_hard_bounces">
           <label class="check"><input v-model="settings.auto_suppress_hard_bounces" type="checkbox" /> Auto-suppress hard bounces</label>
           <p class="hint">
-            When the recipient does not exist or is disabled. {{ appliesText('auto_suppress_hard_bounces') }}
+            For final refusals that blame the recipient and whose cause Iris does not recognise, or
+            whose policy on <router-link to="/operations/suppression-causes">Suppression Causes</router-link>
+            is off or on watch. A policy that is on decides by itself.
+            {{ appliesText('auto_suppress_hard_bounces') }}
           </p>
         </div>
         <div data-setting="fbl_require_verification">
@@ -219,6 +251,24 @@ function diagnose(): Promise<void> {
             Some programs, such as monitoring systems, send mail without this header, and spam filters
             count that against it. Mail that has one is not changed. In a cluster, first update all nodes.
             {{ appliesText('add_message_id') }}
+          </p>
+        </div>
+        <div data-setting="max_retry_secs">
+          <label>
+            Retry mail for
+            <input v-model="retry" type="number" min="1" step="any" placeholder="KumoMTA's own" />
+          </label>
+          <select :value="retryUnit" aria-label="Retry time unit" @change="setRetryUnit">
+            <option :value="60">Minutes</option><option :value="3600">Hours</option><option :value="86400">Days</option>
+          </select>
+          <p class="hint">
+            How long a message that the receiver puts off is tried again before it is given up and
+            logged as expired. From 10 minutes to 30 days; empty leaves it to KumoMTA, which gives up
+            after 7 days. Counts from when the message arrived, also for mail that already waits.
+            KumoMTA tries again after 20 minutes, then 40, then 80 and so on, and gives a message up
+            as soon as its next attempt would come too late: under 20 minutes means no second attempt.
+            In a cluster, first update all nodes.
+            {{ appliesText('max_retry_secs') }}
           </p>
         </div>
         <div data-setting="cluster_throttles">

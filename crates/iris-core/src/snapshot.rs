@@ -13,7 +13,10 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 /// The newest policy/template format version this binary renders. A node running an older
 /// binary refuses to render a snapshot it cannot (spec FR-026, research D3). A snapshot is
 /// stamped with the format it needs, see [`ConfigSnapshot::needed_format`].
-pub const CURRENT_POLICY_FORMAT: u32 = 4;
+pub const CURRENT_POLICY_FORMAT: u32 = 5;
+
+/// Policies of causes, and how long mail is retried (spec 037).
+const CAUSES_POLICY_FORMAT: u32 = 5;
 
 /// Mail without a Message-ID gets one (spec 036).
 const ADD_MESSAGE_ID_POLICY_FORMAT: u32 = 4;
@@ -93,6 +96,37 @@ pub struct ResolvedGlobalSettings {
     /// JSON when empty, for the same reason.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_route: String,
+    /// Spec 037: what the policies of causes need from KumoMTA. Left out of the JSON when
+    /// nothing, for the same reason.
+    #[serde(default, skip_serializing_if = "CauseSwitches::is_none")]
+    pub causes: CauseSwitches,
+    /// Spec 037: seconds for which a message is retried. `None`: as long as KumoMTA does
+    /// by itself. Left out of the JSON then, for the same reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_retry_secs: Option<u32>,
+}
+
+/// What the policies of causes need from KumoMTA (spec 037).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CauseSwitches {
+    /// A policy is on or on watch: failed attempts reach Iris although message details
+    /// are not recorded, and a suppressed domain is refused like a suppressed address.
+    #[serde(default)]
+    pub count_attempts: bool,
+    /// A policy is on: mail that waits for a suppressed recipient ends at its next
+    /// failed attempt.
+    #[serde(default)]
+    pub end_waiting: bool,
+    /// Mail for a domain that our own lookup finds missing is refused when it arrives.
+    #[serde(default)]
+    pub refuse_missing_domains: bool,
+}
+
+impl CauseSwitches {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Rspamd scan-enrichment settings (spec 004 US5). `add_headers` controls whether
@@ -377,7 +411,9 @@ impl ConfigSnapshot {
     /// The format that a node must know to render this.
     #[must_use]
     pub fn needed_format(&self) -> u32 {
-        if self.global.add_message_id {
+        if !self.global.causes.is_none() || self.global.max_retry_secs.is_some() {
+            CAUSES_POLICY_FORMAT
+        } else if self.global.add_message_id {
             ADD_MESSAGE_ID_POLICY_FORMAT
         } else if !self.global.default_route.is_empty() {
             DEFAULT_ROUTE_POLICY_FORMAT

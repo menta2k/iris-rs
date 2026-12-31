@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { causeLabel } from '../services/suppressionCauses'
 import {
   entryTitle,
   getTimeline,
@@ -70,6 +71,7 @@ watch(() => props.messageId, load, { immediate: true })
             <template v-if="e.peer">{{ e.peer }}</template>
           </p>
           <p v-if="e.response" class="answer">{{ e.response }}</p>
+          <p v-if="causeLabel(e.cause)" class="cause">Cause: {{ causeLabel(e.cause) }}</p>
         </li>
       </ol>
       <p v-if="!timeline.details_recorded" class="soft">
@@ -138,5 +140,9 @@ time {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
+}
+.cause {
+  color: var(--color-text-muted, #64748b);
+  font-size: 0.8125rem;
 }
 </style>

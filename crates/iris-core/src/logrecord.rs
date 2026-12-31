@@ -6,6 +6,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::Value;
 
+use crate::cause::OWN_DOMAIN_REFUSAL;
 use crate::error::{DomainError, DomainResult};
 use crate::provider::Provider;
 use crate::repo::NewMailRecord;
@@ -72,6 +73,38 @@ fn parse_timestamp(v: &Value) -> Option<DateTime<Utc>> {
     }
 }
 
+/// What Iris knows about mail it refused because the domain does not exist (spec 037).
+struct OwnRefusal {
+    id: String,
+    domain: String,
+    recipient: Option<String>,
+}
+
+/// KumoMTA's record of a refusal has no id and no recipient. For our own refusal of a
+/// domain, an id is made from the connection and the moment, so that each one is kept,
+/// and the recipient is read from the answer, which ends with it in angle brackets.
+fn own_refusal(v: &Value, kind: &str, id: &str, response: Option<&str>) -> Option<OwnRefusal> {
+    if kind != "Rejection" || !id.is_empty() {
+        return None;
+    }
+    let text = response?;
+    let rest = &text[text.find(OWN_DOMAIN_REFUSAL)? + OWN_DOMAIN_REFUSAL.len()..];
+    let domain = rest.split_whitespace().next()?.to_lowercase();
+    let session = str_field(v, "session_id").filter(|s| !s.is_empty())?;
+    let moment = str_field(v, "event_time").or_else(|| v.get("timestamp").map(Value::to_string))?;
+    let suffix = format!("@{domain}");
+    let recipient = rest
+        .rsplit_once('<')
+        .and_then(|(_, tail)| tail.strip_suffix('>'))
+        .filter(|address| address.to_lowercase().ends_with(&suffix))
+        .map(str::to_string);
+    Some(OwnRefusal {
+        id: format!("refused-{session}-{moment}"),
+        domain,
+        recipient,
+    })
+}
+
 /// Parse one KumoMTA log record. Returns a validation error if it has no id.
 ///
 /// # Errors
@@ -100,10 +133,21 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
     let site = str_field(v, "site");
     let provider = Provider::of(server, site.as_deref(), domain.as_deref());
 
+    let response = response_text(v);
+    let refused = own_refusal(v, &kind, &kumo_id, response.as_deref());
+    let (kumo_id, recipient, domain) = match refused {
+        Some(r) => (
+            r.id,
+            r.recipient.or_else(|| str_field(v, "recipient")),
+            Some(r.domain),
+        ),
+        None => (kumo_id, str_field(v, "recipient"), domain),
+    };
+
     Ok(NewMailRecord {
         kumo_id,
         kind,
-        recipient: str_field(v, "recipient"),
+        recipient,
         // With signed return addresses the policy records the sender as it was.
         sender: v
             .get("meta")
@@ -121,7 +165,7 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
             .or_else(|| str_field(v, "classification")),
         egress_source: str_field(v, "egress_source"),
         diagnostic: str_field(v, "diagnostic").or_else(|| str_field(v, "diag")),
-        response: response_text(v),
+        response,
         next_attempt: v
             .get("next_attempt")
             .and_then(|_| parse_at(v, "next_attempt")),
@@ -144,6 +188,8 @@ pub fn parse_record(v: &Value) -> DomainResult<NewMailRecord> {
         node: str_field(v, "nodeid"),
         // The policy notes it, also if no rule matched.
         routing_rule: v.get("meta").and_then(|m| str_field(m, "iris_rule")),
+        // Judged when it is stored.
+        cause: None,
     })
 }
 
