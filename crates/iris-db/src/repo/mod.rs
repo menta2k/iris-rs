@@ -29,6 +29,7 @@ mod messages;
 mod monitoring;
 mod node_services;
 mod notifications;
+mod onboarding;
 mod operations;
 mod outbound;
 mod policy_tests;
@@ -73,6 +74,7 @@ pub use messages::PgMessageRepository;
 pub use monitoring::PgMonitoringRepository;
 pub use node_services::PgNodeServicesRepository;
 pub use notifications::PgNotificationRepository;
+pub use onboarding::PgOnboardingRepository;
 pub use operations::{
     PgClassificationRepository, PgEventProcessorRepository, PgGlobalSettingsRepository,
     PgMonitorRepository,

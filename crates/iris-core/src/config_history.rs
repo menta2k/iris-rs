@@ -65,6 +65,10 @@ pub struct ConfigCatalog {
     pub causes: crate::snapshot::CauseSwitches,
     /// Seconds for which mail is retried; `None`: KumoMTA's own time (spec 037).
     pub max_retry_secs: Option<u32>,
+    /// Test routes of domains that are being set up (spec 038). Not part of a stored
+    /// version: they belong to the setup, not to the configuration.
+    #[serde(skip)]
+    pub onboarding_tests: Vec<crate::snapshot::OnboardingRoute>,
     /// The name of a VMTA or group, or empty.
     pub default_route: String,
     /// Of enabled VMTAs.

@@ -209,6 +209,7 @@ pub fn rule(priority: i32, pool: &str) -> RoutingRule {
         match_conditions: serde_json::json!({}),
         match_recipient: Some("example.com".into()),
         match_sender_ip: None,
+        match_sender_domain: None,
         mailclass: "bulk".into(),
         egress_pool: pool.into(),
         enabled: true,

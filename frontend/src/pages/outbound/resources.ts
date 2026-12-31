@@ -226,7 +226,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   routing: {
     title: 'Routing Rules',
     description:
-      'Send mail through a VMTA group or a single VMTA by what it matches: a recipient domain, a full recipient email address, the sender’s IP/CIDR, or a classifying header.',
+      'Send mail through a VMTA group or a single VMTA by what it matches: a recipient domain, a full recipient email address, the sender’s IP/CIDR, the domain of the From address, or a classifying header.',
     path: '/routing-rules',
     columns: ['name', 'priority', 'match_type', 'egress_pool', 'enabled'],
     fields: [
@@ -247,6 +247,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
           { label: 'Recipient domain', value: 'recipient_domain' },
           { label: 'Recipient email address', value: 'recipient_email' },
           { label: 'Sender IP / CIDR', value: 'sender_ip' },
+          { label: 'From domain (of the message)', value: 'sender_domain' },
           { label: 'Header (mail class)', value: 'mailclass' },
         ],
       },
@@ -263,6 +264,13 @@ export const RESOURCES: Record<string, ResourceSpec> = {
         type: 'text',
         placeholder: '203.0.113.7',
         showWhen: { field: 'match_type', equals: ['sender_ip'] },
+      },
+      {
+        key: 'match_sender_domain',
+        label: 'Domain of the From address',
+        type: 'text',
+        placeholder: 'news.example.com',
+        showWhen: { field: 'match_type', equals: ['sender_domain'] },
       },
       {
         key: 'match_header',

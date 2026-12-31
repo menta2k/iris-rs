@@ -22,7 +22,7 @@ pub struct RoutingBody {
     pub name: Option<String>,
     #[serde(default = "hundred")]
     pub priority: i32,
-    /// `recipient_domain` | `recipient_email` | `sender_ip` | `mailclass`.
+    /// `recipient_domain` | `recipient_email` | `sender_ip` | `mailclass` | `sender_domain`.
     /// Empty is inferred from whichever match field is populated.
     #[serde(default)]
     pub match_type: String,
@@ -34,6 +34,9 @@ pub struct RoutingBody {
     pub match_recipient: Option<String>,
     #[serde(default)]
     pub match_sender_ip: Option<String>,
+    /// The domain of the From address, for `sender_domain`.
+    #[serde(default)]
+    pub match_sender_domain: Option<String>,
     #[serde(default = "default_class")]
     pub mailclass: String,
     #[serde(default)]
@@ -98,6 +101,18 @@ impl RoutingBody {
                     ));
                 }
             }
+            "sender_domain" => {
+                let domain = self
+                    .match_sender_domain
+                    .as_deref()
+                    .unwrap_or_default()
+                    .trim();
+                if !iris_core::is_valid_domain(domain) {
+                    return Err(DomainError::validation(
+                        "match_sender_domain must be a domain name for a From-domain match",
+                    ));
+                }
+            }
             "mailclass" => {
                 // A mailclass rule matches on either a single header (legacy:
                 // match_header + match_conditions.equals) or an OR-list of
@@ -135,6 +150,7 @@ impl RoutingBody {
 
     fn into_new(self) -> NewRoutingRule {
         let match_type = self.resolved_match_type();
+        let from_domain = match_type == "sender_domain";
         NewRoutingRule {
             name: self.name.map(|n| n.trim().to_string()),
             priority: self.priority,
@@ -147,6 +163,10 @@ impl RoutingBody {
             },
             match_recipient: self.match_recipient,
             match_sender_ip: self.match_sender_ip,
+            match_sender_domain: self
+                .match_sender_domain
+                .filter(|_| from_domain)
+                .map(|d| d.trim().trim_end_matches('.').to_ascii_lowercase()),
             mailclass: self.mailclass,
             egress_pool: self.egress_pool.trim().into(),
             enabled: self.enabled,
@@ -177,7 +197,7 @@ async fn check_rule_name(
 }
 fn routing_json(r: &RoutingRule) -> Value {
     json!({ "id": r.id, "name": r.label(), "priority": r.priority, "match_type": r.match_type, "match_header": r.match_header, "match_conditions": r.match_conditions,
-        "match_recipient": r.match_recipient, "match_sender_ip": r.match_sender_ip, "mailclass": r.mailclass, "egress_pool": r.egress_pool, "enabled": r.enabled })
+        "match_recipient": r.match_recipient, "match_sender_ip": r.match_sender_ip, "match_sender_domain": r.match_sender_domain, "mailclass": r.mailclass, "egress_pool": r.egress_pool, "enabled": r.enabled })
 }
 pub async fn list_routing(State(s): State<AppState>, u: AuthUser) -> Result<Json<Value>, ApiError> {
     u.require(Permission::RoutingRead)?;

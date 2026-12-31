@@ -213,6 +213,7 @@ pub struct NewRoutingRule {
     pub match_conditions: Value,
     pub match_recipient: Option<String>,
     pub match_sender_ip: Option<String>,
+    pub match_sender_domain: Option<String>,
     pub mailclass: String,
     pub egress_pool: String,
     pub enabled: bool,

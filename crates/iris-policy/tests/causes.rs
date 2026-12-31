@@ -2,9 +2,7 @@
 //! reach Iris, waiting mail of a suppressed recipient ends, mail for a domain that does
 //! not exist is refused, and mail is retried only so long. Each only when wanted.
 
-use iris_core::snapshot::{
-    CauseSwitches, ConfigSnapshot, LogTransport, ResolvedGlobalSettings, CURRENT_POLICY_FORMAT,
-};
+use iris_core::snapshot::{CauseSwitches, ConfigSnapshot, LogTransport, ResolvedGlobalSettings};
 use iris_policy::render;
 
 const REDIS: &str = "redis://127.0.0.1:6379/0";
@@ -213,7 +211,6 @@ fn a_node_must_know_the_new_format() {
         ..Default::default()
     };
     assert_eq!(needs(retry), 5);
-    assert_eq!(CURRENT_POLICY_FORMAT, 5);
 }
 
 #[test]

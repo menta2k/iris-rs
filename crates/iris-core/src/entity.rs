@@ -127,13 +127,16 @@ pub struct RoutingRule {
     pub name: String,
     pub priority: i32,
     /// What the rule matches on: `recipient_domain` | `recipient_email` |
-    /// `sender_ip` | `mailclass`. Empty means "infer from the populated legacy
+    /// `sender_ip` | `mailclass` | `sender_domain`. Empty means "infer from the populated legacy
     /// column" (back-compat for rows created before match types existed).
     pub match_type: String,
     pub match_header: Option<String>,
     pub match_conditions: Value,
     pub match_recipient: Option<String>,
     pub match_sender_ip: Option<String>,
+    /// The domain of the From address, for `sender_domain` (spec 038).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_sender_domain: Option<String>,
     pub mailclass: String,
     pub egress_pool: String,
     pub enabled: bool,
@@ -152,7 +155,10 @@ impl RoutingRule {
         let filled = |v: &Option<String>| v.clone().filter(|v| !v.is_empty());
         let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
         let first = &self.match_conditions["any"][0];
-        let what = filled(&self.match_recipient)
+        let from = filled(&self.match_sender_domain).filter(|_| self.match_type == "sender_domain");
+        let what = from
+            .map(|domain| format!("from {domain}"))
+            .or_else(|| filled(&self.match_recipient))
             .filter(|_| !matches!(self.match_type.as_str(), "sender_ip" | "mailclass"))
             .or_else(|| filled(&self.match_sender_ip).filter(|_| self.match_type != "mailclass"))
             .unwrap_or_else(|| match filled(&self.match_header) {

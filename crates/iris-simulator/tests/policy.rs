@@ -108,6 +108,7 @@ fn every_kind_of_rule_matches() {
         match_type: kind.into(),
         match_recipient: recipient.map(Into::into),
         match_sender_ip: ip.map(Into::into),
+        match_sender_domain: None,
         match_header: None,
         ..snapshot().routing_rules[0].clone()
     };

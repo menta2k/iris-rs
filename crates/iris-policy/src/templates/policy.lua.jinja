@@ -542,6 +542,28 @@ kumo.on('smtp_server_message_received', function(msg)
   -- cannot be parsed goes on as it is.
   pcall(function() msg:check_fix_conformance('', 'MISSING_MESSAGE_ID_HEADER') end)
 {%- endif %}
+{%- if from_domain_routing %}
+  local function iris_from_domain(m)
+    local ok, fh = pcall(function() return m:from_header() end)
+    return ok and fh and string.lower(fh.domain or '') or ''
+  end
+{% endif %}
+{%- if onboarding_tests %}
+  -- Spec 038: the test message of a domain that is being set up carries a token that only
+  -- Iris knows, of which the policy has the SHA-256. The header never leaves.
+  local iris_setup = nil
+  do
+    local _token = msg:get_first_named_header_value('X-Iris-Onboarding')
+    if _token then
+      local _hash = kumo.digest.sha256(_token).hex
+      local _from = iris_from_domain(msg)
+{%- for t in onboarding_tests %}
+      if _hash == {{ t.token_hash | lua_str }} and _from == {{ t.domain | lower | lua_str }} then iris_setup = { domain = {{ t.domain | lower | lua_str }}, pool = {{ t.pool | lua_str }} } end
+{%- endfor %}
+      msg:remove_all_named_headers('X-Iris-Onboarding')
+    end
+  end
+{% endif %}
 {%- if allowed_from %}
   -- Spec 007 guardrail: an authenticated submission on a listener with an allowed
   -- From: list must use one of those domains (header From:, case-insensitive). The
@@ -549,7 +571,7 @@ kumo.on('smtp_server_message_received', function(msg)
   -- opted-in authenticated submission fails closed.
   do
     local _authn = msg:get_meta('authz_id') or msg:get_meta('authn_id')
-    if _authn then
+    if _authn{% if onboarding_tests %} and not iris_setup{% endif %} then
       local _via = msg:get_meta('received_via') or ''
       local _allowed = IRIS_ALLOWED_FROM[_via] or IRIS_ALLOWED_FROM['*' .. (string.match(_via, ':%d+$') or '')]
       if _allowed then
@@ -619,6 +641,10 @@ kumo.on('smtp_server_message_received', function(msg)
   -- async bounces come back here (outbound/relay only).
   if msg:get_meta('iris_route_kind') == nil then iris_verp_rewrite(msg) end
 {% endif %}
+{%- if onboarding_tests %}
+  -- The test message of a domain that is being set up goes through its group before its rule is on.
+  if iris_setup and msg:get_meta('tenant') == nil then msg:set_meta('iris_rule', 'Setup test of ' .. iris_setup.domain); msg:set_meta('tenant', iris_setup.pool) end ;
+{% endif %}
 {%- for r in routing_rules %}
 {%- if r.enabled and r.egress_pool %}
 {%- if r.match_type == 'mailclass' or (r.match_type == '' and r.match_header and r.match_conditions.equals) %}
@@ -633,6 +659,8 @@ kumo.on('smtp_server_message_received', function(msg)
   if msg:get_meta('tenant') == nil and string.lower(msg:recipient().user .. '@' .. msg:recipient().domain) == {{ r.match_recipient | lower | lua_str }} then msg:set_meta('iris_rule', {{ r.name | lua_str }}); msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
 {% elif r.match_type == 'recipient_domain' or (r.match_type == '' and r.match_recipient) %}
   if msg:get_meta('tenant') == nil and msg:recipient().domain == {{ r.match_recipient | lower | lua_str }} then msg:set_meta('iris_rule', {{ r.name | lua_str }}); msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
+{% elif r.match_type == 'sender_domain' %}
+  if msg:get_meta('tenant') == nil and iris_from_domain(msg) == {{ r.match_sender_domain | lower | lua_str }} then msg:set_meta('iris_rule', {{ r.name | lua_str }}); msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
 {% elif r.match_type == 'sender_ip' or (r.match_type == '' and r.match_sender_ip) %}
   if msg:get_meta('tenant') == nil and ((msg:get_meta('received_from') or ''):match('^[^:]+')) == {{ r.match_sender_ip | lua_str }} then msg:set_meta('iris_rule', {{ r.name | lua_str }}); msg:set_meta('tenant', {{ r.egress_pool | lua_str }}) end ;
 {% endif %}

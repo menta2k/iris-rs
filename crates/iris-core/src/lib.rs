@@ -30,6 +30,8 @@ pub mod model;
 pub mod node_services;
 pub mod notification;
 pub mod notify;
+pub mod onboarding;
+pub mod onboarding_steps;
 pub mod permission;
 pub mod probe;
 pub mod provider;

@@ -55,7 +55,9 @@ local kumo = {
   memoize = same,
   json_parse = host.json_parse,
   log_error = function(text) step('log', tostring(text)) end,
-  digest = strict({ hmac_sha256 = function() return ('0'):rep(64) end }, 'kumo.digest.'),
+  -- No hashing here: the simulator is given the hash of an onboarding token in place of
+  -- the token, so that a token never enters a simulation.
+  digest = strict({ hmac_sha256 = function() return ('0'):rep(64) end, sha256 = function(s) return { hex = s } end }, 'kumo.digest.'),
   dkim = strict({ rsa_sha256_signer = same }, 'kumo.dkim.'),
   cidr = strict({ make_map = function(map)
     return setmetatable({}, { __index = function(_, ip)
@@ -168,6 +170,8 @@ end
 
 -- What a line of the policy compared, in words.
 local REASONS = {
+  { "if iris_setup and", 'it is the test message of a domain that is being set up' },
+  { "iris_from_domain%(msg%) == '(.-)' then", 'the From address is of the domain %s' },
   { "get_first_named_header_value%('(.-)'%) == '(.-)' then", 'the header %s is "%s"' },
   { "recipient%(%)%.user.- == '(.-)' then", 'the recipient is %s' },
   { "recipient%(%)%.domain == '(.-)' then", 'the domain of the recipient is %s' },
@@ -240,6 +244,7 @@ local function make_message(meta)
       if value then return host.parse_from(value) end
     end,
     get_first_named_header_value = function(_, name) return header(name) end,
+    remove_all_named_headers = function() end,
     prepend_header = function(_, name, value)
       table.insert(added, 1, { name = name, value = tostring(value) })
     end,

@@ -49,6 +49,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/operations/worker-errors', redirect: '/operations/workers' },
   { path: '/operations/cluster', component: () => import('../pages/operations/ClusterHealth.vue') },
   // US4 deliverability (generic CRUD views + bespoke pages)
+  { path: '/domain-safety/onboarding', component: () => import('../pages/domain-safety/Onboardings.vue') },
+  { path: '/domain-safety/onboarding/:domain', component: () => import('../pages/domain-safety/Onboarding.vue') },
   { path: '/domain-safety/health', component: () => import('../pages/domain-safety/DomainHealth.vue') },
   { path: '/domain-safety/dkim', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'dkim' } },
   { path: '/domain-safety/suppressions', component: () => import('../pages/domain-safety/Suppressions.vue') },

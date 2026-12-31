@@ -20,6 +20,7 @@ fn header_rule(priority: i32, value: &str, pool: &str) -> RoutingRule {
         match_conditions: json!({ "equals": value }),
         match_recipient: None,
         match_sender_ip: None,
+        match_sender_domain: None,
         mailclass: value.into(),
         egress_pool: pool.into(),
         enabled: true,

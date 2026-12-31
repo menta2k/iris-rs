@@ -71,6 +71,7 @@ pub(super) fn row_to_routing(r: &sqlx::postgres::PgRow) -> RoutingRule {
         match_conditions: r.get("match_conditions"),
         match_recipient: r.get("match_recipient"),
         match_sender_ip: r.get("match_sender_ip"),
+        match_sender_domain: r.get("match_sender_domain"),
         mailclass: r.get("mailclass"),
         egress_pool: r.get("egress_pool"),
         enabled: r.get("enabled"),
@@ -317,8 +318,9 @@ impl OutboundRepository for PgOutboundRepository {
     async fn create_routing_rule(&self, n: NewRoutingRule) -> DomainResult<RoutingRule> {
         let r = sqlx::query(
             "INSERT INTO routing_rules (priority, match_type, match_header, match_conditions,
-             match_recipient, match_sender_ip, mailclass, egress_pool, enabled, name)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10, '')) RETURNING *",
+             match_recipient, match_sender_ip, mailclass, egress_pool, enabled, name,
+             match_sender_domain)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,coalesce($10, ''),$11) RETURNING *",
         )
         .bind(n.priority)
         .bind(&n.match_type)
@@ -330,6 +332,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.egress_pool)
         .bind(n.enabled)
         .bind(&n.name)
+        .bind(&n.match_sender_domain)
         .fetch_one(&self.pool)
         .await
         .map_err(map_sqlx)?;
@@ -340,7 +343,8 @@ impl OutboundRepository for PgOutboundRepository {
         let r = sqlx::query(
             "UPDATE routing_rules SET priority=$2, match_type=$3, match_header=$4, match_conditions=$5,
              match_recipient=$6, match_sender_ip=$7, mailclass=$8, egress_pool=$9, enabled=$10,
-             name=coalesce($11, name), updated_at=now() WHERE id=$1 RETURNING *",
+             name=coalesce($11, name), match_sender_domain=$12, updated_at=now()
+             WHERE id=$1 RETURNING *",
         )
         .bind(id)
         .bind(n.priority)
@@ -353,6 +357,7 @@ impl OutboundRepository for PgOutboundRepository {
         .bind(&n.egress_pool)
         .bind(n.enabled)
         .bind(&n.name)
+        .bind(&n.match_sender_domain)
         .fetch_optional(&self.pool)
         .await
         .map_err(map_sqlx)?

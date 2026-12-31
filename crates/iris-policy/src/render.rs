@@ -234,9 +234,15 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             vmtas => snap.vmtas,
             single_vmtas => single_vmtas(&snap),
             vmta_groups => snap.vmta_groups,
-            records_rules => rules.iter().any(|r| r.enabled && !r.egress_pool.is_empty()),
+            // The test of a domain in setup is named in the log like a rule.
+            records_rules => !snap.global.onboarding_tests.is_empty()
+                || rules.iter().any(|r| r.enabled && !r.egress_pool.is_empty()),
             // Left out of `global` when nothing is switched on.
             causes => snap.global.causes,
+            // Left out of `global` when no domain is being set up.
+            onboarding_tests => snap.global.onboarding_tests,
+            from_domain_routing => !snap.global.onboarding_tests.is_empty()
+                || rules.iter().any(|r| r.enabled && r.match_type == "sender_domain" && !r.egress_pool.is_empty()),
             routing_rules => rules,
             dkim_signers => snap.dkim_signers,
             tls_policies => snap.tls_policies,

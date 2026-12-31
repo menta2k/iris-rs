@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.19.0: a wizard for adding a sending domain
+
+- **Deliverability → Add Sending Domain**: twelve guided steps from a new domain to mail that
+  is signed, routed and delivered. Iris generates the DKIM key, shows the DNS records to
+  publish and checks them, makes the routing rule, simulates a message, sends a real test and
+  reads its fate from the mail log. Every state is checked live, and you can leave and come
+  back. See [Adding a sending domain](domain-onboarding.md).
+- **Nothing is live before Activate.** Until then only the wizard's own test message takes the
+  new route. Activation is refused while a required step is open.
+- **Routing rules can match the From domain** of a message (Outbound → Routing Rules, match
+  *From domain*). The wizard's rule is such a rule and can be changed there like any other.
+- In a cluster, update all nodes before you use either: a configuration with a From-domain
+  rule or a domain in setup is format 6, which an older node refuses. A configuration without
+  them is rendered exactly as before.
+- Migration 0045 adds two tables and one column. API: new `/onboardings`.
+
 ## v0.18.0: suppression by cause, and a retry time
 
 - **Iris recognises why a delivery failed** (domain does not exist, mailbox does not exist,
