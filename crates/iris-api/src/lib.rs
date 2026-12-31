@@ -326,6 +326,32 @@ pub fn build_router(state: AppState) -> Router {
         .route("/bounce-rules/order", put(handlers::bounce_rules::reorder))
         .route("/bounce-rules/test", post(handlers::bounce_rules::test))
         .route(
+            "/onboardings",
+            get(handlers::onboarding::list).post(handlers::onboarding::start),
+        )
+        .route(
+            "/onboardings/:domain",
+            get(handlers::onboarding::get)
+                .patch(handlers::onboarding::choose)
+                .delete(handlers::onboarding::abandon),
+        )
+        .route(
+            "/onboardings/:domain/simulate",
+            post(handlers::onboarding::simulate_domain),
+        )
+        .route(
+            "/onboardings/:domain/activate",
+            post(handlers::onboarding::activate),
+        )
+        .route(
+            "/onboardings/:domain/test",
+            post(handlers::onboarding_test::send),
+        )
+        .route(
+            "/onboardings/:domain/tests",
+            get(handlers::onboarding_test::list),
+        )
+        .route(
             "/suppression-causes",
             get(handlers::suppression_causes::list),
         )

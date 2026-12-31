@@ -25,6 +25,8 @@ pub mod monitoring;
 pub mod node_services;
 pub mod notifications;
 pub mod observe;
+pub mod onboarding;
+pub mod onboarding_test;
 pub mod operations;
 pub mod outbound;
 pub mod proxy_routes;

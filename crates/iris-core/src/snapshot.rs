@@ -13,7 +13,11 @@ use crate::entity::{Listener, RoutingRule, Vmta, VmtaGroup};
 /// The newest policy/template format version this binary renders. A node running an older
 /// binary refuses to render a snapshot it cannot (spec FR-026, research D3). A snapshot is
 /// stamped with the format it needs, see [`ConfigSnapshot::needed_format`].
-pub const CURRENT_POLICY_FORMAT: u32 = 5;
+pub const CURRENT_POLICY_FORMAT: u32 = 6;
+
+/// Routing by the domain of the From address, and test messages of a domain that is being
+/// set up (spec 038).
+const FROM_DOMAIN_POLICY_FORMAT: u32 = 6;
 
 /// Policies of causes, and how long mail is retried (spec 037).
 const CAUSES_POLICY_FORMAT: u32 = 5;
@@ -29,6 +33,16 @@ const KEY_FILE_POLICY_FORMAT: u32 = 2;
 
 /// Has a default route (spec 027), which earlier versions would ignore.
 const DEFAULT_ROUTE_POLICY_FORMAT: u32 = 3;
+
+/// A test message whose token has this SHA-256 and whose From address is of this domain
+/// goes through this group although no rule sends it there yet (spec 038). Only the hash
+/// is here: the policy and its versions are read by more people than may send the test.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OnboardingRoute {
+    pub token_hash: String,
+    pub pool: String,
+    pub domain: String,
+}
 
 /// Resolved global settings that override process-config defaults at render time
 /// (spec FR-036). Filled further in US7.
@@ -104,6 +118,10 @@ pub struct ResolvedGlobalSettings {
     /// by itself. Left out of the JSON then, for the same reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_retry_secs: Option<u32>,
+    /// Spec 038: test messages of domains that are being set up, and the group each goes
+    /// through. Left out of the JSON when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub onboarding_tests: Vec<OnboardingRoute>,
 }
 
 /// What the policies of causes need from KumoMTA (spec 037).
@@ -411,7 +429,10 @@ impl ConfigSnapshot {
     /// The format that a node must know to render this.
     #[must_use]
     pub fn needed_format(&self) -> u32 {
-        if !self.global.causes.is_none() || self.global.max_retry_secs.is_some() {
+        let by_from = |r: &RoutingRule| r.enabled && r.match_type == "sender_domain";
+        if !self.global.onboarding_tests.is_empty() || self.routing_rules.iter().any(by_from) {
+            FROM_DOMAIN_POLICY_FORMAT
+        } else if !self.global.causes.is_none() || self.global.max_retry_secs.is_some() {
             CAUSES_POLICY_FORMAT
         } else if self.global.add_message_id {
             ADD_MESSAGE_ID_POLICY_FORMAT

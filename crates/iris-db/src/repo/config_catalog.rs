@@ -81,6 +81,14 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
     let vmtas = rows(tx, "SELECT * FROM vmtas ORDER BY name").await?;
     let vmta_groups = groups(tx).await?;
     let rules = rows(tx, "SELECT * FROM routing_rules ORDER BY priority, id").await?;
+    // Only while a domain is being set up, and only to a group that can send.
+    let tests = rows(
+        tx,
+        "SELECT o.domain, o.pool, o.test_token FROM domain_onboardings o
+         JOIN vmta_groups g ON g.name = o.pool AND g.enabled
+         WHERE o.state = 'in_progress' ORDER BY o.domain",
+    )
+    .await?;
     let dkim = rows(
         tx,
         "SELECT domain, selector, enabled FROM dkim_domains ORDER BY domain",
@@ -138,6 +146,14 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
         vmtas: vmtas.iter().map(row_to_vmta).collect(),
         vmta_groups,
         routing_rules: rules.iter().map(row_to_routing).collect(),
+        onboarding_tests: tests
+            .iter()
+            .map(|r| iris_core::snapshot::OnboardingRoute {
+                token_hash: iris_core::onboarding::token_hash(r.get("test_token")),
+                pool: r.get("pool"),
+                domain: r.get("domain"),
+            })
+            .collect(),
         dkim: dkim
             .iter()
             .map(|r| CatalogDkim {

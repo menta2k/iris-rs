@@ -318,6 +318,7 @@ impl PolicyService {
             add_message_id: catalog.add_message_id,
             causes: catalog.causes,
             max_retry_secs: catalog.max_retry_secs,
+            onboarding_tests: catalog.onboarding_tests.clone(),
             default_route: crate::default_route::resolve(catalog),
             cluster_throttles: self.shares_limits(catalog),
             pinned_pools: self.pinned_pools.clone(),

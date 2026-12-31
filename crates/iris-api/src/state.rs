@@ -50,6 +50,8 @@ pub struct Services {
     pub bounces: Arc<dyn BounceRuleRepository>,
     /// The policy per cause of failed deliveries (spec 037).
     pub causes: Arc<dyn iris_core::cause_policy::CausePolicyRepository>,
+    /// The setup of sending domains (spec 038).
+    pub onboardings: Arc<dyn iris_core::onboarding::OnboardingRepository>,
     pub dsn: Arc<dyn iris_core::repo::DsnRepository>,
     pub dkim_rotations: Arc<dyn iris_core::DkimRotationRepository>,
     pub domain_health: Arc<dyn iris_core::DomainHealthRepository>,

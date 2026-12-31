@@ -76,6 +76,7 @@ fn a_rule_without_a_name_says_what_it_matches() {
         match_conditions: json!({}),
         match_recipient: Some("a.test".into()),
         match_sender_ip: Some("10.0.0.1".into()),
+        match_sender_domain: None,
         ..rule(7, "pool")
     };
     assert_eq!(of("recipient_domain").label(), "a.test to pool");

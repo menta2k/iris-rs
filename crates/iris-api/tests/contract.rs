@@ -54,6 +54,8 @@ mod node_services;
 mod notifications;
 #[path = "contract/observe.rs"]
 mod observe;
+#[path = "contract/onboarding.rs"]
+mod onboarding;
 #[path = "contract/operations.rs"]
 mod operations;
 #[path = "contract/outbound.rs"]

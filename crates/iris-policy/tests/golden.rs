@@ -110,6 +110,7 @@ fn big_snapshot(reversed: bool) -> ConfigSnapshot {
             match_conditions: json!({}),
             match_recipient: Some("example.com".into()),
             match_sender_ip: None,
+            match_sender_domain: None,
             mailclass: "default".into(),
             egress_pool: "pool-a".into(),
             enabled: true,

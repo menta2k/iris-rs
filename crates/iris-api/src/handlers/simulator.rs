@@ -57,7 +57,7 @@ fn target(value: &Value) -> Result<Target, DomainError> {
 }
 
 /// The policy of `target` as `node` gets it, by default this one.
-async fn policy(
+pub(super) async fn policy(
     svc: &Services,
     target: Target,
     node: Option<&str>,
@@ -81,7 +81,7 @@ async fn policy(
 }
 
 /// The numbers that Iris writes to Redis for the policy.
-async fn warmup_limits(svc: &Services) -> Result<BTreeMap<String, String>, ApiError> {
+pub(super) async fn warmup_limits(svc: &Services) -> Result<BTreeMap<String, String>, ApiError> {
     let snapshot = svc.policy.active_snapshot().await?.unwrap_or_default();
     let nodes = svc.node_registry.as_deref().filter(|_| svc.cluster_enabled);
     let parts = limit_parts(&snapshot, nodes).await?;
@@ -123,7 +123,7 @@ fn without_destination(result: Simulation) -> Simulation {
 }
 
 /// Runs `work`, which keeps a processor busy, without blocking other requests.
-async fn off_thread<T: Send + 'static>(
+pub(super) async fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DomainError> + Send + 'static,
 ) -> Result<T, ApiError> {
     let busy = || DomainError::new(ErrorKind::Dependency, "BUSY", "other simulations still run");

@@ -62,6 +62,7 @@ pub fn snapshot() -> ConfigSnapshot {
             match_conditions: serde_json::json!({ "equals": "bulk" }),
             match_recipient: None,
             match_sender_ip: None,
+            match_sender_domain: None,
             mailclass: "bulk".into(),
             egress_pool: "bulk".into(),
             enabled: true,

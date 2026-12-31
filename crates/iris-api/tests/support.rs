@@ -225,6 +225,7 @@ impl Harness {
             tls,
             bounces,
             causes,
+            onboardings: Arc::new(iris_db::PgOnboardingRepository::new(pool.clone())),
             dsn: Arc::new(PgDsnRepository::new(pool.clone())),
             feedback,
             dmarc,
