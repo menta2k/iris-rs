@@ -137,6 +137,7 @@ async fn main() -> anyhow::Result<()> {
     ));
     let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
     let bounces = Arc::new(PgBounceRuleRepository::new(pool.clone()));
+    let causes = Arc::new(iris_db::PgCausePolicyRepository::new(pool.clone()));
     let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
     let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
     let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -338,8 +339,11 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // API.
-    let worker_settings =
-        Arc::new(SettingsProvider::new(global_settings.clone()).with_rules(bounces.clone()));
+    let worker_settings = Arc::new(
+        SettingsProvider::new(global_settings.clone())
+            .with_rules(bounces.clone())
+            .with_causes(causes.clone()),
+    );
     let certificates = Arc::new(PgCertificateRepository::new(pool.clone()));
     let probe_services = iris_workers::ProbeServices {
         repo: monitoring.clone(),
@@ -410,6 +414,7 @@ async fn main() -> anyhow::Result<()> {
         suppressions,
         tls,
         bounces,
+        causes,
         dsn: Arc::new(PgDsnRepository::new(pool.clone())),
         feedback,
         dmarc,

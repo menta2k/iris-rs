@@ -1,5 +1,31 @@
 # Release notes
 
+## v0.18.0: suppression by cause, and a retry time
+
+- **Iris recognises why a delivery failed** (domain does not exist, mailbox does not exist,
+  mailbox full, mailbox disabled, refused as spam, our IP blocked, temporary) and **each cause
+  has its own policy** on the new page Monitoring → Suppression Causes: on, watch only or off,
+  after how many failures within which time, and for how long, in up to three steps that grow.
+  See [Suppression by cause](suppression-causes.md).
+- **Mail for a domain that does not exist is refused when it is submitted**, and a domain that
+  stops existing is suppressed as a whole for 30 days. A name service that fails refuses nothing.
+- **Failed attempts count**, not only final bounces: a mailbox that is full three times within
+  three days can be suppressed after hours, not after the message expired. This policy starts
+  on *watch*: the page shows what it would suppress until you switch it on.
+- **Mail that waits for a recipient who is suppressed meanwhile is ended** at its next failed
+  attempt and logged as a bounce, and no longer retried for days.
+- **Retry mail for**, a new setting under Operations Console → Global Settings: how long a
+  message that is put off is tried again, from 10 minutes to 30 days. Empty keeps KumoMTA's 7 days.
+- Mail Logs, Message Search and Suppressions show the cause; Mail Logs can filter by it. A
+  bounce rule can give an answer a cause (*Take it for a cause*).
+- **After the upgrade, use Apply config once**: the configuration shows as changed, because
+  KumoMTA now reports failed attempts and does the refusing and ending. In a cluster, update all
+  nodes first: an older node refuses the configuration. Until then everything works as before.
+- What bounced finally before still suppresses as before: mailboxes that do not exist or are
+  disabled at once, for the duration in Global settings. If *Auto-suppress hard bounces* was off,
+  these policies start as off. Your bounce rules are kept.
+- Migration 0044 adds four tables and four columns. API: new `/suppression-causes`.
+
 ## v0.17.0: a Message-ID for mail that has none
 
 - **Iris can add a `Message-ID` to mail that comes without one**, as monitoring systems often send

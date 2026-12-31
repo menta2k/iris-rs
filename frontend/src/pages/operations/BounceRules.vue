@@ -15,13 +15,17 @@ import {
   type RuleTest,
 } from '../../services/bounceRules'
 import { ApiError } from '../../services/http'
+import { CAUSE_LABELS } from '../../services/suppressionCauses'
 import { useAuthStore } from '../../stores/auth'
 
 const ACTIONS: Record<RuleAction, string> = {
   suppress: 'Suppress the address',
   soft: 'Count as an unclear failure',
   ignore: 'Do nothing',
+  assign: 'Take it for a cause',
 }
+/** The causes a rule can give; their policies are on Suppression Causes. */
+const CAUSES = CAUSE_LABELS
 const DURATIONS = [
   { label: 'As in Global settings', secs: null },
   { label: '1 day', secs: 86_400 },
@@ -35,6 +39,7 @@ const emptyForm = (): BounceRuleBody => ({
   action: 'suppress',
   min_attempts: 1,
   suppress_ttl: null,
+  cause: null,
   enabled: true,
 })
 
@@ -64,6 +69,7 @@ function span(secs: number | null): string {
   return `for ${(DURATIONS.find((d) => d.secs === secs)?.label ?? `${secs} seconds`)}`
 }
 function effect(rule: BounceRule): string {
+  if (rule.action === 'assign') return `Cause: ${CAUSES[rule.cause ?? ''] ?? rule.cause}`
   if (rule.action !== 'suppress') return ACTIONS[rule.action]
   const after = rule.min_attempts > 1 ? `after ${rule.min_attempts} failures` : 'at once'
   return `Suppress ${after}, ${span(rule.suppress_ttl)}`
@@ -102,7 +108,7 @@ async function remove(rule: BounceRule): Promise<void> {
 }
 function edit(rule: BounceRule | null): void {
   const { pattern, note, action, min_attempts, suppress_ttl, enabled } = rule ?? emptyForm()
-  form.value = { pattern, note, action, min_attempts, suppress_ttl, enabled }
+  form.value = { pattern, note, action, min_attempts, suppress_ttl, cause: rule?.cause ?? null, enabled }
   formError.value = ''
   editing.value = rule?.id ?? ''
 }
@@ -110,8 +116,9 @@ async function save(): Promise<void> {
   busy.value = true
   formError.value = ''
   try {
-    if (editing.value) await updateBounceRule(editing.value, form.value)
-    else await createBounceRule(form.value)
+    const body = { ...form.value, cause: form.value.action === 'assign' ? form.value.cause : null }
+    if (editing.value) await updateBounceRule(editing.value, body)
+    else await createBounceRule(body)
     editing.value = null
     result.value = null
     await load()
@@ -183,15 +190,15 @@ onMounted(load)
         <button type="submit" :disabled="!answer.trim()">Test</button>
       </form>
       <p v-if="testError" class="error" role="alert">{{ testError }}</p>
-      <p v-if="result" role="status">{{ result.explanation }}</p>
+      <p v-if="result" role="status">{{ result.summary || result.explanation }}</p>
     </div>
 
     <div class="card">
       <h3>What Iris decides by itself</h3>
       <ul>
-        <li>The address or its domain does not exist: suppressed at once, unless Global settings turn this off.</li>
+        <li>Iris recognises the cause of a failure, and <router-link to="/operations/suppression-causes">Suppression Causes</router-link> says what happens for each.</li>
         <li>The receiver objects to the sender, for example a blocklisted IP: nothing happens to the address.</li>
-        <li>Anything else, such as a full mailbox, or mail that waited too long: counted, and suppressed after the number of failures in Global settings.</li>
+        <li>A cause whose policy is off or only watched, and anything Iris does not recognise: counted, and suppressed after the number of failures in Global settings.</li>
       </ul>
       <p class="soft">A delivery sets the counts back to zero.</p>
     </div>
@@ -220,6 +227,15 @@ onMounted(load)
             <option v-for="(name, value) in ACTIONS" :key="value" :value="value">{{ name }}</option>
           </select>
         </label>
+        <template v-if="form.action === 'assign'">
+          <label>
+            Which cause
+            <select v-model="form.cause" name="cause" required>
+              <option v-for="(name, value) in CAUSES" :key="value" :value="value">{{ name }}</option>
+            </select>
+          </label>
+          <p class="soft">What then happens is the policy of that cause, on Suppression Causes.</p>
+        </template>
         <template v-if="form.action === 'suppress'">
           <label>After how many failures <input v-model.number="form.min_attempts" type="number" min="1" max="100" required /></label>
           <label>

@@ -4,7 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use iris_core::bounce_rule::{decide, Verdict};
+use iris_core::bounce_rule::{Decision, Verdict};
+use iris_core::cause::{is_own_ending, proves_missing_domain, Cause};
+use iris_core::cause_policy::{judge, CauseCount, CausePolicy, CausePolicyRepository, Failed};
 use iris_core::entity::GlobalSettings;
 use iris_core::{
     BounceRule, BounceRuleRepository, DomainResult, GlobalSettingsRepository, IngestEffect,
@@ -22,6 +24,8 @@ const MAX_AGE: Duration = Duration::from_secs(5);
 pub(crate) struct LiveSettings {
     pub settings: Arc<GlobalSettings>,
     pub rules: Arc<Vec<BounceRule>>,
+    /// The policy per cause (spec 037). Empty: everything is judged as before.
+    pub policies: Arc<Vec<CausePolicy>>,
 }
 
 struct Cached {
@@ -34,6 +38,7 @@ struct Cached {
 pub struct SettingsProvider {
     store: Arc<dyn GlobalSettingsRepository>,
     rules: Option<Arc<dyn BounceRuleRepository>>,
+    causes: Option<Arc<dyn CausePolicyRepository>>,
     cached: Mutex<Option<Cached>>,
 }
 
@@ -49,6 +54,7 @@ impl SettingsProvider {
         Self {
             store,
             rules: None,
+            causes: None,
             cached: Mutex::new(None),
         }
     }
@@ -58,6 +64,15 @@ impl SettingsProvider {
     pub fn with_rules(self, rules: Arc<dyn BounceRuleRepository>) -> Self {
         Self {
             rules: Some(rules),
+            ..self
+        }
+    }
+
+    /// Also use the policy per cause of failed deliveries. Without, there are none.
+    #[must_use]
+    pub fn with_causes(self, causes: Arc<dyn CausePolicyRepository>) -> Self {
+        Self {
+            causes: Some(causes),
             ..self
         }
     }
@@ -103,9 +118,14 @@ impl SettingsProvider {
             Some(rules) => rules.list().await?,
             None => vec![],
         };
+        let policies = match &self.causes {
+            Some(causes) => causes.list().await?,
+            None => vec![],
+        };
         Ok(LiveSettings {
             settings: Arc::new(self.store.get().await?),
             rules: Arc::new(rules),
+            policies: Arc::new(policies),
         })
     }
 }
@@ -117,28 +137,69 @@ pub(crate) fn suppression_ttl(settings: &GlobalSettings) -> Option<u64> {
         .filter(|&secs| secs > 0)
 }
 
-/// A message that finally failed.
+/// A delivery that failed.
 pub(crate) struct Failure<'a> {
     pub address: String,
     /// What the server answered.
     pub response: &'a str,
-    /// It waited too long.
-    pub expired: bool,
+    pub failed: Failed,
     /// Recorded if Iris itself decides that the address is bad.
     pub hard_reason: String,
     pub source: &'a str,
+    /// KumoMTA itself reports this, with no other server involved.
+    pub own: bool,
 }
 
-/// What a final delivery failure means for its recipient (FR-018, spec 018 FR-006).
-pub(crate) fn failure_effect(live: &LiveSettings, failure: Failure<'_>) -> IngestEffect {
-    let decision = decide(
+/// The cause of a failure and what it means for its recipient (spec 037): the policy of
+/// the cause counts it; where none does, a final failure is judged as before (spec 009
+/// FR-018, spec 018 FR-006) and an attempt has no consequence.
+pub(crate) fn failure_effect(live: &LiveSettings, failure: Failure<'_>) -> (Cause, IngestEffect) {
+    if is_own_ending(failure.response) {
+        return (Cause::Unknown, IngestEffect::None);
+    }
+    let judgement = judge(
         &live.rules,
+        &live.policies,
         &live.settings,
         failure.response,
-        failure.expired,
+        failure.failed,
     );
+    let legacy = judgement
+        .legacy
+        .as_ref()
+        .map_or(IngestEffect::None, |decision| {
+            legacy_effect(decision, &failure)
+        });
+    let effect = match judgement.policy {
+        Some(policy) => IngestEffect::Cause {
+            count: CauseCount::new(policy, target(judgement.cause, &failure), failure.source),
+            legacy: Box::new(legacy),
+        },
+        None => legacy,
+    };
+    (judgement.cause, effect)
+}
+
+/// What is suppressed: the whole domain if our own lookup found it missing, else the
+/// address.
+fn target(cause: Cause, failure: &Failure<'_>) -> String {
+    let domain = failure.address.rsplit_once('@').map(|(_, domain)| domain);
+    match domain {
+        Some(domain)
+            if failure.own
+                && cause == Cause::DomainMissing
+                && proves_missing_domain(failure.response, domain) =>
+        {
+            format!("@{}", domain.to_lowercase())
+        }
+        _ => failure.address.clone(),
+    }
+}
+
+/// What the judgement of before means for the recipient of a final failure.
+fn legacy_effect(decision: &Decision<'_>, failure: &Failure<'_>) -> IngestEffect {
     let suppression = |own_reason: String, ttl_secs| NewSuppression {
-        address: failure.address,
+        address: failure.address.clone(),
         mailclass: String::new(),
         reason: decision
             .rule
@@ -153,7 +214,7 @@ pub(crate) fn failure_effect(live: &LiveSettings, failure: Failure<'_>) -> Inges
             suppression: suppression(String::new(), ttl_secs),
         },
         (Verdict::Suppress { ttl_secs }, _) => {
-            IngestEffect::Suppress(suppression(failure.hard_reason, ttl_secs))
+            IngestEffect::Suppress(suppression(failure.hard_reason.clone(), ttl_secs))
         }
         (Verdict::Count { failures, ttl_secs }, _) => IngestEffect::SoftBounce {
             threshold: failures,

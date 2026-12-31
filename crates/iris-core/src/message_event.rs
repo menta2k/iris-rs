@@ -196,6 +196,9 @@ pub struct MessageEntry {
     pub egress_source: Option<String>,
     pub peer: Option<String>,
     pub node: Option<String>,
+    /// Name of the cause of a failure (spec 037).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

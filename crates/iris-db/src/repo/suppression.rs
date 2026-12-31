@@ -199,9 +199,12 @@ impl SuppressionRepository for PgSuppressionRepository {
                 return Ok(true);
             }
         }
+        // An entry `@domain` stands for every address of the domain (spec 037).
         let r = sqlx::query(
             "SELECT 1 FROM suppression_entries
-             WHERE address = $1 AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
+             WHERE (address = $1 OR (position('@' in $1) > 1
+                                     AND address = '@' || lower(split_part($1, '@', 2))))
+               AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
         )
         .bind(address)
         .fetch_optional(&self.pool)

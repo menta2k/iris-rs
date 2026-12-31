@@ -316,6 +316,8 @@ impl PolicyService {
             verp: resolve(&self.verp, catalog),
             record_message_events: catalog.record_message_events,
             add_message_id: catalog.add_message_id,
+            causes: catalog.causes,
+            max_retry_secs: catalog.max_retry_secs,
             default_route: crate::default_route::resolve(catalog),
             cluster_throttles: self.shares_limits(catalog),
             pinned_pools: self.pinned_pools.clone(),

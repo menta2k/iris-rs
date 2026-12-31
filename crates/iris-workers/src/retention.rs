@@ -40,6 +40,7 @@ impl Job for RetentionJob {
     }
 
     async fn tick(&self) -> DomainResult<()> {
+        self.repo.tidy().await?;
         let state = self.repo.state().await?;
         let recent = |at| Utc::now() - at < chrono::Duration::days(1);
         if state.confirmed_at.is_none() || state.last_run_at.is_some_and(recent) {

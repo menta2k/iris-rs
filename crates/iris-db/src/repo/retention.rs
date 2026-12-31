@@ -173,6 +173,22 @@ impl RetentionRepository for PgRetentionRepository {
         Ok(())
     }
 
+    async fn tidy(&self) -> DomainResult<()> {
+        // Spec 037. A failure counts for 30 days at most; the pages show 7 days of
+        // decisions; after a year the durations start from the first again.
+        for statement in [
+            "DELETE FROM cause_failures WHERE at < now() - interval '31 days'",
+            "DELETE FROM cause_events WHERE at < now() - interval '90 days'",
+            "DELETE FROM cause_history WHERE last_at < now() - interval '1 year'",
+        ] {
+            sqlx::query(statement)
+                .execute(&self.pool)
+                .await
+                .map_err(map_sqlx)?;
+        }
+        Ok(())
+    }
+
     async fn run(&self) -> DomainResult<Vec<RetentionResult>> {
         if self.state().await?.confirmed_at.is_none() {
             return Err(DomainError::conflict(

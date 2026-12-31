@@ -186,7 +186,8 @@ pub async fn list_dsn(
 fn live_settings(svc: &crate::state::Services) -> std::sync::Arc<iris_workers::SettingsProvider> {
     std::sync::Arc::new(
         iris_workers::SettingsProvider::new(svc.global_settings.clone())
-            .with_rules(svc.bounces.clone()),
+            .with_rules(svc.bounces.clone())
+            .with_causes(svc.causes.clone()),
     )
 }
 

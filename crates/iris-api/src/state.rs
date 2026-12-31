@@ -48,6 +48,8 @@ pub struct Services {
     pub suppression_directory: Arc<dyn iris_core::SuppressionDirectory>,
     pub tls: Arc<dyn TlsPolicyRepository>,
     pub bounces: Arc<dyn BounceRuleRepository>,
+    /// The policy per cause of failed deliveries (spec 037).
+    pub causes: Arc<dyn iris_core::cause_policy::CausePolicyRepository>,
     pub dsn: Arc<dyn iris_core::repo::DsnRepository>,
     pub dkim_rotations: Arc<dyn iris_core::DkimRotationRepository>,
     pub domain_health: Arc<dyn iris_core::DomainHealthRepository>,

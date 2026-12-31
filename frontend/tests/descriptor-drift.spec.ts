@@ -61,6 +61,7 @@ const NON_DESCRIPTOR_BODIES = new Set<string>([
   'RunTestsBody', // Simulator.vue
   'WarmupPlanBody', // Warmup.vue
   'BounceRuleBody', // BounceRules.vue
+  'CausePolicyBody', // SuppressionCauses.vue
   'RotationBody', // DkimRotation.vue
   'RuleOrderBody', // BounceRules.vue
   'RuleTestBody', // BounceRules.vue

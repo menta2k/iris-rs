@@ -326,6 +326,18 @@ pub fn build_router(state: AppState) -> Router {
         .route("/bounce-rules/order", put(handlers::bounce_rules::reorder))
         .route("/bounce-rules/test", post(handlers::bounce_rules::test))
         .route(
+            "/suppression-causes",
+            get(handlers::suppression_causes::list),
+        )
+        .route(
+            "/suppression-causes/events",
+            get(handlers::suppression_causes::events),
+        )
+        .route(
+            "/suppression-causes/:cause",
+            put(handlers::suppression_causes::update),
+        )
+        .route(
             "/bounce-rules/:id",
             patch(handlers::bounce_rules::update).delete(handlers::bounce_rules::delete),
         )

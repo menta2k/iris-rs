@@ -78,6 +78,7 @@ const allGroups: NavGroup[] = [
       { label: 'Mail Logs', to: '/operations/mail-logs', permission: 'mail:read' },
       { label: 'Bounces', to: '/operations/bounces', permission: 'mail:read' },
       { label: 'Bounce Actions', to: '/operations/dsn', permission: 'mail:read' },
+      { label: 'Suppression Causes', to: '/operations/suppression-causes', permission: 'suppression:read' },
       { label: 'Bounce Rules', to: '/operations/bounce-rules', permission: 'suppression:read' },
       { label: 'Feedback', to: '/operations/feedback-reports', permission: 'mail:read' },
       { label: 'DMARC Reports', to: '/operations/dmarc', permission: 'mail:read' },

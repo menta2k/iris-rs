@@ -235,6 +235,8 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
             single_vmtas => single_vmtas(&snap),
             vmta_groups => snap.vmta_groups,
             records_rules => rules.iter().any(|r| r.enabled && !r.egress_pool.is_empty()),
+            // Left out of `global` when nothing is switched on.
+            causes => snap.global.causes,
             routing_rules => rules,
             dkim_signers => snap.dkim_signers,
             tls_policies => snap.tls_policies,

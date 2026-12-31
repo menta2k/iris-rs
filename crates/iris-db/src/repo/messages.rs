@@ -45,8 +45,8 @@ pub(super) async fn insert_event<'e>(
         "INSERT INTO mail_events
             (occurred_at, event_key, kumo_id, type, sender, recipient, domain, egress_source,
              peer, response, queue, node, attempt, size_bytes, provider,
-             routing_rule)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+             routing_rule, cause)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          ON CONFLICT (event_key, occurred_at) DO NOTHING",
     )
     .bind(rec.occurred_at)
@@ -65,6 +65,7 @@ pub(super) async fn insert_event<'e>(
     .bind(rec.size_bytes)
     .bind(&rec.provider)
     .bind(&rec.routing_rule)
+    .bind(&rec.cause)
     .execute(db)
     .await
     .map_err(map_sqlx)?;
@@ -130,6 +131,7 @@ fn recorded(r: &PgRow) -> Recorded {
             egress_source: r.get("egress_source"),
             peer: r.get("peer"),
             node: r.get("node"),
+            cause: r.get("cause"),
         },
     }
 }
@@ -168,7 +170,7 @@ impl PgMessageRepository {
         to: DateTime<Utc>,
     ) -> DomainResult<Vec<Recorded>> {
         const COLUMNS: &str = "occurred_at, kumo_id, type, sender, recipient, domain, attempt,
-             response, egress_source, peer, node, routing_rule";
+             response, egress_source, peer, node, routing_rule, cause";
         let rows = sqlx::query(&format!(
             "SELECT {COLUMNS}, 0 AS final FROM mail_events
              WHERE kumo_id = ANY($1) AND occurred_at BETWEEN $2 AND $3
@@ -218,6 +220,7 @@ impl PgMessageRepository {
                 egress_source: None,
                 peer: None,
                 node: None,
+                cause: None,
             })
             .collect())
     }

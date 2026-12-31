@@ -46,11 +46,15 @@ fn rule(r: &PgRow) -> BounceRule {
             action: match r.get("action") {
                 "suppress" => RuleAction::Suppress,
                 "soft" => RuleAction::Soft,
+                "assign" => RuleAction::Assign,
                 _ => RuleAction::Ignore,
             },
             min_attempts: number("min_attempts").unwrap_or(1),
             suppress_ttl: number("suppress_ttl"),
             enabled: r.get("enabled"),
+            cause: r
+                .get::<Option<&str>, _>("cause")
+                .and_then(iris_core::cause::Cause::parse),
         },
     }
 }
@@ -91,8 +95,9 @@ impl BounceRuleRepository for PgBounceRuleRepository {
         }
         let row = sqlx::query(
             "INSERT INTO bounce_rules
-                 (pattern, classification, action, min_attempts, suppress_ttl, enabled, position)
-             SELECT $1, $2, $3, $4, $5, $6, coalesce(max(position), 0) + 1 FROM bounce_rules
+                 (pattern, classification, action, min_attempts, suppress_ttl, enabled, cause,
+                  position)
+             SELECT $1, $2, $3, $4, $5, $6, $7, coalesce(max(position), 0) + 1 FROM bounce_rules
              RETURNING *",
         )
         .bind(&new.pattern)
@@ -101,6 +106,7 @@ impl BounceRuleRepository for PgBounceRuleRepository {
         .bind(i64::from(new.min_attempts) as i32)
         .bind(new.suppress_ttl.map(|t| i64::from(t) as i32))
         .bind(new.enabled)
+        .bind(new.cause.map(iris_core::cause::Cause::as_str))
         .fetch_one(&mut *tx)
         .await
         .map_err(map_sqlx)?;
@@ -137,7 +143,8 @@ impl BounceRuleRepository for PgBounceRuleRepository {
         .map_err(map_sqlx)?;
         let row = sqlx::query(
             "UPDATE bounce_rules SET pattern = $2, classification = $3, action = $4,
-                 min_attempts = $5, suppress_ttl = $6, enabled = $7, updated_at = now()
+                 min_attempts = $5, suppress_ttl = $6, enabled = $7, cause = $8,
+                 updated_at = now()
              WHERE id = $1 RETURNING *",
         )
         .bind(id)
@@ -147,6 +154,7 @@ impl BounceRuleRepository for PgBounceRuleRepository {
         .bind(i64::from(new.min_attempts) as i32)
         .bind(new.suppress_ttl.map(|t| i64::from(t) as i32))
         .bind(new.enabled)
+        .bind(new.cause.map(iris_core::cause::Cause::as_str))
         .fetch_one(&mut *tx)
         .await
         .map_err(map_sqlx)?;

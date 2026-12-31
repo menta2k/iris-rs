@@ -87,6 +87,11 @@ pub trait RetentionRepository: Send + Sync {
     /// Carry out all policies now and record the result. A conflict if this is not
     /// confirmed or already happening.
     async fn run(&self) -> DomainResult<Vec<RetentionResult>>;
+    /// Remove what Iris keeps only for its own counting and that is too old to matter.
+    /// Not mail history, so it needs no confirmation.
+    async fn tidy(&self) -> DomainResult<()> {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use iris_core::cause::{recognise, Cause};
+use iris_core::cause_policy::Failed;
 use iris_core::{
     event_key, is_delivery, is_expiration, is_final, is_hard_bounce, parse_record, DomainError,
     DomainResult, IngestEffect, IngestOutcome, IngestRepository, NewMailRecord,
@@ -64,6 +66,15 @@ impl LogIngestor {
     /// propagates storage errors.
     pub async fn ingest(&self, value: &Value) -> DomainResult<IngestOutcome> {
         let rec = parse_record(value)?;
+        if rec.kind.eq_ignore_ascii_case(ATTEMPT) {
+            // A failed attempt counts for the policy of its cause (spec 037).
+            let (cause, effect) = effect_of(&rec, &self.settings.live().await?);
+            let rec = NewMailRecord { cause, ..rec };
+            return self
+                .repo
+                .ingest_attempt(rec, &event_key(value), effect)
+                .await;
+        }
         if !is_final(&rec.kind) {
             // Stored as the result, it would hide the real one (spec 012 FR-004).
             let inserted = self.repo.ingest_event(rec, &event_key(value)).await?;
@@ -72,7 +83,8 @@ impl LogIngestor {
                 suppressed: false,
             });
         }
-        let effect = effect_of(&rec, &self.settings.live().await?);
+        let (cause, effect) = effect_of(&rec, &self.settings.live().await?);
+        let rec = NewMailRecord { cause, ..rec };
         let event = serde_json::json!({
             "topic": "mail",
             "kumo_id": rec.kumo_id,
@@ -92,34 +104,58 @@ impl LogIngestor {
     }
 }
 
-/// What this record means for its recipient (spec 009 FR-018).
-fn effect_of(rec: &NewMailRecord, live: &LiveSettings) -> IngestEffect {
+/// KumoMTA's name for an attempt that the other server put off.
+const ATTEMPT: &str = "TransientFailure";
+/// Iris or KumoMTA refused the mail when it was submitted.
+const REJECTION: &str = "Rejection";
+
+/// The cause of the failure this record reports, as stored with it, and what the record
+/// means for its recipient (spec 009 FR-018, spec 037).
+fn effect_of(rec: &NewMailRecord, live: &LiveSettings) -> (Option<String>, IngestEffect) {
     let Some(address) = rec.recipient.clone() else {
-        return IngestEffect::None;
+        return (None, IngestEffect::None);
     };
     if is_delivery(&rec.kind) {
-        return IngestEffect::Delivered { address };
+        return (None, IngestEffect::Delivered { address });
     }
-    let expired = is_expiration(&rec.kind);
-    if !expired && !is_hard_bounce(&rec.kind) {
-        return IngestEffect::None;
-    }
-    let cause = [&rec.response, &rec.diagnostic]
+    let answer = [&rec.response, &rec.diagnostic]
         .into_iter()
         .flatten()
         .map(String::as_str)
         .collect::<Vec<_>>()
         .join(" ");
-    failure_effect(
+    let expired = is_expiration(&rec.kind);
+    let failed = if rec.kind.eq_ignore_ascii_case(ATTEMPT) {
+        Failed::Attempt
+    } else if expired || is_hard_bounce(&rec.kind) {
+        Failed::Finally { expired }
+    } else {
+        // Of our own refusals only a missing domain says something about the recipient.
+        let missing =
+            rec.kind.eq_ignore_ascii_case(REJECTION) && recognise(&answer) == Cause::DomainMissing;
+        return (
+            missing.then(|| name(Cause::DomainMissing)).flatten(),
+            IngestEffect::None,
+        );
+    };
+    let (cause, effect) = failure_effect(
         live,
         Failure {
             address,
-            response: &cause,
-            expired,
+            response: &answer,
+            failed,
             hard_reason: "hard-bounce".into(),
             source: "log",
+            own: rec.peer.is_none(),
         },
-    )
+    );
+    // An expired message says only that it waited too long.
+    (name(cause).filter(|_| !expired), effect)
+}
+
+/// As stored; nothing for an answer that was not recognised.
+fn name(cause: Cause) -> Option<String> {
+    (cause != Cause::Unknown).then(|| cause.as_str().to_string())
 }
 
 #[async_trait]

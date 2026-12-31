@@ -91,7 +91,10 @@ impl SuppressionDirectory for PgSuppressionRepository {
 
     async fn lookup(&self, address: &str, with_mail: bool) -> DomainResult<SuppressionLookup> {
         let rows = sqlx::query(
-            "SELECT * FROM suppression_entries WHERE lower(address) = lower($1)
+            "SELECT * FROM suppression_entries
+             WHERE lower(address) = lower($1)
+                OR (position('@' in $1) > 1
+                    AND lower(address) = '@' || lower(split_part($1, '@', 2)))
              ORDER BY (expires_at IS NULL OR expires_at > now()) DESC,
                       expires_at DESC NULLS FIRST, id",
         )

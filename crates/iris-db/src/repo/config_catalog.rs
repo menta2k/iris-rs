@@ -107,7 +107,7 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
     .await?;
     let global = sqlx::query(
         "SELECT bounce_domain, signed_return_addresses, record_message_events,
-                cluster_throttles, add_message_id,
+                cluster_throttles, add_message_id, max_retry_secs,
                 COALESCE(g.name, v.name, '') AS default_route
          FROM global_settings s
          LEFT JOIN vmtas v ON v.id = s.default_vmta_id
@@ -117,7 +117,23 @@ async fn read(tx: &mut PgConnection) -> DomainResult<ConfigCatalog> {
     .fetch_optional(&mut *tx)
     .await
     .map_err(map_sqlx)?;
+    let modes = rows(tx, "SELECT cause, mode FROM cause_policies ORDER BY cause").await?;
+    let on = |cause: Option<&str>, mode: &str| {
+        modes.iter().any(|r| {
+            r.get::<&str, _>("mode") == mode && cause.is_none_or(|c| r.get::<&str, _>("cause") == c)
+        })
+    };
+    let causes = iris_core::snapshot::CauseSwitches {
+        count_attempts: on(None, "on") || on(None, "watch"),
+        end_waiting: on(None, "on"),
+        refuse_missing_domains: on(Some("domain_missing"), "on"),
+    };
     Ok(ConfigCatalog {
+        causes,
+        max_retry_secs: global
+            .as_ref()
+            .and_then(|r| r.get::<Option<i32>, _>("max_retry_secs"))
+            .and_then(|secs| u32::try_from(secs).ok()),
         listeners: listeners.iter().map(row_to_listener).collect(),
         vmtas: vmtas.iter().map(row_to_vmta).collect(),
         vmta_groups,

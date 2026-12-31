@@ -61,6 +61,10 @@ pub struct ConfigCatalog {
     pub record_message_events: bool,
     pub cluster_throttles: bool,
     pub add_message_id: bool,
+    /// What the policies of causes need from KumoMTA (spec 037).
+    pub causes: crate::snapshot::CauseSwitches,
+    /// Seconds for which mail is retried; `None`: KumoMTA's own time (spec 037).
+    pub max_retry_secs: Option<u32>,
     /// The name of a VMTA or group, or empty.
     pub default_route: String,
     /// Of enabled VMTAs.

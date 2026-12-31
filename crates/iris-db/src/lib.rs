@@ -17,17 +17,18 @@ pub use epoch::PgEpochStore;
 
 pub use repo::{
     PgAlertConditions, PgAlertRepository, PgAnalyticsRepository, PgApiKeyRepository,
-    PgAuditRepository, PgBounceRuleRepository, PgCertificateRepository, PgClassificationRepository,
-    PgConfigCatalogRepository, PgConfigStateRepository, PgDashboardRepository,
-    PgDeploymentRepository, PgDkimRepository, PgDkimRotationRepository, PgDmarcRepository,
-    PgDomainHealthRepository, PgDsnRepository, PgEventProcessorRepository, PgFeedbackRepository,
-    PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository, PgInjectionRepository,
-    PgIpHealthRepository, PgMailRepository, PgMessageRepository, PgMonitorRepository,
-    PgMonitoringRepository, PgNodeRegistryRepository, PgNodeServicesRepository,
-    PgNotificationRepository, PgOutboundRepository, PgPolicyTestRepository, PgProxyRouteRepository,
-    PgQueueRepository, PgRetentionRepository, PgReturnAddressSecretRepository, PgRoleRepository,
-    PgRspamdRepository, PgSuppressionRepository, PgSuppressionSync, PgTlsPolicyRepository,
-    PgUserRepository, PgWarmupRepository, PgWorkerErrorRepository, PgWorkerStatusRepository,
+    PgAuditRepository, PgBounceRuleRepository, PgCausePolicyRepository, PgCertificateRepository,
+    PgClassificationRepository, PgConfigCatalogRepository, PgConfigStateRepository,
+    PgDashboardRepository, PgDeploymentRepository, PgDkimRepository, PgDkimRotationRepository,
+    PgDmarcRepository, PgDomainHealthRepository, PgDsnRepository, PgEventProcessorRepository,
+    PgFeedbackRepository, PgGlobalSettingsRepository, PgInboundRepository, PgIngestRepository,
+    PgInjectionRepository, PgIpHealthRepository, PgMailRepository, PgMessageRepository,
+    PgMonitorRepository, PgMonitoringRepository, PgNodeRegistryRepository,
+    PgNodeServicesRepository, PgNotificationRepository, PgOutboundRepository,
+    PgPolicyTestRepository, PgProxyRouteRepository, PgQueueRepository, PgRetentionRepository,
+    PgReturnAddressSecretRepository, PgRoleRepository, PgRspamdRepository, PgSuppressionRepository,
+    PgSuppressionSync, PgTlsPolicyRepository, PgUserRepository, PgWarmupRepository,
+    PgWorkerErrorRepository, PgWorkerStatusRepository,
 };
 
 /// The embedded SQL migrations (applied on startup when configured).

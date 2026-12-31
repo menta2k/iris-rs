@@ -64,6 +64,15 @@ impl IngestRepository for Switchable {
         self.check()?;
         self.repo.ingest_event(r, key).await
     }
+    async fn ingest_attempt(
+        &self,
+        r: NewMailRecord,
+        key: &str,
+        s: IngestEffect,
+    ) -> DomainResult<IngestOutcome> {
+        self.check()?;
+        self.repo.ingest_attempt(r, key, s).await
+    }
     async fn ingest_dsn(&self, d: NewDsn, s: IngestEffect) -> DomainResult<IngestOutcome> {
         self.check()?;
         self.repo.ingest_dsn(d, s).await

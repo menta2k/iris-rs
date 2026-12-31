@@ -31,6 +31,8 @@ export interface MessageEntry {
   type: string
   attempt: number | null
   response: string | null
+  /** Why it failed, such as `mailbox_full`. */
+  cause?: string | null
   egress_source: string | null
   peer: string | null
   node: string | null

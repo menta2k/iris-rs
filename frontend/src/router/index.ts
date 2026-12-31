@@ -61,6 +61,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/operations/alerts/:id', component: () => import('../pages/operations/Incident.vue') },
   { path: '/operations/alert-rules', component: () => import('../pages/operations/AlertRules.vue') },
   { path: '/operations/bounce-rules', component: () => import('../pages/operations/BounceRules.vue') },
+  { path: '/operations/suppression-causes', component: () => import('../pages/operations/SuppressionCauses.vue') },
   { path: '/operations/dsn', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'dsn' } },
   { path: '/operations/feedback-loops', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'feedbackLoops' } },
   { path: '/operations/feedback-reports', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'feedbackReports' } },

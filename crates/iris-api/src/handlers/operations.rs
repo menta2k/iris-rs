@@ -86,6 +86,7 @@ fn settings_json(svc: &Services, g: &GlobalSettings) -> Value {
             "record_message_events": "apply",
             "cluster_throttles": "apply",
             "add_message_id": "apply",
+            "max_retry_secs": "apply",
         },
         "shared_limits": { "clustered": clustered, "from_file": from_file },
     })
@@ -94,6 +95,8 @@ fn settings_json(svc: &Services, g: &GlobalSettings) -> Value {
 /// Ten years. Longer than that is meant to be 0, which never expires.
 const MAX_SUPPRESSION_TTL_SECS: i64 = 315_360_000;
 const MAX_SOFT_BOUNCE_THRESHOLD: i32 = 1_000;
+/// Ten minutes to 30 days.
+const RETRY_SECS: std::ops::RangeInclusive<u32> = 600..=2_592_000;
 
 #[derive(Debug, Deserialize)]
 pub struct SettingsBody {
@@ -110,6 +113,10 @@ pub struct SettingsBody {
     pub cluster_throttles: Option<bool>,
     /// Missing in requests of older clients, which keeps the value.
     pub add_message_id: Option<bool>,
+    /// Seconds; null: as long as KumoMTA retries by itself. Missing in requests of older
+    /// clients, which keeps the value.
+    #[serde(default, deserialize_with = "super::bounce_rules::given")]
+    pub max_retry_secs: Option<Option<i64>>,
 }
 
 impl SettingsBody {
@@ -133,7 +140,22 @@ impl SettingsBody {
                 "soft_bounce_threshold must be 0 (off) to {MAX_SOFT_BOUNCE_THRESHOLD}"
             )));
         }
+        let max_retry_secs = match self.max_retry_secs {
+            None => old.max_retry_secs,
+            Some(None) => None,
+            Some(Some(secs)) => Some(
+                u32::try_from(secs)
+                    .ok()
+                    .filter(|secs| RETRY_SECS.contains(secs))
+                    .ok_or_else(|| {
+                        DomainError::validation(
+                            "max_retry_secs must be from 600 (10 minutes) to 2592000 (30 days), or empty",
+                        )
+                    })?,
+            ),
+        };
         Ok(GlobalSettings {
+            max_retry_secs,
             bounce_domain,
             signed_return_addresses,
             suppression_ttl_secs: self.suppression_ttl_secs,

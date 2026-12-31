@@ -164,6 +164,39 @@ fn suppressed_recipients_are_refused() {
     assert!(told(&unseen, "was not checked"));
 }
 
+/// Spec 037: with policies of causes the policy asks more, and the simulator knows it.
+#[test]
+fn the_parts_of_cause_policies_are_simulated() {
+    let mut s = with_redis();
+    s.global.causes = iris_core::snapshot::CauseSwitches {
+        count_attempts: true,
+        end_waiting: true,
+        refuse_missing_domains: true,
+    };
+    s.global.max_retry_secs = Some(172_800);
+    let facts = |suppressed| Facts {
+        suppressed,
+        ..Default::default()
+    };
+    let got = simulated(&s, &message(), &facts(Some(false)));
+    assert_eq!(got.decision, Decision::Accepted, "{:?}", got.steps);
+    assert!(got.unknown.is_empty(), "{:?}", got.unknown);
+    assert!(told(&got, "The recipient is not suppressed."));
+    let asked = |text: &str| got.steps.iter().filter(|s| s.text.contains(text)).count();
+    assert_eq!(
+        asked("suppressed"),
+        1,
+        "the domain is not a second question"
+    );
+    assert!(told(&got, "takes the domain to exist"));
+    // An address or its whole domain: Iris says which, the policy refuses alike.
+    let refused = simulated(&s, &message(), &facts(Some(true)));
+    assert_eq!(
+        (refused.decision, refused.code),
+        (Decision::Refused, Some(550))
+    );
+}
+
 #[test]
 fn relaying_needs_a_trusted_client_or_a_login() {
     let outside = SimulatedMessage {

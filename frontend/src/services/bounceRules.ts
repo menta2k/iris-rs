@@ -1,6 +1,6 @@
 import { apiFetch } from './http'
 
-export type RuleAction = 'suppress' | 'soft' | 'ignore'
+export type RuleAction = 'suppress' | 'soft' | 'ignore' | 'assign'
 
 export interface BounceRuleBody {
   pattern: string
@@ -9,6 +9,8 @@ export interface BounceRuleBody {
   min_attempts: number
   /** Seconds; null: as in Global settings. */
   suppress_ttl: number | null
+  /** For `assign`: the cause the rule gives, such as `mailbox_full`. */
+  cause?: string | null
   enabled: boolean
 }
 
@@ -22,6 +24,14 @@ export interface RuleTest {
   rule: BounceRule | null
   action: 'suppress' | 'count' | 'none'
   explanation: string
+  /** What Iris takes the answer for, such as `mailbox_full`. */
+  cause: string
+  cause_label: string
+  /** The own rule that gave the cause; null: Iris recognised it. */
+  assigned_by: BounceRule | null
+  /** Who decides: the policy of the cause, nobody yet (watched), or the rules as before. */
+  outcome: 'policy' | 'watch' | 'as_before'
+  summary: string
 }
 
 const BASE = '/bounce-rules'

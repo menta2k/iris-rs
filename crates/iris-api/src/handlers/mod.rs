@@ -37,6 +37,7 @@ mod routing_target;
 pub mod self_test;
 pub mod sending_ips;
 pub mod simulator;
+pub mod suppression_causes;
 pub mod suppressions;
 pub mod users;
 pub mod valkey;

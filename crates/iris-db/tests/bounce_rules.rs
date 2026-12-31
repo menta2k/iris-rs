@@ -28,6 +28,7 @@ fn rule(pattern: &str) -> BounceRuleSettings {
         min_attempts: 3,
         suppress_ttl: Some(3_600),
         enabled: true,
+        cause: None,
     }
 }
 

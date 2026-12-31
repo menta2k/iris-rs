@@ -391,6 +391,8 @@ pub struct NewMailRecord {
     pub provider: Option<String>,
     /// The routing rule that matched. Empty: none did. `None`: not known.
     pub routing_rule: Option<String>,
+    /// Name of the [`crate::cause::Cause`] of a failure. `None`: no failure, or not judged.
+    pub cause: Option<String>,
 }
 
 /// Filters for the Mail Logs query.
@@ -404,6 +406,8 @@ pub struct MailRecordFilter {
     pub classification: Option<String>,
     /// Name of a routing rule. Empty: mail that no rule matched.
     pub routing_rule: Option<String>,
+    /// Name of a cause of failures (spec 037).
+    pub cause: Option<String>,
 }
 
 /// Persistence for mail records (the ingested KumoMTA logs).
@@ -514,6 +518,12 @@ pub enum IngestEffect {
     },
     /// Forget the failures of this address.
     Delivered { address: String },
+    /// Count a failure towards the threshold of its cause (spec 037). `legacy`: what
+    /// else happens, as before; nothing if the policy of the cause is on.
+    Cause {
+        count: crate::cause_policy::CauseCount,
+        legacy: Box<IngestEffect>,
+    },
 }
 
 /// What ingesting one event changed.
@@ -537,6 +547,14 @@ pub trait IngestRepository: Send + Sync {
     /// Store something that is not the result of its message, once per `key` (spec
     /// 012). True if it is new.
     async fn ingest_event(&self, record: NewMailRecord, key: &str) -> DomainResult<bool>;
+    /// Store a failed attempt like [`Self::ingest_event`], together with what it means
+    /// for its recipient (spec 037), all or nothing and once per `key`.
+    async fn ingest_attempt(
+        &self,
+        record: NewMailRecord,
+        key: &str,
+        effect: IngestEffect,
+    ) -> DomainResult<IngestOutcome>;
     async fn ingest_dsn(&self, dsn: NewDsn, effect: IngestEffect) -> DomainResult<IngestOutcome>;
     /// Whom the message was sent to, if Mail Logs (still) know it.
     async fn message_recipient(&self, message_id: &str) -> DomainResult<Option<String>>;

@@ -125,6 +125,7 @@ impl Harness {
         let suppressions = Arc::new(PgSuppressionRepository::new(pool.clone(), None));
         let tls = Arc::new(PgTlsPolicyRepository::new(pool.clone()));
         let bounces = Arc::new(PgBounceRuleRepository::new(pool.clone()));
+        let causes = Arc::new(iris_db::PgCausePolicyRepository::new(pool.clone()));
         let feedback = Arc::new(PgFeedbackRepository::new(pool.clone()));
         let dmarc = Arc::new(PgDmarcRepository::new(pool.clone()));
         let inbound = Arc::new(PgInboundRepository::new(pool.clone()));
@@ -223,6 +224,7 @@ impl Harness {
             suppressions,
             tls,
             bounces,
+            causes,
             dsn: Arc::new(PgDsnRepository::new(pool.clone())),
             feedback,
             dmarc,
