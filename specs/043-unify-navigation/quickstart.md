@@ -45,3 +45,11 @@ The compatibility matrix is exercised by `frontend/tests/unify-navigation.spec.t
 ## Rollback
 
 Deploy the previous frontend bundle if navigation must be rolled back. The previous URLs and server endpoints remain valid. No migration or policy reapply is required. Check signed-in access to Alerts and Mail Logs and verify a retained Config History bookmark after rollback.
+
+
+## Verification results
+
+- 271 frontend tests and 11 authenticated Chromium tests passed. The compatibility matrix resolved all 49 paths, with keyboard access to all 24 destinations at 320 and 1440 pixels.
+- The incident fixture restored its original page, filter and focus. Negative cases verified stale versions, canceled navigation with dirty edits, permission denial without data, and no new writes.
+- Full Rust and coverage runs each passed 1,329 tests with 29 ignored. Rust formatting, Clippy, policy byte comparisons, frontend build and lint passed.
+- Workspace line coverage was 80.73%, with iris-api at 93.99%. Five crates fell below the 80% per-crate target. The five crates are iris, iris-acme, iris-llm, iris-monitoring and iris-redis. This change only adds Rust tests.

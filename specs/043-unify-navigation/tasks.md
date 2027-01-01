@@ -54,7 +54,7 @@
 
 - [x] T015 Exercise FR-005 and FR-006 against `frontend/e2e/admin-unify-navigation.spec.ts` including denied access, stale state, redaction and audit. A deleted identity, ambiguous historical name or expired version must never open a different current object. A group with zero visible tabs disappears.
 - [x] T016 Verify route and typed consumer compatibility in `frontend/src/router/index.ts`. Verify route ownership and permission combinations against [navigation.md](contracts/navigation.md). Avoid fetching every tab to construct counts.
-- [ ] T017 Run `specs/043-unify-navigation/quickstart.md`, formatting, Clippy, policy byte comparison and per-crate coverage. Document the workflow and rollback in `docs/release-notes.md` and record evidence for SC-001–003.
+- [x] T017 Run `specs/043-unify-navigation/quickstart.md`, formatting, Clippy, policy byte comparison and per-crate coverage. Document the workflow and rollback in `docs/release-notes.md` and record evidence for SC-001–003.
 
 ## Dependencies & Execution Order
 
