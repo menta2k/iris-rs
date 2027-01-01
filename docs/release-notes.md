@@ -4,6 +4,8 @@
 
 - Bounces, Classification rules and Suppression policy now share an SMTP response tester. Rule editors can preview an unsaved draft against recent replies, and suppression lookup shows recorded address and domain decisions. [Validation and rollback](../specs/046-explain-suppressions/quickstart.md#rollback)
 
+- VMTAs & IPs keeps the selected VMTA across configuration, group membership, IP health and warm-up. Source details show routing dependencies, provider rates and matching message activity. Disabling a VMTA prompts for review of visible dependencies. Warm-up changes from either view reject stale schedules. [Validation and rollback](../specs/047-manage-sending-sources/quickstart.md#rollback)
+
 ## v0.24.0 — Admin navigation, Messages and Sending Domains
 
 - Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.

@@ -117,7 +117,12 @@ impl WarmupJob {
         let Some(step) = next_step(&schedule, &signals, in_force, now) else {
             return Ok(schedule);
         };
-        if self.schedules.advance(&schedule, &step, None).await? {
+        if self
+            .schedules
+            .advance(&schedule, &step, None)
+            .await?
+            .is_some()
+        {
             if let Some((kind, detail)) = &step.event {
                 tracing::info!(source, kind, detail, "warm-up");
             }

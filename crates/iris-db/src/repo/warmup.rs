@@ -1,6 +1,7 @@
 //! Warm-up schedules and what happened to them (spec 016).
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use iris_core::warmup::{
     RateLimits, WarmupEvent, WarmupRepository, WarmupSchedule, WarmupSettings, WarmupStatus,
     WarmupStep,
@@ -197,7 +198,8 @@ impl WarmupRepository for PgWarmupRepository {
             "UPDATE warmup_schedules SET vmta_id = $4, plan = $5, auto_resume = $6,
                  max_bounce_rate = $7, max_deferral_rate = $8, max_complaint_rate = $9,
                  updated_at = clock_timestamp()
-             WHERE id = $1 AND status = $2 AND stage = $3 AND updated_at = $10",
+             WHERE id = $1 AND status = $2 AND stage = $3 AND updated_at = $10
+                 AND vmta_id IS NOT DISTINCT FROM $11",
         )
         .bind(before.id)
         .bind(before.status.as_str())
@@ -209,6 +211,7 @@ impl WarmupRepository for PgWarmupRepository {
         .bind(new.limits.max_deferral_rate)
         .bind(new.limits.max_complaint_rate)
         .bind(before.updated_at)
+        .bind(before.vmta_id)
         .execute(&mut *tx)
         .await
         .map_err(map_sqlx)?;
@@ -233,14 +236,15 @@ impl WarmupRepository for PgWarmupRepository {
         before: &WarmupSchedule,
         step: &WarmupStep,
         actor: Option<&str>,
-    ) -> DomainResult<bool> {
+    ) -> DomainResult<Option<DateTime<Utc>>> {
         let next = &step.next;
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
-        let done = sqlx::query(
+        let revision = sqlx::query_scalar(
             "UPDATE warmup_schedules SET status = $4, stage = $5, stage_since = $6,
                  pause_reason = $7, paused_by_iris = $8, signals_since = $9, good_since = $10, ip = $12,
                  updated_at = clock_timestamp()
-             WHERE id = $1 AND status = $2 AND stage = $3 AND updated_at = $11",
+             WHERE id = $1 AND status = $2 AND stage = $3 AND updated_at = $11
+                 AND vmta_id IS NOT DISTINCT FROM $13 RETURNING updated_at",
         )
         .bind(before.id)
         .bind(before.status.as_str())
@@ -254,31 +258,46 @@ impl WarmupRepository for PgWarmupRepository {
         .bind(next.good_since)
         .bind(before.updated_at)
         .bind(&next.warmed_ip)
-        .execute(&mut *tx)
+        .bind(before.vmta_id)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(map_sqlx)?;
-        if done.rows_affected() == 0 {
+        let Some(revision) = revision else {
             // Dropping it would keep its locks until the connection is used again.
             tx.rollback().await.map_err(map_sqlx)?;
-            return Ok(false);
-        }
+            return Ok(None);
+        };
         if let Some((kind, detail)) = &step.event {
             record(&mut tx, next, kind, actor, detail)
                 .await
                 .map_err(map_sqlx)?;
         }
         tx.commit().await.map_err(map_sqlx)?;
-        Ok(true)
+        Ok(Some(revision))
     }
 
-    async fn delete(&self, id: Uuid) -> DomainResult<()> {
-        let done = sqlx::query("DELETE FROM warmup_schedules WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map_err(map_sqlx)?;
+    async fn delete(
+        &self,
+        id: Uuid,
+        revision: Option<DateTime<Utc>>,
+        vmta_id: Option<Uuid>,
+    ) -> DomainResult<()> {
+        let done = sqlx::query(
+            "DELETE FROM warmup_schedules WHERE id = $1 AND ($2::timestamptz IS NULL
+             OR (updated_at = $2 AND vmta_id IS NOT DISTINCT FROM $3))",
+        )
+        .bind(id)
+        .bind(revision)
+        .bind(vmta_id)
+        .execute(&self.pool)
+        .await
+        .map_err(map_sqlx)?;
         if done.rows_affected() == 0 {
-            return Err(DomainError::not_found("there is no such warm-up"));
+            return Err(if revision.is_some() {
+                changed_meanwhile()
+            } else {
+                DomainError::not_found("there is no such warm-up")
+            });
         }
         Ok(())
     }

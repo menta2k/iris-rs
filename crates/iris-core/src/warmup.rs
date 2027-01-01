@@ -526,14 +526,20 @@ pub trait WarmupRepository: Send + Sync {
         new: &WarmupSettings,
         actor: &str,
     ) -> DomainResult<WarmupSchedule>;
-    /// Stores `step`. False if `before` is not the current state any more.
+    /// Stores `step` and returns its revision if `before` is still current.
     async fn advance(
         &self,
         before: &WarmupSchedule,
         step: &WarmupStep,
         actor: Option<&str>,
-    ) -> DomainResult<bool>;
-    async fn delete(&self, id: Uuid) -> DomainResult<()>;
+    ) -> DomainResult<Option<DateTime<Utc>>>;
+    /// With a revision, delete only the schedule and assignment the caller read.
+    async fn delete(
+        &self,
+        id: Uuid,
+        revision: Option<DateTime<Utc>>,
+        vmta_id: Option<Uuid>,
+    ) -> DomainResult<()>;
     /// Newest first.
     async fn events(&self, id: Uuid, limit: i64) -> DomainResult<Vec<WarmupEvent>>;
 }

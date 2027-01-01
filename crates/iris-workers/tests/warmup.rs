@@ -95,7 +95,7 @@ impl Env {
             event: Some(("started", String::new())),
         };
         let by = Some("kim@example.com");
-        assert!(env.repo.advance(&draft, &step, by).await.unwrap());
+        assert!(env.repo.advance(&draft, &step, by).await.unwrap().is_some());
         Some(env)
     }
 
@@ -265,11 +265,16 @@ async fn bad_rates_pause_it_and_a_person_can_go_on() {
         next: iris_core::warmup::resumed(&paused, Some(now), now),
         event: Some(("resumed", String::new())),
     };
-    assert!(env.repo.advance(&paused, &step, Some("kim")).await.unwrap());
+    assert!(env
+        .repo
+        .advance(&paused, &step, Some("kim"))
+        .await
+        .unwrap()
+        .is_some());
     env.job.tick().await.unwrap();
     assert_eq!(env.now().await.status, WarmupStatus::Active);
     let twice = env.repo.advance(&paused, &step, Some("kim")).await.unwrap();
-    assert!(!twice, "it is not paused any more");
+    assert!(twice.is_none(), "it is not paused any more");
 }
 
 #[tokio::test]

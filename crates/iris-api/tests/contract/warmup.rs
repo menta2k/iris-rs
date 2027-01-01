@@ -395,3 +395,173 @@ async fn reading_and_writing_need_permissions() {
         );
     }
 }
+
+#[tokio::test]
+async fn shared_address_sources_preserve_identity_and_access() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let owner = h.owner_token().await;
+    let reader = h.token_with("vmta:read").await;
+    let outsider = h.token_with("mail:read").await;
+    let first = vmta(&h, "first", "192.0.2.47").await;
+    let second = vmta(&h, "second", "192.0.2.47").await;
+    let disabled = vmta(&h, "disabled", "192.0.2.48").await;
+    h.exec("UPDATE vmtas SET enabled = false WHERE name = 'disabled'")
+        .await;
+    h.exec("INSERT INTO warmup_schedules (ip) VALUES ('192.0.2.47')")
+        .await;
+    for (name, member) in [("primary", &first), ("secondary", &second)] {
+        let (status, reply) = call(
+            &h,
+            &owner,
+            "POST",
+            "/vmta-groups",
+            json!({"name": name, "members": [{"vmta_id": member}]}),
+        )
+        .await;
+        assert_eq!(status, 201, "{reply}");
+    }
+    assert_eq!(
+        call(
+            &h,
+            &owner,
+            "PUT",
+            "/default-route",
+            json!({"egress_pool": "primary"})
+        )
+        .await
+        .0,
+        200
+    );
+    for (id, name, enabled) in [
+        (&first, "first", true),
+        (&second, "second", true),
+        (&disabled, "disabled", false),
+    ] {
+        let path = format!("/sending-ips/{id}");
+        let (status, reply) = call(&h, &reader, "GET", &path, Value::Null).await;
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(reply["data"]["vmta_id"], *id);
+        assert_eq!(reply["data"]["name"], name);
+        assert_eq!(reply["data"]["enabled"], enabled);
+        assert!(reply["data"]["warmup"].is_null());
+        assert_eq!(call(&h, &outsider, "GET", &path, Value::Null).await.0, 403);
+    }
+    let (_, groups) = call(&h, &reader, "GET", "/vmta-groups", Value::Null).await;
+    assert_eq!(groups["data"][0]["members"][0]["vmta_id"], first);
+    assert_eq!(groups["data"][1]["members"][0]["vmta_id"], second);
+    for path in ["/default-route", "/routing-rules"] {
+        assert_eq!(call(&h, &reader, "GET", path, Value::Null).await.0, 403);
+        assert_eq!(call(&h, &owner, "GET", path, Value::Null).await.0, 200);
+    }
+    let (_, warmups) = call(&h, &reader, "GET", "/warmup-schedules", Value::Null).await;
+    assert!(warmups["data"][0]["vmta_id"].is_null());
+    assert_eq!(warmups["data"][0]["ip"], "192.0.2.47");
+}
+
+#[tokio::test]
+async fn stale_warmup_mutations_are_rejected_after_reassignment() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let owner = h.owner_token().await;
+    let reader = h.token_with("vmta:read").await;
+    let first = vmta(&h, "first", "192.0.2.47").await;
+    let second = vmta(&h, "second", "192.0.2.47").await;
+    let (status, reply) = call(
+        &h,
+        &owner,
+        "POST",
+        "/warmup-schedules",
+        json!({"vmta_id": first, "plan": [50, 100]}),
+    )
+    .await;
+    assert_eq!(status, 201, "{reply}");
+    let id = reply["data"]["id"].as_str().unwrap();
+    let path = format!("/warmup-schedules/{id}");
+    let revision = reply["data"]["updated_at"]
+        .as_str()
+        .unwrap_or("2027-01-01T01:00:00Z");
+    let stale = format!("?expected_vmta_id={first}&expected_updated_at={revision}");
+    let (status, changed) = call(&h, &owner, "PATCH", &path, json!({"vmta_id": second})).await;
+    assert_eq!(status, 200, "{changed}");
+    for (method, suffix, body) in [
+        ("POST", "/start", Value::Null),
+        ("PATCH", "", json!({"plan": [100, 200]})),
+        ("DELETE", "", Value::Null),
+    ] {
+        let target = format!("{path}{suffix}{stale}");
+        assert_eq!(
+            call(&h, &reader, method, &target, body.clone()).await.0,
+            403
+        );
+        let (status, reply) = call(&h, &owner, method, &target, body).await;
+        assert_eq!(status, 409, "{method} {target}: {reply}");
+    }
+    let fresh = changed["data"]["updated_at"].as_str().unwrap();
+    let expected =
+        |revision: &str| format!("?expected_vmta_id={second}&expected_updated_at={revision}");
+    let (status, started) = call(
+        &h,
+        &owner,
+        "POST",
+        &format!("{path}/start{}", expected(fresh)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(started["data"]["vmta_id"], second);
+    let revision = started["data"]["updated_at"].as_str().unwrap();
+    let (status, paused) = call(
+        &h,
+        &owner,
+        "POST",
+        &format!("{path}/pause{}", expected(revision)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200, "{paused}");
+    let (status, _) = call(
+        &h,
+        &owner,
+        "POST",
+        &format!("{path}/resume{}", expected(revision)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 409);
+    let revision = paused["data"]["updated_at"].as_str().unwrap();
+    let (status, resumed) = call(
+        &h,
+        &owner,
+        "POST",
+        &format!("{path}/resume{}", expected(revision)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200, "{resumed}");
+    let (_, history) = call(&h, &reader, "GET", &format!("{path}/events"), Value::Null).await;
+    assert_eq!(history["data"].as_array().unwrap().len(), 5);
+    assert_eq!(history["data"][0]["kind"], "resumed");
+    assert!(history["data"][0]["actor"].as_str().unwrap().contains('@'));
+    let revision = resumed["data"]["updated_at"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &h,
+            &owner,
+            "DELETE",
+            &format!("{path}{}", expected(revision)),
+            Value::Null
+        )
+        .await
+        .0,
+        204
+    );
+    let audits: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_entries WHERE action LIKE 'warmup.%'")
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(audits, 6);
+}

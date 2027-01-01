@@ -3,6 +3,7 @@ import { normalizeDomainName } from '../../services/domainInventory'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import SavedFilters from '../../components/SavedFilters.vue'
 import DataTable from '../../components/DataTable.vue'
+import { fetchSourceDependencies, sourceId } from '../../services/sendingIps'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ask, notify } from '../../services/feedback'
 import { useRoute } from 'vue-router'
@@ -198,7 +199,7 @@ async function missing() {
   await refresh()
   if (turn === generation && !error.value) error.value = 'This record is no longer available.'
 }
-const canAct = computed(() => bounceRows.value || reports.value || probes.value || canEdit.value || canDelete.value || canRunRowAction.value || (spec.value.signing && canWrite.value))
+const canAct = computed(() => spec.value.path === '/vmtas' || bounceRows.value || reports.value || probes.value || canEdit.value || canDelete.value || canRunRowAction.value || (spec.value.signing && canWrite.value))
 const singular = computed(
   () => spec.value.singular ?? spec.value.title.replace(/s$/, '').toLowerCase(),
 )
@@ -246,10 +247,13 @@ async function closeForm() {
   if (initial.value !== JSON.stringify(form) && !(await ask('Discard your unsaved changes?', 'Discard'))) return
   showAdd.value = false
 }
+const sourceScoped = computed(() => spec.value.path === '/vmtas' && 'vmta_id' in route.query)
 const filteredRows = computed<Row[]>(() => {
   const exact = spec.value.path === '/routing-rules' ? route.query?.rule :
     spec.value.path === '/vmtas' ? route.query?.vmta : undefined
-  let scoped = typeof exact === 'string' && exact ? rows.value.filter(row => row.name === exact) : rows.value
+  let scoped = sourceScoped.value
+    ? rows.value.filter(row => row.id === sourceId(route.query.vmta_id))
+    : typeof exact === 'string' && exact ? rows.value.filter(row => row.name === exact) : rows.value
   if (domainScope.value && !spec.value.paged) {
     const domain = normalizeDomainName(domainScope.value)
     scoped = domain ? scoped.filter(row => spec.value.signing ? normalizeDomainName(row.domain) === domain :
@@ -343,6 +347,27 @@ async function submit(): Promise<void> {
       // Single endpoint handles both create and edit (keyed on a body field).
       await upsertResource(spec.value.path, body)
     } else if (editingId.value) {
+      if (spec.value.path === '/vmtas' && body.enabled === false) {
+        const id = sourceId(editingId.value)
+        const current = (await listResource<Row>('/vmtas')).find(row => row.id === id)
+        if (!id || !current || typeof current.name !== 'string') {
+          throw new Error('This VMTA is no longer available.')
+        }
+        if (current.enabled) {
+          const dependencies = await fetchSourceDependencies({ vmta_id: id, name: current.name }, auth.can('routing:read'))
+          if (turn !== generation) return
+          const names = (items: { name: string; enabled: boolean }[]) =>
+            items.map(item => item.name + (item.enabled ? '' : ' (disabled)')).join(', ') || 'None found'
+          const message = [
+            `Disable ${current.name}?`,
+            `Groups: ${names(dependencies.groups)}`,
+            `Routing rules: ${names(dependencies.rules)}`,
+            `Default route: ${dependencies.defaultRoute ?? 'No dependency found'}`,
+          ]
+          if (dependencies.incomplete) message.push('Dependency information is incomplete. Some routing or group data is unavailable.')
+          if (!(await ask(message.join('\n'), 'Disable VMTA')) || turn !== generation) return
+        }
+      }
       await updateResource(spec.value.path, editingId.value, body)
     } else {
       await createResource(spec.value.path, body)
@@ -425,7 +450,7 @@ onMounted(() => {
 
 // Re-initialize when navigating between resource routes that share this component.
 watch(
-  [() => route.meta.resource, domainScope],
+  [() => route.meta.resource, domainScope, () => sourceScoped.value ? route.query.vmta_id : undefined],
   () => {
     spec.value = resolveSpec()
     resetForm()
@@ -606,13 +631,17 @@ watch(
       <span v-if="!spec.paged" class="count">{{ filteredRows.length }} of {{ rows.length }}</span>
     </div>
 
+    <p v-if="sourceScoped"><RouterLink to="/outbound/vmtas">All VMTAs</RouterLink></p>
     <SavedFilters :scope="spec.path" :filters="{q:query}" @apply="query=$event.q" />
     <Pager v-if="spec.paged" v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <DataTable :key="spec.path" :name="spec.title" :rows="filteredRows" :columns="spec.columns"
       :value="(row,c)=>display(row[c],c)" :loading="loading" :error="error" :actions="canAct" :paged="!!spec.paged"
-      :exportable="!!spec.paged" :empty="query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
+      :exportable="!!spec.paged" :empty="sourceScoped && !query ? 'The selected VMTA is unavailable.' : query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
       <template #cause="{row}">{{ causeLabel(typeof row.cause === 'string' ? row.cause : null) || 'Unknown' }}</template>
       <template #actions="{row}">
+        <RouterLink v-if="spec.path === '/vmtas' && sourceId(row.id)"
+          :to="{ name: 'sending-source', params: { id: sourceId(row.id)! } }"
+          :data-return-focus="'vmta-' + row.id">Source details</RouterLink>
         <template v-if="bounceRows">
           <button v-if="typeof row.response === 'string' && row.response.trim()" type="button" class="btn-ghost" @click="bounceReply = row.response">Test reply</button>
           <RouterLink v-if="row.recipient" :to="{ path: '/domain-safety/suppressions', query: { search: String(row.recipient) } }">Suppression history</RouterLink>

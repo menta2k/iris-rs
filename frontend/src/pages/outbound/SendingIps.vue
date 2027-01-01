@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { useViewQuery } from '../../composables/useViewQuery'
 import PageHeader from '../../components/PageHeader.vue'
 import { finished, formatRate } from '../../services/analytics'
-import { fetchSendingIps, IP_STATE, type SendingIp } from '../../services/sendingIps'
+import { fetchSendingIps, IP_STATE, sourceId, type SendingIp } from '../../services/sendingIps'
 
 const ips = ref<SendingIp[] | null>(null)
 const error = ref('')
-const address = useViewQuery().get('address')
-const matches = computed(() => (ips.value ?? []).filter(source => !address || source.ip === address))
+const route = useRoute()
+const view = useViewQuery()
+const address = computed(() => view.get('address'))
+const scoped = computed(() => 'vmta_id' in route.query)
+const selected = computed(() => sourceId(route.query.vmta_id))
+const matches = computed(() => (ips.value ?? []).filter(source =>
+  (!scoped.value || source.vmta_id === selected.value) && (!address.value || source.ip === address.value),
+))
 
 const lists = (ip: SendingIp): string => {
   if (!ip.lists_asked) return 'Not checked'
@@ -38,8 +45,9 @@ onMounted(async () => {
       title="Sending IPs"
       description="How receivers see each address you send from, by the mail of the last 24 hours."
     />
-    <RouterLink v-if="address" to="/outbound/sending-ips">All sending IPs</RouterLink>
-    <p v-if="address && ips && !matches.length" role="status">No current VMTA has this sending IP.</p>
+    <RouterLink v-if="address || scoped" to="/outbound/sending-ips">All sending IPs</RouterLink>
+    <p v-if="scoped && ips && !matches.length" role="status">The selected VMTA is unavailable.</p>
+    <p v-else-if="address && ips && !matches.length" role="status">No current VMTA has this sending IP.</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="!ips && !error" class="soft">Loading addresses…</p>
     <p v-else-if="ips && !ips.length" class="soft">
@@ -61,7 +69,7 @@ onMounted(async () => {
           <tr v-for="ip in matches" :key="ip.vmta_id">
             <td>
               <router-link :to="`/outbound/sending-ips/${ip.vmta_id}`" :data-return-focus="'ip-' + ip.vmta_id">{{ ip.name }}</router-link>
-              <span class="soft sub">{{ ip.ip }}<template v-if="!ip.enabled">, off</template></span>
+              <span class="soft sub">{{ ip.ip }}<template v-if="!ip.enabled">, disabled</template></span>
             </td>
             <td class="state">
               <span :class="['badge', IP_STATE[ip.state][1]]">{{ IP_STATE[ip.state][0] }}</span>
