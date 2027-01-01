@@ -369,6 +369,9 @@ pub async fn list_dmarc_reports(
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "org_name": r.org_name, "report_id": r.report_id, "domain": r.domain,
             "received_at": r.received_at.to_rfc3339(),
+            "date_begin": r.date_begin.map(|d| d.to_rfc3339()),
+            "date_end": r.date_end.map(|d| d.to_rfc3339()),
+            "policy_p": r.policy_p, "policy_pct": r.policy_pct,
             "records": r.records.iter().map(|rec| json!({
                 "source_ip": rec.source_ip, "count": rec.count, "disposition": rec.disposition,
                 "dkim_result": rec.dkim_result, "spf_result": rec.spf_result,
@@ -387,4 +390,50 @@ pub async fn dmarc_domains(
     Ok(Json(
         json!({ "data": domains.iter().map(|(d, n)| json!({ "domain": d, "reports": n })).collect::<Vec<_>>() }),
     ))
+}
+
+/// The longest period the statistics count back, and the longest reporter name.
+const MAX_STATS_DAYS: u32 = 3_650;
+const MAX_REPORTER_CHARS: usize = 255;
+
+#[derive(Debug, Deserialize)]
+pub struct DmarcStatsQuery {
+    domain: Option<String>,
+    reporter: Option<String>,
+    /// Only reports whose period began in the last so many days.
+    days: Option<u32>,
+}
+
+/// `GET /dmarc/stats`: the reports counted together. See `iris_core::dmarc_stats`.
+pub async fn dmarc_stats(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Query(q): Query<DmarcStatsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::MailRead)?;
+    let given = |text: Option<String>| text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+    let domain = given(q.domain)
+        .map(|d| iris_core::onboarding::normalise_domain(&d))
+        .transpose()?;
+    let reporter = given(q.reporter);
+    if reporter
+        .as_ref()
+        .is_some_and(|r| r.chars().count() > MAX_REPORTER_CHARS)
+    {
+        return Err(DomainError::validation("the reporter name is too long").into());
+    }
+    if q.days.is_some_and(|d| d == 0 || d > MAX_STATS_DAYS) {
+        let text = format!("days must be between 1 and {MAX_STATS_DAYS}");
+        return Err(DomainError::validation(text).into());
+    }
+    let from = q
+        .days
+        .map(|d| chrono::Utc::now() - chrono::Duration::days(i64::from(d)));
+    let filter = iris_core::dmarc_stats::DmarcFilter {
+        domain,
+        reporter,
+        from,
+    };
+    let stats = s.services()?.dmarc.stats(&filter).await?;
+    Ok(Json(json!({ "data": stats })))
 }

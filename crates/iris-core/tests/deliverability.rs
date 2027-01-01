@@ -190,9 +190,12 @@ fn parses_dmarc_aggregate_report() {
       <report_metadata>
         <org_name>google.com</org_name>
         <report_id>12345</report_id>
+        <date_range><begin>1704067200</begin><end>1704153600</end></date_range>
       </report_metadata>
       <policy_published>
         <domain>example.com</domain>
+        <p>quarantine</p>
+        <pct>50</pct>
       </policy_published>
       <record>
         <row>
@@ -210,6 +213,17 @@ fn parses_dmarc_aggregate_report() {
     assert_eq!(report.org_name.as_deref(), Some("google.com"));
     assert_eq!(report.report_id.as_deref(), Some("12345"));
     assert_eq!(report.domain.as_deref(), Some("example.com"));
+    assert_eq!(report.policy_p.as_deref(), Some("quarantine"));
+    assert_eq!(report.policy_pct, Some(50));
+    let day = |at: Option<chrono::DateTime<chrono::Utc>>| at.map(|d| d.to_rfc3339());
+    assert_eq!(
+        day(report.date_begin).as_deref(),
+        Some("2024-01-01T00:00:00+00:00")
+    );
+    assert_eq!(
+        day(report.date_end).as_deref(),
+        Some("2024-01-02T00:00:00+00:00")
+    );
     assert_eq!(report.records.len(), 1);
     let rec = &report.records[0];
     assert_eq!(rec.source_ip.as_deref(), Some("203.0.113.5"));

@@ -18,6 +18,7 @@ mod dashboard;
 mod deliverability;
 mod deployment;
 mod dkim_rotation;
+mod dmarc_stats;
 mod domain_health;
 mod inbound;
 mod ingest;

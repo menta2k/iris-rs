@@ -16,7 +16,7 @@
   {"method":"GET","path":"/bounces","permission":"mail:read","input":"-","output":"[]id,recipient:?,domain:?,classification:?,response:?,occurred_at","status":200,"paged":true},
   {"method":"GET","path":"/dsn-messages","permission":"mail:read","input":"-","output":"[]id,recipient:?,classification:?,diagnostic:?,occurred_at","status":200,"paged":true},
   {"method":"GET","path":"/feedback-reports","permission":"mail:read","input":"-","output":"[]id,feedback_type:?,original_rcpt:?,verified:b,occurred_at","status":200,"paged":true},
-  {"method":"GET","path":"/dmarc/reports","permission":"mail:read","input":"-","output":"[]id,org_name:?,domain:?,report_id:?,received_at,records:a","status":200,"paged":true},
+  {"method":"GET","path":"/dmarc/reports","permission":"mail:read","input":"-","output":"[]id,org_name:?,domain:?,report_id:?,received_at,date_begin:?,date_end:?,policy_p:?,policy_pct:j,records:a","status":200,"paged":true},
   {"method":"GET","path":"/rspamd-results","permission":"rspamd:read","input":"-","output":"[]id,message_id,score:n,action,occurred_at","status":200,"paged":true},
   {"method":"GET","path":"/monitoring/probes","permission":"monitoring:read","input":"-","output":"[]id,subject,status,placement:?,reason:?,sent_at","status":200,"paged":true},
   {"method":"PATCH","path":"/dkim-domains/{id}/enabled","permission":"dkim:write","input":"enabled:b","output":"id,enabled:b","status":200},

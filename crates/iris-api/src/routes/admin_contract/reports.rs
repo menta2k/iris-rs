@@ -112,6 +112,10 @@ fn dmarc(doc: &mut OpenApi) {
             ("report_id", nullable()),
             ("domain", nullable()),
             ("received_at", string()),
+            ("date_begin", nullable()),
+            ("date_end", nullable()),
+            ("policy_p", nullable()),
+            ("policy_pct", json_value()),
             ("records", Array::new(record).into()),
         ]),
     );

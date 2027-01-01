@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::dmarc_stats::{DmarcFilter, DmarcStats};
 use crate::entity::{AutomationRule, DeliveryBlueprint, Listener, RoutingRule, Vmta, VmtaGroup};
 use crate::error::DomainResult;
 use crate::model::{Page, Pagination, Search};
@@ -670,6 +671,10 @@ pub trait DmarcRepository: Send + Sync {
         domain: Option<&str>,
     ) -> DomainResult<Page<DmarcReport>>;
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>>;
+    /// The reports of the filter, counted together.
+    async fn stats(&self, _filter: &DmarcFilter) -> DomainResult<DmarcStats> {
+        Ok(DmarcStats::default())
+    }
 }
 
 // ---- US5: inbound repositories ----

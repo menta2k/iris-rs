@@ -301,6 +301,13 @@ pub struct DmarcReport {
     pub org_name: Option<String>,
     pub report_id: Option<String>,
     pub domain: Option<String>,
+    /// The period the report covers.
+    pub date_begin: Option<chrono::DateTime<chrono::Utc>>,
+    pub date_end: Option<chrono::DateTime<chrono::Utc>>,
+    /// The policy the domain published then: `none`, `quarantine` or `reject`.
+    pub policy_p: Option<String>,
+    /// The share of mail the policy applies to, in percent.
+    pub policy_pct: Option<i32>,
     pub received_at: chrono::DateTime<chrono::Utc>,
     pub records: Vec<DmarcRecord>,
 }

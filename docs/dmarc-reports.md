@@ -34,6 +34,23 @@ Reports usually arrive once a day per receiver, so the page fills within a day o
 - A report that arrives twice replaces itself.
 - Mail on a bounce address that is not a report is handled as a bounce, as before.
 
+## Read the page
+
+Sending domains → DMARC reports. Above the list of reports, the page counts them together:
+
+| Part | Meaning |
+|---|---|
+| Messages | Mail that receivers saw in the name of your domains, yours or not. |
+| DMARC pass | The share where DKIM or SPF passed in the name of the domain. Green from 95%, yellow from 85%, red below. A little failure is normal (forwarding, mailing lists). |
+| SPF pass, DKIM pass | Each check on its own. Low SPF with high DKIM is common when mail is forwarded. |
+| What receivers did | Accepted (none), quarantined or rejected, as the receiver applied the policy. |
+| Messages per day | By the day (UTC) a report's period began, split into passed and not passed. |
+| Largest sending addresses | The 25 addresses with the most mail. An address you do not know with only failures is someone else using your domain. |
+| By domain, By reporter | Choose a row to see only that domain or that reporter's reports. |
+
+The filters are domain, reporter and period. The domain also narrows the list of reports below;
+the reporter and the period narrow the numbers only.
+
 ## Limits
 
 - Anybody can send mail to the report address, so a report is information, not proof. It never

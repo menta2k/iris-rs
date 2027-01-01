@@ -250,3 +250,82 @@ async fn dmarc_domain_scope_is_exact_and_is_applied_before_pagination() {
     let invalid = "/api/v1/dmarc/reports?domain=%2F";
     assert_eq!(h.request("GET", invalid, Some(&mail), None).await.0, 400);
 }
+
+#[tokio::test]
+async fn dmarc_stats_count_the_reports_together() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    h.exec(
+        "INSERT INTO dmarc_reports (org_name, report_id, domain, date_begin, policy_p, policy_pct)
+         VALUES ('google.com','g1','Example.Test.', now() - interval '2 days', 'reject', 100),
+                ('yahoo.com','y1','example.test', now() - interval '40 days', 'none', NULL),
+                ('google.com','g2','other.test', now() - interval '1 day', 'none', NULL)",
+    )
+    .await;
+    h.exec(
+        "INSERT INTO dmarc_records (report_id, source_ip, count, disposition, dkim_result, spf_result)
+         SELECT id, '192.0.2.1', 10, 'none', 'pass', 'fail' FROM dmarc_reports WHERE report_id = 'g1'
+         UNION ALL SELECT id, '192.0.2.9', 4, 'reject', 'fail', 'fail' FROM dmarc_reports WHERE report_id = 'g1'
+         UNION ALL SELECT id, '192.0.2.1', 6, 'none', 'pass', 'pass' FROM dmarc_reports WHERE report_id = 'y1'
+         UNION ALL SELECT id, '192.0.2.1', 1, '', 'fail', 'pass' FROM dmarc_reports WHERE report_id = 'g2'",
+    )
+    .await;
+    let stats = |query: &'static str| {
+        let (h, t) = (&h, &t);
+        async move {
+            let path = format!("/api/v1/dmarc/stats{query}");
+            let (status, body) = h.request("GET", &path, Some(t), None).await;
+            assert_eq!(status, 200, "{body}");
+            body["data"].clone()
+        }
+    };
+    let all = stats("").await;
+    let totals = ["total_messages", "dmarc_pass", "spf_pass", "dkim_pass"].map(|k| all[k].clone());
+    assert_eq!(totals, [json!(21), json!(17), json!(7), json!(16)], "{all}");
+    assert_eq!(
+        all["dispositions"][0],
+        json!({"label": "none", "count": 17})
+    );
+    assert_eq!(
+        all["top_sources"][0],
+        json!({"ip": "192.0.2.1", "total": 17, "pass": 17, "fail": 0})
+    );
+    assert_eq!(
+        all["domains"][0],
+        json!({"name": "example.test", "messages": 20, "pass": 16})
+    );
+    assert_eq!(all["series"].as_array().unwrap().len(), 3);
+
+    let one = stats("?domain=EXAMPLE.test&reporter=google.com&days=30").await;
+    assert_eq!(one["total_messages"], 14, "{one}");
+    assert_eq!(one["dmarc_pass"], 10);
+    let names: Vec<_> = one["reporters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [json!("google.com")],
+        "yahoo reported before the period"
+    );
+    let wider = stats("?domain=example.test&reporter=google.com").await;
+    assert_eq!(wider["reporters"].as_array().unwrap().len(), 2, "{wider}");
+
+    for bad in ["?days=0", "?days=99999", "?domain=%2F"] {
+        let path = format!("/api/v1/dmarc/stats{bad}");
+        let (status, body) = h.request("GET", &path, Some(&t), None).await;
+        assert_eq!(status, 400, "{bad}: {body}");
+    }
+    let (status, _) = h.request("GET", "/api/v1/dmarc/stats", None, None).await;
+    assert_eq!(status, 401);
+
+    let (_, reports) = h
+        .request("GET", "/api/v1/dmarc/reports?q=g1", Some(&t), None)
+        .await;
+    assert_eq!(reports["data"][0]["policy_p"], "reject", "{reports}");
+    assert!(reports["data"][0]["date_begin"].is_string());
+}
