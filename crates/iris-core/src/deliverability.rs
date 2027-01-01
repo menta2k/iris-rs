@@ -133,6 +133,10 @@ pub fn parse_dmarc_xml(xml: &str) -> Result<DmarcReport, crate::error::DomainErr
         org_name: None,
         report_id: None,
         domain: None,
+        date_begin: None,
+        date_end: None,
+        policy_p: None,
+        policy_pct: None,
         received_at: Utc::now(),
         records: Vec::new(),
     };
@@ -199,6 +203,12 @@ fn apply_dmarc_field(
         ("report_metadata", "org_name") => report.org_name = Some(text.to_string()),
         ("report_metadata", "report_id") => report.report_id = Some(text.to_string()),
         ("policy_published", "domain") => report.domain = Some(text.to_string()),
+        ("policy_published", "p") => report.policy_p = Some(text.to_ascii_lowercase()),
+        ("policy_published", "pct") => {
+            report.policy_pct = text.parse().ok().filter(|pct| (0..=100).contains(pct));
+        }
+        ("date_range", "begin") => report.date_begin = unix_time(text),
+        ("date_range", "end") => report.date_end = unix_time(text),
         _ => {}
     }
     if let Some(r) = record {
@@ -211,6 +221,11 @@ fn apply_dmarc_field(
             _ => {}
         }
     }
+}
+
+/// Seconds since 1970, as a report gives its period.
+fn unix_time(text: &str) -> Option<chrono::DateTime<Utc>> {
+    chrono::DateTime::from_timestamp(text.trim().parse().ok()?, 0)
 }
 
 // ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ pub mod deliverability;
 pub mod deployment;
 pub mod dkim_rotation;
 pub mod dmarc_mail;
+pub mod dmarc_stats;
 pub mod dns_servers;
 pub mod domain_health;
 mod domain_name;

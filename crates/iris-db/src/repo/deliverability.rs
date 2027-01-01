@@ -2,6 +2,7 @@
 //! ARF reports, and DMARC aggregate reports.
 
 use async_trait::async_trait;
+use iris_core::dmarc_stats::{DmarcFilter, DmarcStats};
 use iris_core::entity::{
     DkimDomain, DmarcRecord, DmarcReport, DsnMessage, FeedbackLoop, FeedbackReport, TlsPolicy,
 };
@@ -326,8 +327,12 @@ impl DmarcRepository for PgDmarcRepository {
     async fn upsert_report(&self, report: &DmarcReport) -> DomainResult<()> {
         let mut tx = self.pool.begin().await.map_err(map_sqlx)?;
         let row = sqlx::query(
-            "INSERT INTO dmarc_reports (org_name, report_id, domain) VALUES ($1,$2,$3)
-             ON CONFLICT (report_id) DO UPDATE SET org_name = EXCLUDED.org_name
+            "INSERT INTO dmarc_reports
+                 (org_name, report_id, domain, date_begin, date_end, policy_p, policy_pct)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (report_id) DO UPDATE SET org_name = EXCLUDED.org_name,
+                 date_begin = EXCLUDED.date_begin, date_end = EXCLUDED.date_end,
+                 policy_p = EXCLUDED.policy_p, policy_pct = EXCLUDED.policy_pct
              WHERE dmarc_reports.domain IS NOT DISTINCT FROM EXCLUDED.domain
                AND dmarc_reports.org_name IS NOT DISTINCT FROM EXCLUDED.org_name
              RETURNING id",
@@ -335,6 +340,10 @@ impl DmarcRepository for PgDmarcRepository {
         .bind(&report.org_name)
         .bind(&report.report_id)
         .bind(&report.domain)
+        .bind(report.date_begin)
+        .bind(report.date_end)
+        .bind(&report.policy_p)
+        .bind(report.policy_pct)
         .fetch_optional(&mut *tx)
         .await
         .map_err(map_sqlx)?;
@@ -369,7 +378,8 @@ impl DmarcRepository for PgDmarcRepository {
         let (total, reports) = super::admin_search::rows(
             &self.pool,
             &search,
-            "SELECT id,org_name,report_id,domain,received_at FROM dmarc_reports",
+            "SELECT id,org_name,report_id,domain,date_begin,date_end,policy_p,policy_pct,received_at
+             FROM dmarc_reports",
             &["org_name", "domain", "report_id"],
             Some("received_at"),
             |sql| {
@@ -413,6 +423,10 @@ impl DmarcRepository for PgDmarcRepository {
                 org_name: rep.get("org_name"),
                 report_id: rep.get("report_id"),
                 domain: rep.get("domain"),
+                date_begin: rep.get("date_begin"),
+                date_end: rep.get("date_end"),
+                policy_p: rep.get("policy_p"),
+                policy_pct: rep.get("policy_pct"),
                 received_at: rep.get("received_at"),
                 records: children.remove(&id).unwrap_or_default(),
             });
@@ -430,5 +444,8 @@ impl DmarcRepository for PgDmarcRepository {
         )
         .fetch_all(&self.pool).await.map_err(map_sqlx)?;
         Ok(rows.iter().map(|r| (r.get("domain"), r.get("n"))).collect())
+    }
+    async fn stats(&self, filter: &DmarcFilter) -> DomainResult<DmarcStats> {
+        super::dmarc_stats::stats(&self.pool, filter).await
     }
 }

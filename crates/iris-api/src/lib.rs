@@ -407,6 +407,7 @@ pub fn build_router(state: AppState) -> Router {
             "/dmarc/reports",
             get(handlers::deliverability::list_dmarc_reports),
         )
+        .route("/dmarc/stats", get(handlers::deliverability::dmarc_stats))
         .route(
             "/dmarc/domains",
             get(handlers::deliverability::dmarc_domains),

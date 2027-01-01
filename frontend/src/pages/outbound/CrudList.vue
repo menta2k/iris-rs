@@ -26,7 +26,8 @@ import { useAuthStore } from '../../stores/auth'
 import { causeLabel } from '../../services/suppressionCauses'
 import BounceTester from '../../components/BounceTester.vue'
 import ReportEvidence from '../../components/ReportEvidence.vue'
-import DomainCounts from '../../components/DomainCounts.vue'
+import DmarcSummary from '../../components/dmarc/DmarcSummary.vue'
+import { reportCell } from '../../services/dmarc'
 import ResourceActions from '../../components/ResourceActions.vue'
 import { ApiError } from '../../services/http'
 import IntegrationBadge from '../../components/IntegrationBadge.vue'
@@ -621,7 +622,7 @@ watch(
       {{ spec.path === '/routing-rules' ? 'Rules that explicitly match this From domain' : 'Showing records for' }}
       <strong>{{ domainScope }}</strong> · <RouterLink :to="route.path">Show all</RouterLink>
     </p>
-    <DomainCounts v-if="reports && !domainScope" />
+    <DmarcSummary v-if="reports" :domain="domainScope" />
     <aside v-if="bounceReply !== null" v-focus-trap="{ onClose: () => (bounceReply = null) }"
       class="drawer" role="dialog" aria-modal="true" aria-label="Test bounce reply">
       <button type="button" class="btn-ghost" aria-label="Close tester" @click="bounceReply = null">Close</button>
@@ -639,7 +640,7 @@ watch(
     <SavedFilters :scope="spec.path" :filters="{q:query}" @apply="query=$event.q" />
     <Pager v-if="spec.paged" v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <DataTable :key="spec.path" :name="spec.title" :rows="filteredRows" :columns="spec.columns"
-      :value="(row,c)=>display(row[c],c)" :loading="loading" :error="error" :actions="canAct" :paged="!!spec.paged"
+      :value="(row,c)=>(reports && reportCell(row,c)) || display(row[c],c)" :labels="spec.columnLabels" :loading="loading" :error="error" :actions="canAct" :paged="!!spec.paged"
       :exportable="!!spec.paged" :empty="ruleScoped && !query ? 'The selected rule is unavailable.' : sourceScoped && !query ? 'The selected VMTA is unavailable.' : query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
       <template #cause="{row}">{{ causeLabel(typeof row.cause === 'string' ? row.cause : null) || 'Unknown' }}</template>
       <template #actions="{row}">

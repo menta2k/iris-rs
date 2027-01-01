@@ -66,6 +66,8 @@ export interface ResourceSpec {
   fields: FieldSpec[]
   /** Texts to show for values of a column. */
   valueLabels?: Record<string, Record<string, string>>
+  /** Headers that differ from the field's name. */
+  columnLabels?: Record<string, string>
   /** Integration behind this page: shows whether it is live, simulated or off. */
   integration?: IntegrationName
   /** Permission required to create (hides the form if absent). */
@@ -450,9 +452,11 @@ export const RESOURCES: Record<string, ResourceSpec> = {
   dmarc: {
     paged: true,
     title: 'DMARC Reports',
-    description: 'Aggregate DMARC reports grouped by reporting organization and domain.',
+    description:
+      'What receivers report about mail sent in the name of your domains: how much passed DMARC, SPF and DKIM, what they did with it, and which addresses sent it.',
     path: '/dmarc/reports',
-    columns: ['org_name', 'domain', 'report_id', 'received_at'],
+    columns: ['received_at', 'org_name', 'domain', 'date_begin', 'policy_p', 'report_id'],
+    columnLabels: { org_name: 'Reporter', date_begin: 'Report period', policy_p: 'Policy', report_id: 'Report ID' },
     fields: [],
     writePermission: 'mail:read',
     readOnly: true,
