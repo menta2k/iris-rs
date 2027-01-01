@@ -565,3 +565,217 @@ async fn stale_warmup_mutations_are_rejected_after_reassignment() {
             .unwrap();
     assert_eq!(audits, 6);
 }
+
+#[tokio::test]
+async fn effective_limits_use_evidence_and_respect_node_permissions() {
+    let Some(h) = Harness::setup_cluster().await else {
+        return;
+    };
+    let owner = h.owner_token().await;
+    let reader = h.token_with("vmta:read").await;
+    let outsider = h.token_with("mail:read").await;
+    let source = vmta(&h, "limit-source", "192.0.2.48").await;
+    let path = format!("/sending-ips/{source}/limits");
+    let node_path = format!("{path}?node_id=edge-a");
+    let (status, empty) = call(&h, &owner, "GET", &path, Value::Null).await;
+    assert_eq!(status, 200, "{empty}");
+    assert_eq!(empty["data"]["allocation"]["mode"], "unknown");
+    assert!(empty["data"]["allocation"]["parts"].is_null());
+    assert_eq!(
+        call(&h, &owner, "GET", &format!("{path}?node_id="), Value::Null)
+            .await
+            .0,
+        400
+    );
+
+    h.exec(
+        r#"INSERT INTO cluster_nodes (node_id, status, hostname, spool_paths, maintenance_since)
+           VALUES ('edge-a', 'active', 'a.test', '{"data":"/d","meta":"/m"}', NULL),
+                  ('edge-b', 'active', 'b.test', '{"data":"/d","meta":"/m"}', now())"#,
+    )
+    .await;
+    let (status, reply) = call(
+        &h,
+        &owner,
+        "POST",
+        "/warmup-schedules",
+        json!({"vmta_id": source, "plan": [120, 240]}),
+    )
+    .await;
+    assert_eq!(status, 201, "{reply}");
+    let schedule = reply["data"]["id"].as_str().unwrap();
+    let (status, reply) = call(
+        &h,
+        &owner,
+        "POST",
+        &format!("/warmup-schedules/{schedule}/start"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(
+        call(
+            &h,
+            &reader,
+            "GET",
+            &format!("/sending-ips/{source}"),
+            Value::Null
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(call(&h, &outsider, "GET", &path, Value::Null).await.0, 403);
+    assert_eq!(
+        call(&h, &reader, "GET", &node_path, Value::Null).await.0,
+        403
+    );
+    let read = || call(&h, &owner, "GET", &path, Value::Null);
+    let (status, before) = read().await;
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(before["data"]["allocation"]["parts"], 2);
+    assert_eq!(before["data"]["allocation"]["adopted"], 0);
+    assert!(before["data"]["usage"].is_null());
+    let pending = before["data"]["limits"].as_array().unwrap();
+    assert!(pending
+        .iter()
+        .any(|row| row["key"] == "daily_allowance" && row["configured"].as_f64() == Some(120.0)));
+    assert!(before["data"]["observed_at"].is_string());
+    let (status, redacted) = call(&h, &reader, "GET", &path, Value::Null).await;
+    assert_eq!(status, 200, "{redacted}");
+    assert!(redacted["data"]["allocation"]["nodes"].is_null());
+    assert!(!redacted.to_string().contains("edge-a"));
+
+    // Publish split policy and leave edge-b on it while the cluster switches to sharing.
+    let (status, reply) = call(&h, &owner, "POST", "/kumo-config/apply", json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+    h.exec(
+        r#"UPDATE cluster_nodes
+           SET adopted_snapshot = (SELECT v.snapshot FROM config_versions v
+                                 JOIN config_state s ON s.version = v.version),
+               adopted_format = 1, adopted_checksum = 'older' WHERE node_id = 'edge-b'"#,
+    )
+    .await;
+    let (status, reply) = call(
+        &h,
+        &owner,
+        "PUT",
+        "/global-settings",
+        json!({
+            "bounce_domain": "", "suppression_ttl_secs": 2_592_000,
+            "auto_suppress_hard_bounces": true, "soft_bounce_threshold": 5,
+            "fbl_require_verification": true, "cluster_throttles": true,
+        }),
+    )
+    .await;
+    assert_eq!(status, 200, "{reply}");
+    let (_, waiting) = read().await;
+    assert_eq!(waiting["data"]["allocation"]["saved_shared"], true);
+    assert_eq!(waiting["data"]["allocation"]["published_shared"], false);
+    assert_eq!(waiting["data"]["allocation"]["parts"], 2);
+    let (status, reply) = call(&h, &owner, "POST", "/kumo-config/apply", json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+    h.exec(
+        r#"UPDATE cluster_nodes
+           SET adopted_snapshot = (SELECT v.snapshot FROM config_versions v
+                                 JOIN config_state s ON s.version = v.version),
+               adopted_format = 1, adopted_checksum = 'fixture' WHERE node_id = 'edge-a'"#,
+    )
+    .await;
+    let (_, partial) = read().await;
+    assert_eq!(partial["data"]["allocation"]["parts"], 2);
+    assert_eq!(partial["data"]["allocation"]["adopted"], 1);
+    assert_eq!(
+        partial["data"]["allocation"]["nodes"][1]["adoption"],
+        "different"
+    );
+    let (_, node) = call(&h, &owner, "GET", &node_path, Value::Null).await;
+    assert_eq!(node["data"]["node_id"], "edge-a");
+    assert!(node["data"]["limits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["key"] == "connections" && row["applied"].as_f64() == Some(32.0)));
+    h.exec(
+        r#"UPDATE cluster_nodes
+           SET adopted_snapshot = (SELECT adopted_snapshot FROM cluster_nodes WHERE node_id = 'edge-a'),
+               adopted_format = 1, adopted_checksum = 'fixture' WHERE node_id = 'edge-b'"#,
+    ).await;
+    let (_, converged) = read().await;
+    assert_eq!(converged["data"]["allocation"]["mode"], "shared");
+    assert_eq!(converged["data"]["allocation"]["parts"], 1);
+    assert_eq!(converged["data"]["allocation"]["adopted"], 2);
+    h.valkey
+        .send_modify(|state| state.problem = Some("private diagnostic wording".into()));
+    let (_, outage) = read().await;
+    assert_eq!(outage["data"]["valkey"], "degraded");
+    assert!(outage["data"]["usage"].is_null());
+    assert!(!outage.to_string().contains("private diagnostic"));
+    assert_eq!(
+        call(
+            &h,
+            &owner,
+            "GET",
+            &format!("{path}?node_id=missing"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        call(
+            &h,
+            &owner,
+            "GET",
+            &format!("/sending-ips/{}/limits", uuid::Uuid::nil()),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+}
+
+#[tokio::test]
+async fn effective_limits_distinguish_shaping_and_disabled_sources() {
+    let Some(h) = Harness::setup_with(|services| {
+        services.policy = std::sync::Arc::new((*services.policy).clone().with_egress_tuning(
+            false,
+            Vec::new(),
+            iris_core::EgressPathTuning::default(),
+            iris_core::ShapingSettings {
+                enabled: true,
+                ..Default::default()
+            },
+        ));
+    })
+    .await
+    else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let source = vmta(&h, "shaped-source", "192.0.2.49").await;
+    let path = format!("/sending-ips/{source}/limits");
+    let (status, shaped) = call(&h, &t, "GET", &path, Value::Null).await;
+    assert_eq!(status, 200, "{shaped}");
+    assert!(shaped["data"]["schedule"].is_null());
+    assert_eq!(shaped["data"]["allocation"]["mode"], "single");
+    assert_eq!(shaped["data"]["allocation"]["parts"], 1);
+    assert_eq!(shaped["data"]["allocation"]["participants"], 1);
+    assert!(shaped["data"]["allocation"]["nodes"].is_null());
+    assert!(shaped["data"]["limits"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Traffic shaping"));
+    h.exec("UPDATE vmtas SET enabled = false WHERE name = 'shaped-source'")
+        .await;
+    let (status, disabled) = call(&h, &t, "GET", &path, Value::Null).await;
+    assert_eq!(status, 200, "{disabled}");
+    assert_eq!(disabled["data"]["enabled"], false);
+    assert!(disabled["data"]["limits"][0]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("disabled"));
+    assert!(disabled["data"]["usage"].is_null());
+}

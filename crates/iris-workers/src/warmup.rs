@@ -60,10 +60,6 @@ pub fn signals(table: &StatsTable, health: Option<&IpHealth>, source: &str) -> S
     }
 }
 
-fn shares_limits(snapshot: &Value) -> bool {
-    snapshot["global"]["cluster_throttles"] == true
-}
-
 /// How many parts a day's number is divided into. A node in maintenance still sends
 /// what it has, so it counts. The nodes follow a new configuration one after the other, and
 /// one that still counts for itself must not get the number of all.
@@ -78,6 +74,7 @@ pub async fn limit_parts(
         return Ok(1);
     };
     let nodes = registry.list().await?;
+    use iris_core::effective_limits::shares_limits;
     let mut shared = shares_limits(active);
     for node in &nodes {
         if !shared {
@@ -87,7 +84,10 @@ pub async fn limit_parts(
         let uses = uses.and_then(|c| serde_json::from_str(&c.snapshot).ok());
         shared = uses.is_some_and(|s| shares_limits(&s));
     }
-    Ok(if shared { 1 } else { nodes.len().max(1) })
+    Ok(iris_core::effective_limits::allocation_parts(
+        nodes.len(),
+        shared,
+    ))
 }
 
 impl WarmupJob {

@@ -20,6 +20,7 @@ pub mod dmarc_mail;
 pub mod dns_servers;
 pub mod domain_health;
 mod domain_name;
+pub mod effective_limits;
 pub mod egress;
 pub mod entity;
 pub mod error;

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import PageHeader from '../../components/PageHeader.vue'
 import RateTable from '../../components/RateTable.vue'
+import LimitBreakdown from '../../components/LimitBreakdown.vue'
 import Warmup from './Warmup.vue'
 import { PERIODS, type Period } from '../../services/analytics'
 import {
@@ -147,6 +148,7 @@ const activity = computed(() => ({ path: '/operations/messages', query: { vmta: 
           </template>
         </div>
       </div>
+      <LimitBreakdown :key="ip.vmta_id" :vmta-id="ip.vmta_id" />
       <div class="card block">
         <RouterLink :to="{ path: '/outbound/warmup', query: { ...scope, schedule: ip.warmup?.id } }">Open in Warm-up</RouterLink>
         <Warmup :key="ip.vmta_id" :vmta-id="ip.vmta_id" @changed="show(fetchSendingIp)" />

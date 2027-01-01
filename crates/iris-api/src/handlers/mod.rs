@@ -39,6 +39,7 @@ pub mod routing_rules;
 mod routing_target;
 pub mod self_test;
 pub mod sending_ips;
+pub mod sending_limits;
 pub mod simulator;
 pub mod suppression_causes;
 pub mod suppressions;
