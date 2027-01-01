@@ -1,189 +1,225 @@
 <script setup lang="ts">
-import { ask } from '../../services/feedback'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import PageHeader from '../../components/PageHeader.vue'
-import { ApiError } from '../../services/http'
+import WarmupControls from '../../components/WarmupControls.vue'
+import { ask } from '../../services/feedback'
 import {
-  createWarmup,
-  deleteWarmup,
-  eventName,
-  fetchSendingIps,
-  fetchWarmupEvents,
-  fetchWarmups,
-  fetchWarmupStats,
-  moveWarmup,
-  parsePlan,
-  proposePlan,
-  updateWarmup,
-  WARMUP_STATUS,
-  type SendingIp,
-  type Warmup,
-  type WarmupEvent,
+  createWarmup, deleteWarmup, fetchSendingIps, fetchWarmupEvents, fetchWarmups, fetchWarmupStats,
+  moveWarmup, parsePlan, proposePlan, runningWarmup, selectWarmups, sourceId, updateWarmup,
+  warmupMatches, warmupName, type SendingIp, type Warmup, type WarmupAction, type WarmupEvent,
 } from '../../services/sendingIps'
 import { useAuthStore } from '../../stores/auth'
 
-const emptyForm = () => ({
-  vmta_id: '',
-  plan: '',
-  auto_resume: false,
-  bounce: 5,
-  deferral: 20,
-  complaint: 0.1,
-})
-
-const WAITS = {
-  apply: 'Waits until the configuration is applied',
-  vmta: 'No effect: the VMTA is off',
-  shaping: 'No effect: traffic shaping automation is on',
-}
-
+const props = defineProps<{ vmtaId?: string }>()
+const emit = defineEmits<{ changed: [] }>()
+const route = useRoute()
 const auth = useAuthStore()
+const rawVmta = computed(() => props.vmtaId ?? route.query.vmta_id)
+const rawSchedule = computed(() => props.vmtaId ? undefined : route.query.schedule)
+const vmta = computed(() => sourceId(rawVmta.value))
+const scoped = computed(() => rawVmta.value !== undefined || rawSchedule.value !== undefined)
 const writable = computed(() => auth.can('vmta:write'))
 const warmups = ref<Warmup[] | null>(null)
-const sources = ref<SendingIp[]>([])
+const sources = ref<SendingIp[] | null>(null)
 const sent = ref<Record<string, number | null>>({})
+const partial = ref(false)
 const error = ref('')
 const notes = ref<string[]>([])
 const busy = ref(false)
-/** The warm-up in the drawer; null for a new one, undefined if it is closed. */
+/** Null opens a new schedule. Undefined closes the editor. */
 const editing = ref<Warmup | null | undefined>(undefined)
+const emptyForm = () => ({ vmta_id: vmta.value ?? '', plan: '', auto_resume: false, bounce: 5, deferral: 20, complaint: 0.1 })
 const form = ref(emptyForm())
 const target = ref(50_000)
 const days = ref(30)
 const formError = ref('')
-const history = ref<{ of: Warmup; events: WarmupEvent[] } | null>(null)
-
-const text = (e: unknown): string => (e instanceof ApiError ? e.message : 'Request failed')
-const nameOf = (w: Warmup): string => w.vmta_name ?? w.ip ?? 'No VMTA'
-const running = (w: Warmup): boolean => w.status === 'active' || w.status === 'paused'
-/** VMTAs that can be chosen: those without a warm-up that is not completed. */
+const history = ref<{ id: string; events: WarmupEvent[] } | null>(null)
+const shown = computed(() => selectWarmups(warmups.value ?? [], rawVmta.value, rawSchedule.value))
+const sourceById = computed(() => new Map(sources.value?.map(source => [source.vmta_id, source])))
+const source = computed(() => vmta.value ? sourceById.value.get(vmta.value) : undefined)
+const sourceMissing = computed(() => rawVmta.value !== undefined && (!vmta.value || (sources.value !== null && !source.value)))
 const free = computed(() => {
-  const taken = (warmups.value ?? []).filter((w) => w.status !== 'completed' && w.id !== editing.value?.id)
-  return sources.value.filter((s) => !taken.some((w) => w.vmta_id === s.vmta_id))
+  const taken = (warmups.value ?? []).filter(w => w.status !== 'completed' && w.id !== editing.value?.id)
+  return (sources.value ?? []).filter(s =>
+    (rawVmta.value === undefined || s.vmta_id === vmta.value) && !taken.some(w => w.vmta_id === s.vmta_id),
+  )
 })
+const canAdd = computed(() => writable.value && warmups.value !== null && free.value.length > 0 && rawSchedule.value === undefined)
 const plan = computed(() => parsePlan(form.value.plan))
-
-function day(w: Warmup): string {
-  if (!w.plan.length) return 'Needs a plan'
-  if (w.status === 'draft') return `${w.plan.length} days`
-  if (w.status === 'completed') return 'No limit any more'
-  if (w.waits_for) return WAITS[w.waits_for]
-  if (!w.stage_since) return `Day ${w.stage + 1} begins within minutes`
-  return `Day ${w.stage + 1} of ${w.plan.length}`
-}
+const text = (e: unknown): string => e instanceof Error ? e.message : 'Request failed'
+const stale = () => new Error('The warm-up changed. Review the refreshed selection and try again.')
+let generation = 0
 
 async function load(): Promise<void> {
-  try {
-    const [list, stats, ips] = await Promise.all([fetchWarmups(), fetchWarmupStats(), fetchSendingIps()])
-    warmups.value = list
-    sent.value = Object.fromEntries(stats.map((s) => [s.id, s.sent_today]))
-    sources.value = ips
-    error.value = ''
-  } catch (e: unknown) {
-    error.value = text(e)
-  }
+  const turn = generation
+  const [list, stats, ips] = await Promise.allSettled([fetchWarmups(), fetchWarmupStats(), fetchSendingIps()])
+  if (turn !== generation) return
+  warmups.value = list.status === 'fulfilled' ? list.value : null
+  sources.value = ips.status === 'fulfilled' ? ips.value : null
+  sent.value = stats.status === 'fulfilled' ? Object.fromEntries(stats.value.map(s => [s.id, s.sent_today])) : {}
+  partial.value = stats.status === 'rejected' || ips.status === 'rejected'
+  error.value = list.status === 'rejected' ? text(list.reason) : ''
 }
-/** Do something, then show the warm-ups as they are now, also after an error. */
-async function change(what: () => Promise<unknown>): Promise<void> {
+
+async function current(w: Warmup, turn: number): Promise<void> {
+  const list = await fetchWarmups()
+  const match = selectWarmups(list, rawVmta.value, rawSchedule.value).find(item => item.id === w.id)
+  if (turn !== generation || !warmupMatches(w, match)) throw stale()
+}
+
+/** Restore the current selection even if a request is rejected. */
+async function change(w: Warmup, what: () => Promise<unknown>, turn = generation): Promise<void> {
+  if (!writable.value || busy.value || turn !== generation) return
   busy.value = true
   notes.value = []
   let failed = ''
   try {
-    const answer = await what()
-    if (Array.isArray(answer)) notes.value = answer
+    await current(w, turn)
+    const result = await what()
+    if (turn === generation && Array.isArray(result)) notes.value = result
   } catch (e: unknown) {
     failed = text(e)
   }
-  await load()
-  if (failed) error.value = failed
-  busy.value = false
+  if (turn === generation) {
+    await load()
+    if (failed) error.value = failed
+    emit('changed')
+    busy.value = false
+  }
 }
+
+function move(w: Warmup, action: WarmupAction): void {
+  if (w.vmta_id && sourceById.value.has(w.vmta_id)) void change(w, () => moveWarmup(w, action))
+}
+
 async function remove(w: Warmup): Promise<void> {
-  const effect = running(w) ? ' Its mail is no longer limited.' : ''
-  if (!(await ask(`Delete the warm-up of ${nameOf(w)}?${effect}`, 'Delete'))) return
-  await change(() => deleteWarmup(w.id))
+  const turn = generation
+  const effect = runningWarmup(w) ? ' Its mail is no longer limited.' : ''
+  if (await ask(`Delete the warm-up of ${warmupName(w)}?${effect}`, 'Delete')) {
+    await change(w, () => deleteWarmup(w), turn)
+  }
 }
+
 /** Without floating-point leftovers such as 0.10000000000000002. */
 const percent = (rate: number): number => Number((rate * 100).toFixed(4))
 function edit(w: Warmup | null): void {
-  form.value = w
-    ? {
-        vmta_id: w.vmta_id ?? '',
-        plan: w.plan.join(', '),
-        auto_resume: w.auto_resume,
-        bounce: percent(w.max_bounce_rate),
-        deferral: percent(w.max_deferral_rate),
-        complaint: percent(w.max_complaint_rate),
-      }
-    : emptyForm()
+  form.value = w ? {
+    vmta_id: w.vmta_id ?? vmta.value ?? '',
+    plan: w.plan.join(', '),
+    auto_resume: w.auto_resume,
+    bounce: percent(w.max_bounce_rate),
+    deferral: percent(w.max_deferral_rate),
+    complaint: percent(w.max_complaint_rate),
+  } : emptyForm()
   formError.value = ''
   editing.value = w
 }
 async function propose(): Promise<void> {
+  const draft = form.value
   formError.value = ''
   try {
-    form.value.plan = (await proposePlan(target.value, days.value)).join(', ')
+    const proposed = await proposePlan(target.value, days.value)
+    if (form.value === draft && editing.value !== undefined) form.value.plan = proposed.join(', ')
   } catch (e: unknown) {
-    formError.value = text(e)
+    if (form.value === draft) formError.value = text(e)
   }
 }
 async function save(): Promise<void> {
+  if (!writable.value || busy.value) return
   if (!plan.value?.length) {
     formError.value = 'Write the messages of each day as whole numbers, separated by commas.'
     return
   }
   const f = form.value
   const body = {
-    vmta_id: f.vmta_id,
-    plan: plan.value,
-    auto_resume: f.auto_resume,
-    max_bounce_rate: f.bounce / 100,
-    max_deferral_rate: f.deferral / 100,
-    max_complaint_rate: f.complaint / 100,
+    vmta_id: f.vmta_id, plan: plan.value, auto_resume: f.auto_resume,
+    max_bounce_rate: f.bounce / 100, max_deferral_rate: f.deferral / 100, max_complaint_rate: f.complaint / 100,
   }
+  const turn = generation
+  const snapshot = editing.value
   busy.value = true
   formError.value = ''
   try {
-    if (editing.value) await updateWarmup(editing.value.id, body)
-    else await createWarmup(body)
-    editing.value = undefined
-    await load()
+    const ips = await fetchSendingIps()
+    if (turn !== generation) return
+    if (!sourceId(body.vmta_id) || !ips.some(ip => ip.vmta_id === body.vmta_id) ||
+      (rawVmta.value !== undefined && body.vmta_id !== vmta.value)) throw new Error('The selected VMTA is unavailable.')
+    if (snapshot) {
+      await current(snapshot, turn)
+      await updateWarmup(snapshot, body)
+    } else await createWarmup(body)
+    if (turn === generation) editing.value = undefined
   } catch (e: unknown) {
-    formError.value = text(e)
+    if (turn === generation) {
+      formError.value = text(e)
+      error.value = ''
+    }
   } finally {
-    busy.value = false
+    if (turn === generation) {
+      await load()
+      emit('changed')
+      busy.value = false
+    }
   }
 }
 async function show(w: Warmup): Promise<void> {
+  const turn = generation
   try {
-    history.value = { of: w, events: await fetchWarmupEvents(w.id) }
+    await current(w, turn)
+    const events = await fetchWarmupEvents(w.id)
+    if (turn === generation) history.value = { id: w.id, events }
   } catch (e: unknown) {
-    error.value = text(e)
+    if (turn === generation) {
+      await load()
+      error.value = text(e)
+    }
   }
 }
+watch([rawVmta, rawSchedule], () => {
+  generation++
+  editing.value = undefined
+  history.value = null
+  notes.value = []
+  busy.value = false
+  void load()
+})
+onUnmounted(() => { generation++ })
 onMounted(load)
 </script>
 
 <template>
   <section>
     <PageHeader
+      v-if="!vmtaId"
       title="IP Warmup"
       description="Lets a new sending address send a little more every day, and pauses when receivers object."
     >
       <template #actions>
-        <button v-if="writable" type="button" @click="edit(null)">Add warm-up</button>
+        <button v-if="canAdd" type="button" :disabled="busy" @click="edit(null)">Add warm-up</button>
       </template>
     </PageHeader>
+    <div v-else class="warmup-header">
+      <h3>Warm-up</h3>
+      <button v-if="canAdd" type="button" :disabled="busy" @click="edit(null)">Add warm-up</button>
+    </div>
+    <p v-if="scoped && !vmtaId">
+      <RouterLink to="/outbound/warmup">All warm-ups</RouterLink>
+      <span v-if="source"> · {{ source.name }} ({{ source.ip }})</span>
+    </p>
+    <p v-if="partial" class="soft" role="status">Some source or delivery data is unavailable.</p>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <ul v-if="notes.length" class="card notes" role="status">
       <li v-for="n in notes" :key="n">{{ n }}</li>
     </ul>
     <p v-if="!warmups && !error" class="soft">Loading warm-ups…</p>
-    <p v-else-if="warmups && !warmups.length" class="soft">
-      No address is being warmed up. A new address that sends a lot at once is often refused.
+    <p v-else-if="sourceMissing" class="soft" role="status">The selected VMTA is unavailable.</p>
+    <p v-else-if="warmups && !shown.length" class="soft" role="status">
+      {{ rawSchedule !== undefined ? 'This warm-up is no longer available for the selection.'
+        : rawVmta !== undefined ? 'No warm-up is assigned to this VMTA.' : 'There are no warm-up schedules.' }}
     </p>
-    <div v-else-if="warmups" class="scroll">
+    <div v-else-if="shown.length" class="scroll">
       <table>
         <thead>
           <tr>
@@ -196,36 +232,16 @@ onMounted(load)
           </tr>
         </thead>
         <tbody>
-          <tr v-for="w in warmups" :key="w.id">
-            <td>
-              <router-link v-if="w.vmta_id" :to="`/outbound/sending-ips/${w.vmta_id}`">{{ nameOf(w) }}</router-link>
-              <template v-else>{{ nameOf(w) }}</template>
-              <span v-if="w.vmta_name" class="soft sub">{{ w.ip }}</span>
-            </td>
-            <td class="state">
-              <span :class="['badge', WARMUP_STATUS[w.status][1]]">{{ WARMUP_STATUS[w.status][0] }}</span>
-              <span v-if="w.status === 'paused'" class="soft sub">{{ w.pause_reason ?? 'By a person' }}</span>
-            </td>
-            <td>{{ day(w) }}</td>
-            <td class="num">{{ running(w) ? (w.daily_limit?.toLocaleString() ?? '—') : '—' }}</td>
-            <td class="num">{{ sent[w.id]?.toLocaleString() ?? '—' }}</td>
-            <td class="actions">
-              <template v-if="writable">
-                <button v-if="w.status === 'draft' && w.plan.length && w.vmta_id" type="button" class="btn-ghost" :disabled="busy" @click="change(() => moveWarmup(w.id, 'start'))">Start</button>
-                <button v-if="w.status === 'active'" type="button" class="btn-ghost" :disabled="busy" @click="change(() => moveWarmup(w.id, 'pause'))">Pause</button>
-                <button v-if="w.paused_by_iris && w.auto_resume" type="button" class="btn-ghost" :disabled="busy" @click="change(() => moveWarmup(w.id, 'pause'))">Keep paused</button>
-                <button v-if="w.status === 'paused'" type="button" class="btn-ghost" :disabled="busy" @click="change(() => moveWarmup(w.id, 'resume'))">Resume</button>
-                <button v-if="w.status !== 'completed'" type="button" class="btn-ghost" @click="edit(w)">Edit</button>
-              </template>
-              <button type="button" class="btn-ghost" @click="show(w)">History</button>
-              <button v-if="writable" type="button" class="btn-ghost" :disabled="busy" @click="remove(w)">Delete</button>
-            </td>
-          </tr>
+          <WarmupControls v-for="w in shown" :key="w.id" :schedule="w" :writable="writable"
+            :busy="busy" :source-available="!!(w.vmta_id && sourceById.has(w.vmta_id))"
+            :source-enabled="!!(w.vmta_id && sourceById.get(w.vmta_id)?.enabled)"
+            :embedded="!!vmtaId" :sent-today="sent[w.id]" :events="history?.id === w.id ? history.events : undefined"
+            @move="move(w, $event)" @edit="edit(w)" @history="show(w)" @close-history="history = null" @remove="remove(w)" />
         </tbody>
       </table>
     </div>
 
-    <div class="card">
+    <div v-if="!vmtaId" class="card">
       <h3>How it works</h3>
       <ul>
         <li>The VMTA takes no more than the day's number of messages. The rest goes through the other VMTAs of its group, or waits if there is none.</li>
@@ -236,7 +252,7 @@ onMounted(load)
     </div>
 
     <aside
-      v-if="editing !== undefined"
+      v-if="writable && editing !== undefined"
       v-focus-trap="{ onClose: () => (editing = undefined) }"
       class="drawer"
       role="dialog"
@@ -247,7 +263,7 @@ onMounted(load)
       <form @submit.prevent="save">
         <label>
           VMTA
-          <select v-model="form.vmta_id" required :disabled="!!editing && running(editing)">
+          <select v-model="form.vmta_id" required :disabled="!!vmta || !!editing && runningWarmup(editing)">
             <option value="" disabled>Choose a VMTA</option>
             <option v-for="s in free" :key="s.vmta_id" :value="s.vmta_id">{{ s.name }} ({{ s.ip }})</option>
           </select>
@@ -283,26 +299,6 @@ onMounted(load)
       </form>
     </aside>
 
-    <aside
-      v-if="history"
-      v-focus-trap="{ onClose: () => (history = null) }"
-      class="drawer"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="history-title"
-    >
-      <h3 id="history-title">History of {{ nameOf(history.of) }}</h3>
-      <ol class="events">
-        <li v-for="(e, i) in history.events" :key="i">
-          <strong>{{ eventName(e.kind) }}</strong> on day {{ e.stage + 1 }}
-          <span class="soft sub">{{ new Date(e.at).toLocaleString() }}, {{ e.actor ?? 'Iris' }}</span>
-          <span v-if="e.detail" class="sub">{{ e.detail }}</span>
-        </li>
-      </ol>
-      <div class="buttons">
-        <button type="button" class="btn-ghost" @click="history = null">Close</button>
-      </div>
-    </aside>
   </section>
 </template>
 
@@ -319,16 +315,7 @@ table {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.state {
-  min-width: 11rem;
-}
-.actions {
-  white-space: nowrap;
-  text-align: right;
-}
-.actions button + button {
-  margin-left: 0.4rem;
-}
+.warmup-header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .75rem; }
 .card ul {
   padding-left: 1.2rem;
   list-style: disc;
@@ -340,23 +327,12 @@ table {
   margin-bottom: 1.5rem;
   padding-left: 2rem;
 }
-.sub {
-  display: block;
-}
 fieldset {
   display: grid;
   gap: 0.5rem;
   margin: 0;
   border: 1px solid var(--color-line);
   border-radius: 0.5rem;
-}
-.events {
-  display: grid;
-  gap: 0.75rem;
-  margin: 0 0 1rem;
-  padding: 0;
-  list-style: none;
-  overflow-wrap: anywhere;
 }
 .check {
   display: flex;

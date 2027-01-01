@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import PageHeader from '../../components/PageHeader.vue'
 import RateTable from '../../components/RateTable.vue'
+import Warmup from './Warmup.vue'
 import { PERIODS, type Period } from '../../services/analytics'
 import {
   checkSendingIp,
-  eventName,
   fetchSendingIp,
+  fetchSourceDependencies,
+  sourceId,
   IP_STATE,
-  WARMUP_STATUS,
   type SendingIpDetails,
 } from '../../services/sendingIps'
 import { useAuthStore } from '../../stores/auth'
 
 const auth = useAuthStore()
-const id = String(useRoute().params.id)
+const route = useRoute()
+const id = computed(() => sourceId(route.params.id))
+const scope = computed(() => ({ vmta_id: id.value ?? undefined }))
+const dependencies = ref<Awaited<ReturnType<typeof fetchSourceDependencies>> | null>(null)
 const period = ref<Period>('7d')
 const ip = ref<SendingIpDetails | null>(null)
 const error = ref('')
@@ -24,14 +28,23 @@ const busy = ref(false)
 let latest = 0
 
 async function show(what: typeof fetchSendingIp): Promise<void> {
-  latest += 1
-  const mine = latest
+  const mine = ++latest
+  const selected = id.value
   error.value = ''
+  if (!selected) {
+    error.value = 'Invalid sending source.'
+    return
+  }
   try {
-    const answer = await what(id, period.value)
-    if (mine === latest) ip.value = answer
+    const answer = await what(selected, period.value)
+    if (mine !== latest) return
+    if (answer.vmta_id !== selected) throw new Error('The selected VMTA is unavailable.')
+    ip.value = answer
   } catch (e: unknown) {
-    if (mine === latest) error.value = e instanceof Error ? e.message : 'Unexpected error'
+    if (mine === latest) {
+      if (what === fetchSendingIp) ip.value = null
+      error.value = e instanceof Error ? e.message : 'Unexpected error'
+    }
   }
 }
 async function check(): Promise<void> {
@@ -42,7 +55,20 @@ async function check(): Promise<void> {
 const time = (at: string): string => new Date(at).toLocaleString()
 
 watch(period, () => show(fetchSendingIp))
-onMounted(() => show(fetchSendingIp))
+watch(id, () => {
+  ip.value = null
+  dependencies.value = null
+  void show(fetchSendingIp)
+}, { immediate: true })
+watch([() => ip.value?.vmta_id, () => ip.value?.name, () => auth.can('routing:read')], async (_, __, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  dependencies.value = null
+  if (!ip.value) return
+  const result = await fetchSourceDependencies(ip.value, auth.can('routing:read'))
+  if (current) dependencies.value = result
+})
+const activity = computed(() => ({ path: '/operations/messages', query: { vmta: ip.value?.name } }))
 </script>
 
 <template>
@@ -62,7 +88,34 @@ onMounted(() => show(fetchSendingIp))
     <p v-if="!ip && !error" class="soft">Loading…</p>
 
     <template v-if="ip">
+      <div class="source-links">
+        <RouterLink :to="{ path: '/outbound/vmtas', query: scope }">VMTA configuration</RouterLink>
+        <a href="#source-providers">Provider statistics</a>
+        <RouterLink v-if="auth.can('mail:read')" :to="activity">Message activity</RouterLink>
+      </div>
       <div class="columns">
+        <div class="card">
+          <h3>Sending identity</h3>
+          <p>{{ ip.enabled ? 'Enabled' : 'Disabled' }} · EHLO {{ ip.ehlo_domain || 'unspecified' }}</p>
+          <p v-if="!dependencies" role="status">Loading dependencies…</p>
+          <template v-else>
+            <p v-if="!dependencies.groups.length">No known group memberships.</p>
+            <ul v-else aria-label="Group memberships">
+              <li v-for="group in dependencies.groups" :key="group.id">
+                <RouterLink :to="{ path: '/outbound/groups', query: scope }">{{ group.name }}</RouterLink>
+                <span v-if="!group.enabled" class="soft"> · Disabled</span>
+              </li>
+            </ul>
+            <ul v-if="dependencies.rules.length" aria-label="Routing rules">
+              <li v-for="rule in dependencies.rules" :key="rule.id">
+                <RouterLink :to="{ path: '/outbound/routing', query: { rule: rule.name } }">{{ rule.name }}</RouterLink>
+                <span v-if="!rule.enabled" class="soft"> · Disabled</span>
+              </li>
+            </ul>
+            <p v-if="dependencies.defaultRoute">Default route · {{ dependencies.defaultRoute }}</p>
+            <p v-if="dependencies.incomplete" role="status" class="soft">Dependency information is incomplete. Some routing or group data is unavailable.</p>
+          </template>
+        </div>
         <div class="card">
           <h3>State</h3>
           <p role="status">
@@ -93,23 +146,13 @@ onMounted(() => show(fetchSendingIp))
             <p class="soft">Checked {{ time(ip.checked_at) }}.</p>
           </template>
         </div>
-        <div class="card">
-          <h3>Warm-up</h3>
-          <p v-if="!ip.warmup">None.</p>
-          <template v-else>
-            <p>
-              <span :class="['badge', WARMUP_STATUS[ip.warmup.status][1]]">{{ WARMUP_STATUS[ip.warmup.status][0] }}</span>
-            </p>
-            <p v-if="ip.warmup.status === 'active' || ip.warmup.status === 'paused'">
-              Day {{ ip.warmup.stage + 1 }} of {{ ip.warmup.days }}: {{ ip.warmup.daily_limit?.toLocaleString() }} messages.
-            </p>
-            <p v-if="ip.warmup.pause_reason">{{ ip.warmup.pause_reason }}</p>
-          </template>
-          <router-link to="/outbound/warmup">IP Warmup</router-link>
-        </div>
+      </div>
+      <div class="card block">
+        <RouterLink :to="{ path: '/outbound/warmup', query: { ...scope, schedule: ip.warmup?.id } }">Open in Warm-up</RouterLink>
+        <Warmup :key="ip.vmta_id" :vmta-id="ip.vmta_id" @changed="show(fetchSendingIp)" />
       </div>
 
-      <div class="card block">
+      <div id="source-providers" class="card block">
         <h3>By provider</h3>
         <label class="period">
           Time
@@ -121,15 +164,6 @@ onMounted(() => show(fetchSendingIp))
         <RateTable v-else label="Provider" :rows="ip.providers" :deferrals="ip.deferrals_since !== null" />
       </div>
 
-      <div v-if="ip.events.length" class="card block">
-        <h3>What happened in the warm-up</h3>
-        <ol>
-          <li v-for="(e, i) in ip.events" :key="i">
-            <span class="soft">{{ time(e.at) }}</span> {{ eventName(e.kind) }}, day {{ e.stage + 1 }}, by
-            {{ e.actor ?? 'Iris' }}<template v-if="e.detail">: {{ e.detail }}</template>
-          </li>
-        </ol>
-      </div>
     </template>
   </section>
 </template>
@@ -138,6 +172,7 @@ onMounted(() => show(fetchSendingIp))
 .back {
   margin-bottom: 1rem;
 }
+.source-links { display: flex; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }
 .card p,
 .card ul {
   margin-bottom: 0.5rem;
@@ -164,8 +199,7 @@ onMounted(() => show(fetchSendingIp))
   max-width: 14rem;
   margin-bottom: 1rem;
 }
-ul,
-ol {
+ul {
   display: grid;
   gap: 0.4rem;
   margin: 0;

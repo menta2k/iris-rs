@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useMessageViews } from '../composables/useMessageViews'
 import { domainSection, normalizeDomainName } from '../services/domainInventory'
+import { sourceId } from '../services/sendingIps'
 import { messageMode } from '../services/investigation'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
@@ -17,6 +18,12 @@ const domain = computed(() => normalizeDomainName(route.params.domain ?? route.q
 const domainWorkspace = computed(() => destination.value?.label === 'Sending domains' || route.path === '/outbound/routing')
 const sections = { Health: 'health', 'DKIM keys': 'keys', 'DNS checks': 'dns', 'DMARC reports': 'reports' } as const
 function locationFor(tab: NavigationTab) {
+  if (destination.value?.label === 'VMTAs & IPs') {
+    const id = sourceId(route.params.id ?? route.query.vmta_id)
+    if (id) return tab.path === '/outbound/sending-ips'
+      ? { name: 'sending-source', params: { id } }
+      : { path: tab.path, query: { vmta_id: id } }
+  }
   if (messageMode(tab.path)) return messageTab(tab.path)
   if (destination.value?.label === 'Sending domains' && domain.value) {
     if (tab.label === 'Domains') return { path: tab.path, query: { domain: domain.value } }

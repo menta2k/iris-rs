@@ -2,6 +2,7 @@
 
 import type { Period, RateRow } from './analytics'
 import { apiFetch } from './http'
+import { listResource } from './outbound'
 
 export type WarmupStatus = 'draft' | 'active' | 'paused' | 'completed'
 export const WARMUP_STATUS: Record<WarmupStatus, [string, string]> = {
@@ -27,6 +28,7 @@ export interface WarmupBody extends RateLimits {
 
 export interface Warmup extends RateLimits {
   id: string
+  updated_at: string
   /** Null: made by an earlier version for an address that no VMTA has. */
   vmta_id: string | null
   vmta_name: string | null
@@ -124,15 +126,24 @@ export async function fetchWarmupStats(): Promise<WarmupStats[]> {
 export function createWarmup(body: WarmupBody): Promise<unknown> {
   return apiFetch(BASE, { method: 'POST', body })
 }
-export function updateWarmup(id: string, body: WarmupBody): Promise<unknown> {
-  return apiFetch(`${BASE}/${id}`, { method: 'PATCH', body })
+type WarmupRevision = Pick<Warmup, 'id' | 'vmta_id' | 'updated_at'>
+export type WarmupAction = 'start' | 'pause' | 'resume'
+
+function mutationPath(schedule: WarmupRevision, action?: WarmupAction): string {
+  const expected = new URLSearchParams({ expected_updated_at: schedule.updated_at })
+  if (schedule.vmta_id) expected.set('expected_vmta_id', schedule.vmta_id)
+  return `${BASE}/${encodeURIComponent(schedule.id)}${action ? '/' + action : ''}?${expected}`
 }
-export function deleteWarmup(id: string): Promise<unknown> {
-  return apiFetch(`${BASE}/${id}`, { method: 'DELETE' })
+
+export function updateWarmup(schedule: WarmupRevision, body: WarmupBody): Promise<unknown> {
+  return apiFetch(mutationPath(schedule), { method: 'PATCH', body })
+}
+export function deleteWarmup(schedule: WarmupRevision): Promise<unknown> {
+  return apiFetch(mutationPath(schedule), { method: 'DELETE' })
 }
 /** What the operator should know, if anything. */
-export async function moveWarmup(id: string, to: 'start' | 'pause' | 'resume'): Promise<string[]> {
-  const reply = await apiFetch<{ warnings?: { message: string }[] }>(`${BASE}/${id}/${to}`, { method: 'POST' })
+export async function moveWarmup(schedule: WarmupRevision, to: WarmupAction): Promise<string[]> {
+  const reply = await apiFetch<{ warnings?: { message: string }[] }>(mutationPath(schedule, to), { method: 'POST' })
   return (reply.warnings ?? []).map((w) => w.message)
 }
 export async function fetchWarmupEvents(id: string): Promise<WarmupEvent[]> {
@@ -158,4 +169,104 @@ export async function checkSendingIp(id: string, period: Period): Promise<Sendin
 export function parsePlan(text: string): number[] | null {
   const parts = text.split(/[\s,;]+/).filter(Boolean)
   return parts.every((p) => /^\d+$/.test(p)) ? parts.map(Number) : null
+}
+
+export interface SourceGroup {
+  id: string
+  name: string
+  enabled: boolean
+  members: { vmta_id: string; vmta_name: string; weight: number }[]
+}
+
+interface SourceRule {
+  id: string
+  name: string
+  enabled: boolean
+  egress_pool: string
+}
+
+interface SourceDefaultRoute {
+  kind: 'group' | 'vmta' | null
+  egress_pool: string | null
+}
+
+type SourceIdentity = Pick<SendingIp, 'vmta_id' | 'name'>
+type GroupMembership = Omit<SourceGroup, 'members'> & { members: Pick<SourceGroup['members'][number], 'vmta_id'>[] }
+
+export function sourceId(value: unknown): string | null {
+  return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+    ? value.toLowerCase() : null
+}
+
+export function groupsForSource<T extends GroupMembership>(groups: T[], id: string | null): T[] {
+  return id ? groups.filter(group => group.members.some(member => member.vmta_id === id)) : []
+}
+
+export function sourceDependencies<T extends GroupMembership>(
+  source: SourceIdentity,
+  groups: T[] | null,
+  rules: SourceRule[] | null,
+  route: SourceDefaultRoute | null,
+) {
+  const memberships = groupsForSource(groups ?? [], sourceId(source.vmta_id))
+  const memberNames = new Set(memberships.map(group => group.name))
+  const groupNames = new Set(groups?.map(group => group.name))
+  return {
+    groups: memberships,
+    rules: (rules ?? []).filter(rule => memberNames.has(rule.egress_pool) ||
+      (groups !== null && rule.egress_pool === source.name && !groupNames.has(rule.egress_pool))),
+    defaultRoute: route?.egress_pool && (route.kind === 'group'
+      ? memberNames.has(route.egress_pool) : route.kind === 'vmta' && route.egress_pool === source.name)
+      ? route.egress_pool : null,
+    incomplete: !groups || !rules || !route,
+  }
+}
+
+export async function fetchSourceDependencies(source: SourceIdentity, routingVisible: boolean) {
+  const [groups, rules, route] = await Promise.allSettled([
+    listResource<SourceGroup>('/vmta-groups'),
+    routingVisible ? listResource<SourceRule>('/routing-rules') : null,
+    routingVisible ? apiFetch<Data<SourceDefaultRoute>>('/default-route') : null,
+  ])
+  return sourceDependencies(
+    source,
+    groups.status === 'fulfilled' ? groups.value : null,
+    rules.status === 'fulfilled' ? rules.value : null,
+    route.status === 'fulfilled' ? route.value?.data ?? null : null,
+  )
+}
+
+export function selectWarmups<T extends Pick<Warmup, 'id' | 'vmta_id'>>(
+  list: T[],
+  vmta?: unknown,
+  schedule?: unknown,
+): T[] {
+  const assigned = sourceId(vmta)
+  const selected = sourceId(schedule)
+  if ((vmta !== undefined && !assigned) || (schedule !== undefined && !selected)) return []
+  return list.filter(item => (!assigned || item.vmta_id === assigned) && (!selected || item.id === selected))
+}
+
+type WarmupSelection = Pick<Warmup, 'id' | 'vmta_id' | 'updated_at' | 'status'>
+export function warmupMatches(snapshot: WarmupSelection, current?: WarmupSelection): boolean {
+  return Boolean(current && snapshot.updated_at && current.updated_at === snapshot.updated_at &&
+    current.id === snapshot.id && current.vmta_id === snapshot.vmta_id && current.status === snapshot.status)
+}
+
+export const warmupName = (w: Warmup): string => w.vmta_name ?? w.ip ?? 'No VMTA'
+export const runningWarmup = (w: Warmup): boolean => w.status === 'active' || w.status === 'paused'
+
+const WAITS = {
+  apply: 'Waits until the configuration is applied',
+  vmta: 'No effect while the VMTA is disabled',
+  shaping: 'Limits are controlled by traffic shaping',
+}
+
+export function warmupProgress(w: Pick<Warmup, 'status' | 'plan' | 'stage' | 'stage_since' | 'applied' | 'waits_for'>): string {
+  if (w.status === 'completed') return 'No limit remaining'
+  if (!w.plan.length) return 'Needs a plan'
+  if (w.status === 'draft') return `${w.plan.length} days`
+  if (w.waits_for) return WAITS[w.waits_for]
+  const day = w.stage_since ? `Day ${w.stage + 1} of ${w.plan.length}` : `Day ${w.stage + 1} begins within minutes`
+  return w.applied ? `Applied · ${day}` : day
 }

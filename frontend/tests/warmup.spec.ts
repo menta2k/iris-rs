@@ -7,9 +7,14 @@ vi.mock('../src/services/http', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/services/http')>()),
   apiFetch: vi.fn(),
 }))
+const { vmta, id, revision } = vi.hoisted(() => ({
+  vmta: '00000000-0000-4000-8000-000000000001',
+  id: '00000000-0000-4000-8000-000000000002',
+  revision: '2026-12-27T10:00:00Z',
+}))
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),
-  useRoute: () => ({ path: '/', query: {}, params: { id: 'v1' } }),
+  useRoute: () => ({ path: '/', query: {}, params: { id: vmta } }),
 }))
 
 import SendingIp from '../src/pages/outbound/SendingIp.vue'
@@ -21,8 +26,9 @@ import { useAuthStore } from '../src/stores/auth'
 
 const limits = { max_bounce_rate: 0.05, max_deferral_rate: 0.2, max_complaint_rate: 0.001 }
 const schedule = {
-  id: 'w1',
-  vmta_id: 'v1',
+  id,
+  updated_at: revision,
+  vmta_id: vmta,
   vmta_name: 'new',
   ip: '192.0.2.1',
   plan: [50, 100, 200],
@@ -40,7 +46,7 @@ const schedule = {
 const counts = { delivered: 90, bounced: 10, expired: 0, deferred: 0, complained: 0 }
 const rates = { delivery_rate: 0.9, bounce_rate: 0.1, deferral_rate: null, complaint_rate: null, few: false }
 const address = {
-  vmta_id: 'v1',
+  vmta_id: vmta,
   name: 'new',
   ip: '192.0.2.1',
   ehlo_domain: 'new.example.com',
@@ -54,7 +60,7 @@ const address = {
   unknown_lists: ['other.example'] as string[] | null,
   reverse_dns: { status: 'wrong', name: null, detail: 'It has no name.' },
   checked_at: '2026-12-27T11:00:00Z' as string | null,
-  warmup: { id: 'w1', status: 'paused', stage: 1, days: 3, daily_limit: 100, pause_reason: 'It is on zen.example.' },
+  warmup: { id, status: 'paused', stage: 1, days: 3, daily_limit: 100, pause_reason: 'It is on zen.example.' },
 }
 const event = { daily_limit: 100, at: '2026-12-27T10:00:00Z', kind: 'paused', stage: 1, detail: 'It is on zen.example.', actor: null }
 
@@ -66,7 +72,7 @@ async function open(page: Component, permissions = ['vmta:read', 'vmta:write']):
   setActivePinia(createPinia())
   useAuthStore().user = { id: 'u', email: 'a@b.c', roles: [], permissions }
   const wrapper = mount(page, {
-    global: { stubs: { RouterLink: { template: '<a><slot /></a>' } }, directives: { focusTrap: {} } },
+    global: { stubs: { teleport: true, RouterLink: { template: '<a><slot /></a>' } }, directives: { focusTrap: {} } },
   })
   await flushPromises()
   return wrapper
@@ -88,12 +94,14 @@ beforeEach(() => {
   refuse.clear()
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation(async (path: string, options?: { method?: string }) => {
-    const problem = refuse.get(path)
+    const endpoint = path.split('?')[0]
+    const problem = refuse.get(endpoint)
     if (problem) throw new ApiError(409, 'CONFLICT', problem)
     if (path.endsWith('/plan')) return { data: { plan: [50, 500, 5000] } }
-    if (path.endsWith('/start')) return { data: {}, warnings: [{ code: 'NEEDS_APPLY', message: 'Apply it first.' }] }
+    if (endpoint.endsWith('/start')) return { data: {}, warnings: [{ code: 'NEEDS_APPLY', message: 'Apply it first.' }] }
     if (path.endsWith('/events')) return { data: [event] }
-    if (path === '/warmup/stats') return { data: [{ id: 'w1', sent_today: 42 }] }
+    if (path === '/warmup/stats') return { data: [{ id, sent_today: 42 }] }
+    if (path === '/vmta-groups') return { data: [] }
     if (path === '/sending-ips') return { data: addresses }
     if (path.startsWith('/sending-ips/')) {
       return { data: { ...address, providers: [{ ...counts, ...rates, provider: 'google', name: 'Google' }], deferrals_since: null, events: [event] } }
@@ -118,7 +126,7 @@ describe('warm-ups', () => {
     for (const text of ['Waits until the configuration is applied', 'Needs a plan', 'It is on zen.example.']) {
       expect(other.text()).toContain(text)
     }
-    expect(other.text()).toContain('traffic shaping automation is on')
+    expect(other.text()).toContain('Limits are controlled by traffic shaping')
     expect(button(other, 'Keep paused')).toBeDefined()
     expect(button(other, 'Start')).toBeUndefined()
   })
@@ -127,7 +135,7 @@ describe('warm-ups', () => {
     schedules = [{ ...schedule, status: 'draft', stage: 0, stage_since: null }]
     const w = await open(Warmup)
     await press(w, 'Start')
-    expect(sentTo('POST')).toEqual([['/warmup-schedules/w1/start', undefined]])
+    expect(sentTo('POST')).toEqual([[`/warmup-schedules/${id}/start?expected_updated_at=${encodeURIComponent(revision)}&expected_vmta_id=${vmta}`, undefined]])
     expect(w.find('[role=status]').text()).toBe('Apply it first.')
   })
 
@@ -135,18 +143,18 @@ describe('warm-ups', () => {
     schedules = []
     const w = await open(Warmup)
     await press(w, 'Add warm-up')
-    await w.find('select').setValue('v1')
+    await w.find('select').setValue(vmta)
     await press(w, 'Propose')
     expect(w.text()).toContain('a plan of 3 days')
     await w.find('form').trigger('submit')
     await flushPromises()
-    const body = { vmta_id: 'v1', plan: [50, 500, 5000], auto_resume: false, ...limits }
+    const body = { vmta_id: vmta, plan: [50, 500, 5000], auto_resume: false, ...limits }
     expect(sentTo('POST')[1]).toEqual(['/warmup-schedules', body])
     expect(w.find('[role=dialog]').exists()).toBe(false)
   })
 
   it('keeps the form when something is wrong', async () => {
-    refuse.set('/warmup-schedules/w1', 'today must stay in the plan')
+    refuse.set(`/warmup-schedules/${id}`, 'today must stay in the plan')
     const w = await open(Warmup)
     await press(w, 'Edit')
     expect(w.find('select').attributes('disabled')).toBeDefined()
@@ -186,7 +194,7 @@ describe('sending addresses', () => {
       expect(w.text()).toContain(text)
     }
     await press(w, 'Check now')
-    expect(sentTo('POST')).toEqual([['/sending-ips/v1/check?period=7d', undefined]])
+    expect(sentTo('POST')).toEqual([[`/sending-ips/${vmta}/check?period=7d`, undefined]])
     expect(button(await open(SendingIp, ['vmta:read']), 'Check now')).toBeUndefined()
   })
 })

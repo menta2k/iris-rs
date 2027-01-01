@@ -1,6 +1,6 @@
 //! Warm-up of sending addresses (spec 016).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
@@ -108,12 +108,40 @@ fn view(w: &WarmupSchedule, applied: &[WarmupSource], waits_for: Option<&str>) -
     view["days"] = json!(w.plan.len());
     view["waits_for"] = json!(waits_for);
     view["applied"] = json!(in_force(w, applied));
+    view["updated_at"] = json!(w.updated_at);
     view
 }
 
 async fn found(svc: &Services, text: &str) -> Result<WarmupSchedule, DomainError> {
     let schedule = svc.warmups.get(id(text)?).await?;
     schedule.ok_or_else(|| DomainError::not_found("there is no such warm-up"))
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ScheduleExpectation {
+    /// Revision from the schedule response. Omit for clients that do not use a precondition.
+    pub expected_updated_at: Option<DateTime<Utc>>,
+    /// The VMTA in the response. With a revision, omit this for an unassigned schedule.
+    pub expected_vmta_id: Option<Uuid>,
+}
+
+impl ScheduleExpectation {
+    fn check(&self, before: &WarmupSchedule) -> Result<(), DomainError> {
+        match self.expected_updated_at {
+            Some(revision)
+                if revision != before.updated_at || self.expected_vmta_id != before.vmta_id =>
+            {
+                Err(DomainError::conflict(
+                    "the warm-up changed; refresh it and try again",
+                ))
+            }
+            None if self.expected_vmta_id.is_some() => Err(DomainError::validation(
+                "expected_vmta_id requires expected_updated_at",
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 async fn audited(svc: &Services, u: &AuthUser, action: &str, w: &WarmupSchedule) {
@@ -165,7 +193,7 @@ pub async fn create(
     ))
 }
 
-#[utoipa::path(patch, path = "/api/v1/warmup-schedules/{id}",
+#[utoipa::path(patch, path = "/api/v1/warmup-schedules/{id}", params(ScheduleExpectation),
     request_body(content = Object, description = "As for creating; what is missing stays"),
     responses(
         (status = 200, description = "Changed. A new number for the current day is in force within \
@@ -179,11 +207,13 @@ pub async fn update(
     State(s): State<AppState>,
     u: AuthUser,
     Path(pid): Path<String>,
+    Query(expected): Query<ScheduleExpectation>,
     Json(b): Json<WarmupBody>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let before = found(svc, &pid).await?;
+    expected.check(&before)?;
     let new = b.settings(Some(&before))?;
     if before.status == WarmupStatus::Completed {
         return Err(DomainError::conflict("this warm-up is completed; create a new one").into());
@@ -200,20 +230,25 @@ pub async fn update(
     Ok(Json(json!({ "data": answer(svc, &w).await? })))
 }
 
-#[utoipa::path(delete, path = "/api/v1/warmup-schedules/{id}", responses(
+#[utoipa::path(delete, path = "/api/v1/warmup-schedules/{id}", params(ScheduleExpectation), responses(
     (status = 204, description = "Deleted. A running one does not limit mail any more"),
     (status = 403, description = "`vmta:write` is missing"),
     (status = 404, description = "No such warm-up"),
+    (status = 409, description = "The schedule changed after it was read"),
 ))]
 pub async fn delete(
     State(s): State<AppState>,
     u: AuthUser,
     Path(pid): Path<String>,
+    Query(expected): Query<ScheduleExpectation>,
 ) -> Result<StatusCode, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let w = found(svc, &pid).await?;
-    svc.warmups.delete(w.id).await?;
+    expected.check(&w)?;
+    svc.warmups
+        .delete(w.id, expected.expected_updated_at, w.vmta_id)
+        .await?;
     audited(svc, &u, "warmup.delete", &w).await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -297,13 +332,19 @@ async fn go(
         next,
         event: Some((kind, String::new())),
     };
-    if !svc.warmups.advance(before, &step, Some(&u.0.email)).await? {
-        return Err(DomainError::conflict(
-            "the warm-up was changed in the meantime; load it again",
-        ));
-    }
-    audited(svc, u, action, &step.next).await;
-    Ok(step.next)
+    let revision = svc
+        .warmups
+        .advance(before, &step, Some(&u.0.email))
+        .await?
+        .ok_or_else(|| {
+            DomainError::conflict("the warm-up was changed in the meantime; load it again")
+        })?;
+    let next = WarmupSchedule {
+        updated_at: revision,
+        ..step.next
+    };
+    audited(svc, u, action, &next).await;
+    Ok(next)
 }
 
 fn must_be(w: &WarmupSchedule, status: WarmupStatus) -> Result<(), DomainError> {
@@ -317,7 +358,7 @@ fn must_be(w: &WarmupSchedule, status: WarmupStatus) -> Result<(), DomainError> 
     )))
 }
 
-#[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/start", responses(
+#[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/start", params(ScheduleExpectation), responses(
     (status = 200, description = "Started. `warnings` have a `code` (`ONLY_SOURCE_IN_GROUP`, \
         `ONLY_SOURCE_IN_RULE`, \
         `SPLIT_BETWEEN_NODES`, `LISTED`, `NEEDS_APPLY`) and a `message`"),
@@ -331,10 +372,12 @@ pub async fn start(
     State(s): State<AppState>,
     u: AuthUser,
     Path(pid): Path<String>,
+    Query(expected): Query<ScheduleExpectation>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let before = found(svc, &pid).await?;
+    expected.check(&before)?;
     must_be(&before, WarmupStatus::Draft)?;
     WarmupBody::default().settings(Some(&before))?;
     let vmtas = svc.outbound.list_vmtas().await?;
@@ -366,7 +409,7 @@ pub async fn start(
     Ok(Json(json!({ "data": data, "warnings": warnings })))
 }
 
-#[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/pause", responses(
+#[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/pause", params(ScheduleExpectation), responses(
     (status = 200, description = "Paused by a person: the number of the current day stays in force, and it does \
         not go on by itself, also if Iris had paused it"),
     (status = 403, description = "`vmta:write` is missing"),
@@ -377,10 +420,12 @@ pub async fn pause(
     State(s): State<AppState>,
     u: AuthUser,
     Path(pid): Path<String>,
+    Query(expected): Query<ScheduleExpectation>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let before = found(svc, &pid).await?;
+    expected.check(&before)?;
     if !before.paused_by_iris {
         must_be(&before, WarmupStatus::Active)?;
     }
@@ -394,7 +439,7 @@ pub async fn pause(
     Ok(Json(json!({ "data": answer(svc, &w).await? })))
 }
 
-#[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/resume", responses(
+#[utoipa::path(post, path = "/api/v1/warmup-schedules/{id}/resume", params(ScheduleExpectation), responses(
     (status = 200, description = "Goes on with the current day. What was bad until now does not \
         pause it again"),
     (status = 403, description = "`vmta:write` is missing"),
@@ -405,10 +450,12 @@ pub async fn resume(
     State(s): State<AppState>,
     u: AuthUser,
     Path(pid): Path<String>,
+    Query(expected): Query<ScheduleExpectation>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::VmtaWrite)?;
     let svc = s.services()?;
     let before = found(svc, &pid).await?;
+    expected.check(&before)?;
     must_be(&before, WarmupStatus::Paused)?;
     let now = Utc::now();
     let next = resumed(&before, Some(now), now);

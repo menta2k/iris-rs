@@ -1,21 +1,12 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
+import { groupsForSource, sourceId, type SourceGroup } from '../../services/sendingIps'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createResource, listResource, updateResource } from '../../services/outbound'
 import { useAuthStore } from '../../stores/auth'
 import { ApiError } from '../../services/http'
 import PageHeader from '../../components/PageHeader.vue'
 
-interface Member {
-  vmta_id: string
-  vmta_name: string
-  weight: number
-}
-interface Group {
-  id: string
-  name: string
-  enabled: boolean
-  members: Member[]
-}
 interface Vmta {
   id: string
   name: string
@@ -26,7 +17,11 @@ interface MemberDraft {
 }
 
 const auth = useAuthStore()
-const groups = ref<Group[]>([])
+const groups = ref<SourceGroup[]>([])
+const route = useRoute()
+const scoped = computed(() => 'vmta_id' in route.query)
+const shown = computed(() => scoped.value ? groupsForSource(groups.value, sourceId(route.query.vmta_id)) : groups.value)
+const loaded = ref(false)
 const vmtas = ref<Vmta[]>([])
 const error = ref('')
 const showDrawer = ref(false)
@@ -50,7 +45,8 @@ function messageOf(e: unknown): string {
 async function refresh(): Promise<void> {
   error.value = ''
   try {
-    groups.value = await listResource<Group>('/vmta-groups')
+    groups.value = await listResource<SourceGroup>('/vmta-groups')
+    loaded.value = true
     vmtas.value = await listResource<Vmta>('/vmtas')
   } catch (e: unknown) {
     error.value = messageOf(e)
@@ -69,7 +65,7 @@ function openCreate(): void {
   showDrawer.value = true
 }
 
-function openEdit(g: Group): void {
+function openEdit(g: SourceGroup): void {
   editingId.value = g.id
   form.name = g.name
   form.enabled = g.enabled
@@ -135,8 +131,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
     <p v-if="error && !showDrawer" class="error" role="alert">{{ error }}</p>
 
-    <ul class="card groups">
-      <li v-for="g in groups" :key="g.id">
+    <p v-if="scoped"><RouterLink to="/outbound/groups">All groups</RouterLink></p>
+    <p v-if="!loaded && !error" role="status">Loading groups…</p>
+    <ul v-else-if="shown.length" class="card groups">
+      <li v-for="g in shown" :key="g.id">
         <div class="group-row">
           <div class="group-main">
             <div class="group-head">
@@ -146,7 +144,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
               </span>
             </div>
             <span class="members">
-              {{ g.members.map((m) => `${m.vmta_name} ×${m.weight}`).join(', ') || 'no members' }}
+              <template v-for="(m, index) in g.members" :key="m.vmta_id">
+                <template v-if="index">, </template>
+                <RouterLink :to="{ name: 'sending-source', params: { id: m.vmta_id } }">{{ m.vmta_name }}</RouterLink> ×{{ m.weight }}
+              </template>
+              <template v-if="!g.members.length">No members</template>
             </span>
           </div>
           <button v-if="canWrite" type="button" class="btn-ghost small" @click="openEdit(g)">
@@ -154,8 +156,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           </button>
         </div>
       </li>
-      <li v-if="groups.length === 0" class="empty">No groups yet.</li>
     </ul>
+    <p v-else-if="loaded" class="empty" role="status">
+      {{ scoped ? 'No groups contain the selected VMTA.' : 'No groups yet.' }}
+    </p>
 
     <Teleport to="body">
       <div v-if="canWrite && showDrawer" class="drawer-scrim" @click="showDrawer = false" />
