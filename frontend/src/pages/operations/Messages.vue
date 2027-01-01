@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { messageInvestigationLink } from '../../composables/useMessageViews'
 import MessageTimeline from '../../components/MessageTimeline.vue'
 import PageHeader from '../../components/PageHeader.vue'
-import { getFilterValues, investigationPath, type FilterValues } from '../../services/investigation'
+import { getFilterValues, messageHours, messageRange, messageSince, type FilterValues } from '../../services/investigation'
 import {
   searchMessages,
   statusBadge,
@@ -13,7 +14,6 @@ import {
   type SearchMeta,
 } from '../../services/messages'
 
-const DAY_MS = 86_400_000
 const PAGE_SIZE = 50
 
 const query = useRoute().query
@@ -21,12 +21,12 @@ const given = (key: string): string => {
   const value = query[key]
   return typeof value === 'string' ? value : ''
 }
-const DAYS = [1, 7, 30, 90]
+const initialHours = messageRange(query) || 168
 const terms = reactive({
   recipient: given('recipient'),
   sender: given('sender'),
   message_id: given('message_id'),
-  days: DAYS.includes(Number(given('days'))) ? Number(given('days')) : 7,
+  hours: initialHours,
 })
 /** How a message was handled (spec 041). Text, so that an empty field is no filter. */
 const FILTERS = [
@@ -56,47 +56,51 @@ const problem = ref('')
 
 /** What the shown results belong to, so that paging ignores later edits. */
 let searched: MessageSearch = {}
+let request = 0
 
 function turn(page: number) {
   void router?.replace({ query: { ...router.currentRoute.value.query, page: page > 1 ? String(page) : undefined } })
   return load(page)
 }
 async function load(page: number): Promise<void> {
+  const turn = ++request
   busy.value = true
   problem.value = ''
   try {
     const reply = await searchMessages({ ...searched, page, page_size: PAGE_SIZE })
+    if (turn !== request) return
     messages.value = reply.data
     meta.value = reply.meta
   } catch (e: unknown) {
+    if (turn !== request) return
     messages.value = null
     problem.value = e instanceof Error ? e.message : 'Unexpected error'
   } finally {
-    busy.value = false
+    if (turn === request) busy.value = false
   }
 }
 
-function search(onPage = 1): Promise<void> {
+function search(onPage = 1, incoming = false): Promise<void> {
   selected.value = null
-  const { days, ...words } = terms
+  const { hours, ...words } = terms
   const given = Object.fromEntries(
     Object.entries({ ...words, ...filters })
       .map(([name, value]) => [name, String(value).trim()])
       .filter(([, value]) => value !== ''),
   )
-  searched = { ...given, from: new Date(Date.now() - days * DAY_MS).toISOString() }
-  // The search is in the address, so that it can be shared and repeated.
-  void router?.replace({ query: {
-    ...given, ...(days === 7 ? {} : { days: String(days) }),
-    ...(onPage > 1 ? { page: String(onPage) } : {}),
-  } })
+  const now = Date.now()
+  const from = messageSince(incoming ? query : {}, hours, 'search', now)
+  searched = { ...given, from, to: new Date(now).toISOString() }
+  if (!incoming) {
+    void router?.replace({ query: { ...given, hours: String(hours), since: from } })
+  }
   return load(onPage)
 }
 
 onMounted(() => {
   if (terms.recipient || terms.sender || terms.message_id || filtered()) {
     const page = given('page')
-    void search(/^[1-9]\d{0,6}$/.test(page) ? Number(page) : 1)
+    void search(/^[1-9]\d{0,6}$/.test(page) ? Number(page) : 1, true)
   }
   // Only suggestions: every filter also takes what is typed.
   getFilterValues()
@@ -117,11 +121,10 @@ onMounted(() => {
       <label>Message id <input v-model="terms.message_id" type="text" autocomplete="off" /></label>
       <label>
         Time
-        <select v-model.number="terms.days">
-          <option :value="1">Last 24 hours</option>
-          <option :value="7">Last 7 days</option>
-          <option :value="30">Last 30 days</option>
-          <option :value="90">Last 90 days</option>
+        <select v-model.number="terms.hours">
+          <option v-for="h in messageHours" :key="h" :value="h">
+            Last {{ h > 24 ? h / 24 + ' days' : h + (h === 1 ? ' hour' : ' hours') }}
+          </option>
         </select>
       </label>
       <button type="submit" :disabled="busy">{{ busy ? 'Searching…' : 'Search' }}</button>
@@ -215,7 +218,7 @@ onMounted(() => {
               <td data-label="Sender" class="address">{{ m.sender || '—' }}</td>
               <td data-label="Answer" class="answer">{{ m.response ?? '—' }}</td>
               <td data-label="Details">
-                <RouterLink :to="investigationPath(m.message_id)" :data-return-focus="'message-' + m.message_id">Investigate</RouterLink>
+                <RouterLink :to="messageInvestigationLink(m.message_id)" :data-return-focus="'message-' + m.message_id">Investigate</RouterLink>
               </td>
             </tr>
           </tbody>

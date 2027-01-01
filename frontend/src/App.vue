@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import DestinationNavigation from './components/DestinationNavigation.vue'
+import { clearMessageViews } from './composables/useMessageViews'
 import { clearReturnContext } from './router/context'
 import { routeAllowed } from './router/navigation'
 import ConfigState from './components/ConfigState.vue'
@@ -47,7 +48,10 @@ watch(
 watch(navOpen, open => {
   if (!open && mobile.value) toggle.value?.focus()
 }, {flush:'post'})
-watch(() => [auth.user?.id, auth.user?.permissions.join('|'), auth.token], clearReturnContext, { flush: 'sync' })
+watch(() => [auth.user?.id, auth.user?.permissions.join('|'), auth.token], () => {
+  clearReturnContext()
+  clearMessageViews()
+}, { flush: 'sync' })
 watch(showChrome, shown => {
   if (!shown) {
     finishConfirmation()

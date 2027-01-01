@@ -4,6 +4,7 @@
 
 - Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.
 - Message investigation links open the recorded configuration version and related records where the account has access. Returning from an incident restores the alert filters, page and keyboard focus.
+- Message Search and Live events share recipient and time filters while keeping their own filters. Both open the same investigation and restore the originating list and keyboard focus. Unlinked events retain their SMTP response and raw record.
 
 ## v0.23.0: Inbound mail into Dovecot (LMTP)
 

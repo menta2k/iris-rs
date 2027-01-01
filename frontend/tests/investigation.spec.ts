@@ -83,7 +83,7 @@ describe('Message investigation', () => {
 
   it('tells the story of a message in four parts', async () => {
     const wrapper = await open(recorded())
-    expect(apiFetch).toHaveBeenCalledWith('/messages/m%2F1/investigation')
+    expect(apiFetch).toHaveBeenCalledWith('/messages/m%2F1/investigation', { signal: expect.any(AbortSignal) })
     expect(wrapper.findAll('[data-part]').map((p) => p.attributes('data-part'))).toEqual([
       'submission',
       'routing',
