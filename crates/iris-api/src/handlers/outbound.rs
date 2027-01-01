@@ -278,13 +278,13 @@ impl VmtaBody {
                 TLS_MODES.join(", ")
             )));
         }
-        Ok(())
+        iris_core::vmta_address::check(self.ip_address.trim())
     }
 
     fn into_new(self) -> NewVmta {
         NewVmta {
             name: self.name,
-            ip_address: self.ip_address,
+            ip_address: self.ip_address.trim().to_string(),
             ehlo_domain: self.ehlo_domain,
             tls_mode: self.tls_mode,
             egress_identity: self.egress_identity,

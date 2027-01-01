@@ -111,7 +111,10 @@ fn poisoned() -> ConfigSnapshot {
 #[test]
 fn entered_text_stays_text() {
     let policy = render(&poisoned()).unwrap();
-    assert!(policy.is_valid(), "{:?}", policy.lint_issues);
+    // The address of the poisoned VMTA is reported, and is no reason to stop looking.
+    let lua = iris_policy::lint(&policy.content);
+    assert!(lua.is_empty(), "{lua:?}");
+    assert!(policy.lint_issues.iter().all(|i| i.starts_with("VMTA ")));
     assert!(policy.content.matches("PWNED").count() > 60);
     let code = code(&policy.content);
     let line = code.lines().find(|l| l.contains("PWNED"));

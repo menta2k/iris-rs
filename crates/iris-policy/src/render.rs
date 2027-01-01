@@ -270,7 +270,13 @@ fn render_policy(snapshot: &ConfigSnapshot, maintenance: bool) -> DomainResult<R
     let content = format!("{}\n", content.trim_end());
 
     let (checksum, init_checksum) = checksums(&content);
-    let lint_issues = lint(&content);
+    // What KumoMTA would only refuse when mail is sent blocks the Apply here.
+    let addresses = snap
+        .vmtas
+        .iter()
+        .filter(|v| v.enabled && !iris_core::vmta_address::is_single_ip(&v.ip_address))
+        .map(|v| iris_core::vmta_address::problem(&v.name, &v.ip_address));
+    let lint_issues = addresses.chain(lint(&content)).collect();
     Ok(RenderedPolicy {
         content,
         checksum,

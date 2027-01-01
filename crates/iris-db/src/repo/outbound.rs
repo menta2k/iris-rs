@@ -174,6 +174,7 @@ impl OutboundRepository for PgOutboundRepository {
     }
 
     async fn create_vmta(&self, n: NewVmta) -> DomainResult<Vmta> {
+        n.validate()?;
         let r = sqlx::query(
             "INSERT INTO vmtas (name, ip_address, ehlo_domain, tls_mode, egress_identity, proxy_server, owner_node, enabled)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
@@ -193,6 +194,7 @@ impl OutboundRepository for PgOutboundRepository {
     }
 
     async fn update_vmta(&self, id: Uuid, n: NewVmta) -> DomainResult<Vmta> {
+        n.validate()?;
         let r = sqlx::query(
             "UPDATE vmtas SET name=$2, ip_address=$3, ehlo_domain=$4, tls_mode=$5,
              egress_identity=$6, proxy_server=$7, owner_node=$8, enabled=$9, updated_at=now() WHERE id=$1 RETURNING *",
