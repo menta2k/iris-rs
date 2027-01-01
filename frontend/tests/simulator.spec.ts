@@ -122,6 +122,7 @@ describe('policy simulator', () => {
           spam_result: 'clean',
         },
         targets: ['active', 'pending'],
+        inspect: true,
       },
     ])
     const marked = page.findAll('.differs')

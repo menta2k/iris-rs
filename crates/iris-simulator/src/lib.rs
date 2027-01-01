@@ -40,6 +40,8 @@ pub struct Step {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Source {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vmta_id: Option<String>,
     pub name: String,
     pub ip: Option<String>,
     /// Between 0 and 1.
@@ -71,6 +73,11 @@ pub struct Simulation {
     pub sender_after: Option<String>,
     pub headers_added: Vec<Header>,
     pub steps: Vec<Step>,
+    /// Structured routing evidence captured by the isolated runtime.
+    #[serde(default, skip_serializing)]
+    pub policy_rule: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub egress_origin: Option<String>,
     /// What the policy used and the simulator does not know.
     pub unknown: Vec<String>,
 }
@@ -94,6 +101,8 @@ impl Simulation {
                 event: "error".into(),
                 text: text.into(),
             }],
+            policy_rule: None,
+            egress_origin: None,
             unknown: vec![],
         }
     }

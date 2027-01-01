@@ -39,6 +39,10 @@ pub struct SimulatedPolicy {
     pub revision: Revision,
     /// Without credentials.
     pub content: String,
+    /// Sanitized snapshot used to attribute simulated decisions.
+    pub snapshot: Value,
+    pub version: Option<VersionId>,
+    pub node_id: Option<String>,
 }
 
 struct Loaded {
@@ -188,6 +192,9 @@ impl PolicyService {
             return Ok(Some(SimulatedPolicy {
                 revision: Revision(own.checksum.clone()),
                 content: policy_for(me, nodes, &stored)?,
+                snapshot: stored,
+                version: None,
+                node_id: Some(me.node_id.clone()),
             }));
         }
         let side = match target {
@@ -198,6 +205,10 @@ impl PolicyService {
                 None => return Ok(None),
             },
         };
+        let version = match side {
+            Side::Version(id) => Some(id),
+            Side::Pending => None,
+        };
         let loaded = self.load(side).await?;
         let content = match me {
             None => loaded.content,
@@ -206,6 +217,9 @@ impl PolicyService {
         Ok(Some(SimulatedPolicy {
             revision: loaded.revision,
             content,
+            snapshot: loaded.snapshot,
+            version,
+            node_id: me.map(|node| node.node_id.clone()),
         }))
     }
 

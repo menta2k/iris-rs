@@ -1,6 +1,7 @@
 // What a policy would do with a message, and saved tests of it (spec 019).
 
 import { apiFetch } from './http'
+import { sourceId } from './sendingIps'
 
 export type Decision = 'accepted' | 'refused' | 'unknown'
 export type SpamResult = 'clean' | 'suspicious' | 'spam'
@@ -31,6 +32,7 @@ export interface SimulatedMessage {
 }
 
 export interface Source {
+  vmta_id?: string
   name: string
   ip: string | null
   /** Between 0 and 1. */
@@ -58,15 +60,29 @@ export interface Simulation {
   unknown: string[]
 }
 
+export interface DeliveryEvidence {
+  route_origin: 'rule' | 'default' | 'server_default' | 'inbound' | 'unknown'
+  rule_id: string | null
+  rule_name: string | null
+  missing_headers: string[]
+  source_selection: 'possible' | 'excluded' | 'unavailable' | 'unknown' | null
+  version: number | null
+  node: string | null
+  shaping: boolean
+  limits_origin: 'policy'
+}
+
 export interface RunResult {
   target: Target
   /** Both null if nothing was applied yet. */
   revision: string | null
   result: Simulation | null
+  evidence?: DeliveryEvidence | null
 }
 
 export interface RunReply {
   results: RunResult[]
+  observations?: { suppressed_now?: boolean | null }
   /** Names of the fields that differ between the first two. */
   differences: string[]
 }
@@ -112,9 +128,13 @@ export const simulate = async (
   message: SimulatedMessage,
   targets: Target[],
   node?: string,
+  inspection?: { sourceId?: string; signal?: AbortSignal },
 ): Promise<RunReply> => {
-  const body = { message, targets, ...(node ? { node } : {}) }
-  return (await apiFetch<{ data: RunReply }>('/simulator/run', { method: 'POST', body })).data
+  const body = {
+    message, targets, ...(node ? { node } : {}),
+    ...(inspection ? { inspect: true, ...(inspection.sourceId ? { source_id: inspection.sourceId } : {}) } : {}),
+  }
+  return (await apiFetch<{ data: RunReply }>('/simulator/run', { method: 'POST', body, signal: inspection?.signal })).data
 }
 
 export const fetchTests = async (): Promise<PolicyTest[]> =>
@@ -171,7 +191,7 @@ export function sourceDetails(s: Source): string {
   const parts = [
     s.tls && (TLS[s.tls] ?? s.tls),
     s.ehlo && `says ${s.ehlo}`,
-    s.proxy && `through proxy ${s.proxy}`,
+    s.proxy && (s.proxy === 'Configured proxy' ? 'via configured proxy' : `through proxy ${s.proxy}`),
     ...s.limits.map((l) => l.replaceAll('_', ' ')),
   ]
   return parts.filter(Boolean).join(', ')
@@ -181,4 +201,50 @@ export function sourceDetails(s: Source): string {
 export function sharePercent(share: number): string {
   if (share > 0 && share < 0.01) return '<1%'
   return `${Math.round(share * 100)}%`
+}
+
+export const parseLookupSource = sourceId
+
+export function parseLookupTarget(value: unknown): Target | null {
+  if (value === 'active' || value === 'pending') return value
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null
+  const version = Number(value)
+  return Number.isSafeInteger(version) ? version : null
+}
+
+interface SourceChange {
+  name: string
+  field: string
+  before: string
+  after: string
+}
+const comparisonShare = new Intl.NumberFormat('en', { style: 'percent', maximumFractionDigits: 6 })
+const sourceKey = (source: Source) => source.vmta_id ?? source.name
+
+export function compareSources(before: Source[], after: Source[]): SourceChange[] {
+  const previous = new Map(before.map(source => [sourceKey(source), source]))
+  const next = new Map(after.map(source => [sourceKey(source), source]))
+  const changes: SourceChange[] = []
+  for (const key of new Set([...previous.keys(), ...next.keys()])) {
+    const a = previous.get(key)
+    const b = next.get(key)
+    const name = (b ?? a)!.name
+    if (!a || !b) {
+      changes.push({ name, field: 'Candidate', before: a ? 'Possible' : 'Unavailable', after: b ? 'Possible' : 'Unavailable' })
+      continue
+    }
+    const items: [string, string | null, string | null][] = [
+      ['Name', a.name, b.name],
+      ['TLS', a.tls, b.tls],
+      ['Address', a.ip, b.ip],
+      ['Share', comparisonShare.format(a.share), comparisonShare.format(b.share)],
+      ['EHLO', a.ehlo, b.ehlo],
+      ['Proxy', a.proxy, b.proxy],
+      ['Policy limits', [...a.limits].sort().join(', '), [...b.limits].sort().join(', ')],
+    ]
+    for (const [field, oldValue, newValue] of items) {
+      if (oldValue !== newValue) changes.push({ name, field, before: oldValue || 'Unknown', after: newValue || 'Unknown' })
+    }
+  }
+  return changes
 }

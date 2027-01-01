@@ -12,6 +12,8 @@
 
 - Sending IP detail shows the saved warm-up allowance, calculated refill and burst, and recorded connection limits. Cluster viewers can inspect node adoption and maintenance while the source stays selected. The view labels unavailable capacity explicitly. [Validation and rollback](../specs/048-inspect-sending-limits/quickstart.md#rollback)
 
+- Routing rules, Blueprints and Shaping link to a delivery policy lookup that reuses the simulator. Inspect possible sending sources, fallback routing and missing headers, then compare TLS and other source changes across active, pending and retained configurations. Current observations are shown separately. [Validation and rollback](../specs/049-inspect-delivery-policy/quickstart.md#rollback)
+
 ## v0.24.0 — Admin navigation, Messages and Sending Domains
 
 - Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.

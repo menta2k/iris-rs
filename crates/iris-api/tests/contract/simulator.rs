@@ -75,6 +75,19 @@ async fn a_change_is_compared_before_it_is_applied() {
     assert_eq!(results[1]["result"]["pool"], "two");
     assert_ne!(results[0]["revision"], results[1]["revision"]);
     assert_eq!(got["data"]["differences"], json!(["queue", "pool"]));
+    let (_, inspected) = call(
+        &h,
+        &t,
+        "POST",
+        "/simulator/run",
+        json!({"message":message(), "targets":["active","pending"], "inspect":true}),
+    )
+    .await;
+    assert_eq!(
+        inspected["data"]["differences"],
+        json!(["queue", "pool", "routing"])
+    );
+
     assert_eq!(
         count(&h, "audit_entries").await,
         audits,
@@ -153,10 +166,20 @@ async fn suppressions_are_told_only_to_those_who_may_see_them() {
     assert_eq!(result["text"], "5.7.1 recipient is suppressed");
 
     let reader = h.token_with("routing:read").await;
-    let (status, got) = call(&h, &reader, "POST", "/simulator/run", body).await;
+    let (status, got) = call(&h, &reader, "POST", "/simulator/run", body.clone()).await;
     assert_eq!(status, 200);
     assert_eq!(got["data"]["results"][0]["result"]["decision"], "accepted");
     assert!(got.to_string().contains("was not checked"), "{got}");
+    let mut inspection = body;
+    inspection["inspect"] = json!(true);
+    let (_, owner) = call(&h, &t, "POST", "/simulator/run", inspection.clone()).await;
+    assert_eq!(owner["data"]["observations"]["suppressed_now"], true);
+    assert_eq!(
+        owner["data"]["results"][0]["result"]["decision"],
+        "accepted"
+    );
+    let (_, restricted) = call(&h, &reader, "POST", "/simulator/run", inspection).await;
+    assert!(restricted["data"]["observations"]["suppressed_now"].is_null());
 }
 
 #[tokio::test]
@@ -299,6 +322,22 @@ async fn a_node_has_its_own_policy() {
     assert_eq!(proxies, [json!("192.0.2.12:5000"), Value::Null]);
     let (status, _) = call(&h, &t, "POST", "/simulator/run", run("iris-9")).await;
     assert_eq!(status, 400);
+    let inspected =
+        json!({"message":message(), "targets":["pending"], "node":"iris-1", "inspect":true});
+    let (_, got) = call(&h, &t, "POST", "/simulator/run", inspected.clone()).await;
+    assert!(!got.to_string().contains("192.0.2.12:5000"));
+    assert_eq!(got["data"]["results"][0]["evidence"]["node"], "iris-1");
+    assert_eq!(
+        got["data"]["results"][0]["result"]["sources"][0]["proxy"],
+        "Configured proxy"
+    );
+    let reader = h.token_with("routing:read").await;
+    assert_eq!(
+        call(&h, &reader, "POST", "/simulator/run", inspected)
+            .await
+            .0,
+        403
+    );
 }
 
 #[tokio::test]
@@ -329,6 +368,13 @@ async fn a_node_that_is_behind_is_simulated_with_what_it_uses() {
         let (_, got) = call(&h, &t, "POST", "/simulator/run", run(node)).await;
         assert_eq!(got["data"]["results"][0]["result"]["pool"], pool, "{got}");
     }
+    for (node, expected) in [("iris-1", Value::Null), ("iris-2", json!("one"))] {
+        let mut data = run(node);
+        data["inspect"] = json!(true);
+        let (code, got) = call(&h, &t, "POST", "/simulator/run", data).await;
+        assert_eq!(code, 200, "{got}");
+        assert_eq!(got["data"]["results"][0]["result"]["pool"], expected);
+    }
 }
 
 #[tokio::test]
@@ -354,9 +400,253 @@ async fn versions_and_destinations_need_their_own_permission() {
     assert_eq!(got["data"]["results"][0]["result"]["route"], "webhook");
     assert!(!got.to_string().contains("secret-path"), "{got}");
     assert!(got.to_string().contains("not shown"), "{got}");
+    let mut inspection = run(json!("active"));
+    inspection["inspect"] = json!(true);
+    let (status, shown) = call(&h, &reader, "POST", "/simulator/run", inspection).await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(
+        shown["data"]["results"][0]["evidence"]["route_origin"],
+        "inbound"
+    );
+    assert!(!shown.to_string().contains("secret-path"), "{shown}");
+
     let path = "/simulator/run";
     assert_eq!(call(&h, &reader, "POST", path, run(json!(1))).await.0, 403);
     let tests = json!({ "target": 1 });
     let path = "/simulator/tests/run";
     assert_eq!(call(&h, &reader, "POST", path, tests).await.0, 403);
+}
+
+#[tokio::test]
+async fn delivery_lookup_explains_weighted_candidates_and_missing_context() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let reader = h.token_with("routing:read").await;
+    let outsider = h.token_with("mail:read").await;
+    let rule = seed(&h, &t).await;
+    let (_, vmtas) = call(&h, &t, "GET", "/vmtas", Value::Null).await;
+    let primary = &vmtas["data"][0]["id"];
+    let (_, sibling) = call(
+        &h,
+        &t,
+        "POST",
+        "/vmtas",
+        json!({"name":"b", "ip_address":"192.0.2.2", "ehlo_domain":"b.test"}),
+    )
+    .await;
+    let sibling = &sibling["data"]["id"];
+    let (_, groups) = call(&h, &t, "GET", "/vmta-groups", Value::Null).await;
+    let group = groups["data"][0]["id"].as_str().unwrap();
+    assert_eq!(call(&h, &t, "PATCH", &format!("/vmta-groups/{group}"),
+        json!({"name":"one","members":[{"vmta_id":primary,"weight":3},{"vmta_id":sibling,"weight":1}]})).await.0, 200);
+    assert_eq!(
+        call(
+            &h,
+            &t,
+            "PUT",
+            "/default-route",
+            json!({"egress_pool":"two"})
+        )
+        .await
+        .0,
+        200
+    );
+
+    h.exec("UPDATE routing_rules SET priority = 3").await;
+    for rule in [
+        json!({"name":"Disabled header","priority":1,"match_header":"X-Unused",
+            "match_conditions":{"equals":"test"},"egress_pool":"one","enabled":false}),
+        json!({"name":"Other recipient","priority":2,"match_type":"recipient_domain",
+            "match_recipient":"other.test","egress_pool":"one"}),
+    ] {
+        let (status, body) = call(&h, &t, "POST", "/routing-rules", rule).await;
+        assert_eq!(status, 201, "{body}");
+    }
+    let audits = count(&h, "audit_entries").await;
+    let versions = count(&h, "config_versions").await;
+    let request =
+        json!({"message":message(), "targets":["pending"], "inspect":true, "source_id":sibling});
+    assert_eq!(
+        call(&h, &outsider, "POST", "/simulator/run", request.clone())
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        call(&h, &reader, "POST", "/simulator/run", request.clone())
+            .await
+            .0,
+        403
+    );
+    let (status, shown) = call(&h, &t, "POST", "/simulator/run", request).await;
+    assert_eq!(status, 200, "{shown}");
+    let side = &shown["data"]["results"][0];
+    assert_eq!(side["evidence"]["route_origin"], "rule");
+    assert_eq!(side["evidence"]["rule_id"], rule);
+    assert_eq!(side["evidence"]["source_selection"], "possible");
+    assert_eq!(side["result"]["sources"][0]["share"], 0.75);
+    assert_eq!(side["result"]["sources"][1]["share"], 0.25);
+    let (status, fallback) = call(
+        &h,
+        &reader,
+        "POST",
+        "/simulator/run",
+        json!({"message":{"recipient":"b@example.org"}, "targets":["pending"], "inspect":true}),
+    )
+    .await;
+    assert_eq!(status, 200, "{fallback}");
+    let side = &fallback["data"]["results"][0];
+    assert_eq!(side["evidence"]["route_origin"], "default");
+    assert_eq!(side["evidence"]["missing_headers"], json!(["X-Class"]));
+    assert_eq!(side["result"]["pool"], "two");
+    let (status, excluded) = call(&h, &t, "POST", "/simulator/run",
+        json!({"message":{"recipient":"b@example.org", "headers":[{"name":"X-Class","value":"other"}]},
+               "targets":["pending"], "inspect":true, "source_id":sibling})).await;
+    assert_eq!(status, 200, "{excluded}");
+    assert_eq!(
+        excluded["data"]["results"][0]["evidence"]["source_selection"],
+        "excluded"
+    );
+    assert_eq!(excluded["data"]["results"][0]["result"]["pool"], "two");
+
+    for (source, selection) in [
+        (sibling.clone(), "unknown"),
+        (json!(uuid::Uuid::nil()), "unavailable"),
+    ] {
+        let (status, shown) = call(&h, &t, "POST", "/simulator/run",
+            json!({"message":{"recipient":"b@example.org"}, "targets":["pending"], "inspect":true, "source_id":source})).await;
+        assert_eq!(status, 200, "{shown}");
+        assert_eq!(
+            shown["data"]["results"][0]["evidence"]["source_selection"],
+            selection
+        );
+    }
+
+    let (status, unavailable) = call(
+        &h,
+        &t,
+        "POST",
+        "/simulator/run",
+        json!({"message":{"recipient":"b@example.org", "listener":"127.0.0.1:2525"},
+               "targets":["pending"], "inspect":true, "source_id":sibling}),
+    )
+    .await;
+    assert_eq!(status, 200, "{unavailable}");
+    assert_eq!(
+        unavailable["data"]["results"][0]["evidence"]["route_origin"],
+        "unknown"
+    );
+    assert_eq!(
+        unavailable["data"]["results"][0]["evidence"]["source_selection"],
+        "unknown"
+    );
+    assert_eq!(
+        call(
+            &h,
+            &t,
+            "POST",
+            "/simulator/run",
+            json!({"message":message(), "targets":["pending"], "source_id":sibling})
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(count(&h, "audit_entries").await, audits);
+    assert_eq!(count(&h, "config_versions").await, versions);
+}
+
+#[tokio::test]
+async fn delivery_lookup_binds_retained_revisions_and_rejects_missing_versions() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let reader = h.token_with("routing:read").await;
+    seed(&h, &t).await;
+    h.exec(
+        r#"UPDATE routing_rules SET match_conditions =
+        '{"any":[{"header":"X-Class","value":"bulk"},{"header":"X-Alt","value":"bulk"}]}'"#,
+    )
+    .await;
+    apply(&h, &t).await;
+    h.exec("UPDATE vmtas SET tls_mode = 'required' WHERE name = 'a'")
+        .await;
+    let body = |targets| json!({"message":message(),"targets":targets,"inspect":true});
+    let audits = count(&h, "audit_entries").await;
+    let (status, shown) = call(
+        &h,
+        &t,
+        "POST",
+        "/simulator/run",
+        body(json!([1, "pending"])),
+    )
+    .await;
+    assert_eq!(status, 200, "{shown}");
+    let results = &shown["data"]["results"];
+    assert_eq!(results[0]["evidence"]["version"], 1);
+    assert!(results[1]["evidence"]["version"].is_null());
+    assert_eq!(results[0]["result"]["pool"], results[1]["result"]["pool"]);
+    assert_ne!(
+        results[0]["result"]["sources"][0]["tls"],
+        results[1]["result"]["sources"][0]["tls"]
+    );
+    assert_ne!(results[0]["revision"], results[1]["revision"]);
+    assert_eq!(
+        call(
+            &h,
+            &reader,
+            "POST",
+            "/simulator/run",
+            body(json!([1, "pending"]))
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        call(
+            &h,
+            &t,
+            "POST",
+            "/simulator/run",
+            body(json!([999, "pending"]))
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        call(
+            &h,
+            &t,
+            "POST",
+            "/simulator/run",
+            body(json!(["active", "pending", 1]))
+        )
+        .await
+        .0,
+        400
+    );
+
+    let (status, fallback) = call(
+        &h,
+        &reader,
+        "POST",
+        "/simulator/run",
+        json!({"message":{"recipient":"b@example.org"}, "targets":["pending"], "inspect":true}),
+    )
+    .await;
+    assert_eq!(status, 200, "{fallback}");
+    assert_eq!(
+        fallback["data"]["results"][0]["evidence"]["route_origin"],
+        "server_default"
+    );
+    assert_eq!(
+        fallback["data"]["results"][0]["evidence"]["missing_headers"],
+        json!(["X-Alt", "X-Class"])
+    );
+    assert_eq!(count(&h, "audit_entries").await, audits);
 }

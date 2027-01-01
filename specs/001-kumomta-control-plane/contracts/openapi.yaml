@@ -123,6 +123,85 @@ paths:
   /routing-rules/{id}:
     parameters: [ { $ref: '#/components/parameters/Id' } ]
     patch: { tags: [routing-rules], summary: Update routing rule, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /simulator/run:
+    post:
+      tags: [routing-rules]
+      summary: Simulate immutable policy revisions for the same envelope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message, targets]
+              properties:
+                message:
+                  type: object
+                  required: [recipient]
+                  properties:
+                    sender: { type: string }
+                    recipient: { type: string }
+                    client_ip: { type: string, nullable: true }
+                    listener: { type: string, nullable: true }
+                    login: { type: string, nullable: true }
+                    spam_result: { type: string, enum: [clean, suspicious, spam] }
+                    headers:
+                      type: array
+                      maxItems: 100
+                      items:
+                        type: object
+                        required: [name, value]
+                        properties:
+                          name: { type: string }
+                          value: { type: string }
+                targets:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  description: At most two targets when inspect is true.
+                  items:
+                    oneOf:
+                      - { type: string, enum: [active, pending] }
+                      - { type: integer, minimum: 1 }
+                node: { type: string, nullable: true, description: Named node. Inspection requires cluster read access. }
+                inspect: { type: boolean, default: false }
+                source_id: { type: string, format: uuid, description: Optional VMTA candidate filter for inspection. Requires VMTA read access. }
+      responses:
+        '200':
+          description: Each result uses the same simulated envelope and selected node
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [results, differences]
+                    properties:
+                      results:
+                        type: array
+                        items:
+                          type: object
+                          required: [target, revision, result]
+                          properties:
+                            target:
+                              oneOf:
+                                - { type: string, enum: [active, pending] }
+                                - { type: integer, minimum: 1 }
+                            revision: { type: string, nullable: true }
+                            result: { type: object, nullable: true, description: Isolated decision, routes, candidates, and steps. }
+                            evidence: { $ref: '#/components/schemas/DeliveryLookupEvidence' }
+                      differences: { type: array, items: { type: string } }
+                      observations:
+                        type: object
+                        description: Current facts shown separately from simulated decisions in inspection mode.
+                        properties:
+                          suppressed_now: { type: boolean, nullable: true, description: Null when unavailable or not authorized. }
+        '400': { description: Invalid envelope, node, source or target }
+        '403': { description: Missing permission for the requested scope }
+        '404': { description: Requested historical version unavailable }
+        '503': { description: Simulation capacity temporarily unavailable }
   /warmup-schedules:
     get:
       tags: [warmup]
@@ -462,6 +541,19 @@ components:
     Page: { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
     PageSize: { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
   schemas:
+    DeliveryLookupEvidence:
+      type: object
+      required: [route_origin, rule_id, rule_name, missing_headers, source_selection, version, node, shaping, limits_origin]
+      properties:
+        route_origin: { type: string, enum: [rule, default, server_default, inbound, unknown] }
+        rule_id: { type: string, format: uuid, nullable: true }
+        rule_name: { type: string, nullable: true }
+        missing_headers: { type: array, items: { type: string } }
+        source_selection: { type: string, nullable: true, enum: [possible, excluded, unavailable, unknown, null] }
+        version: { type: integer, nullable: true, minimum: 1 }
+        node: { type: string, nullable: true }
+        shaping: { type: boolean }
+        limits_origin: { type: string, enum: [policy] }
     EffectiveSendingLimits:
       type: object
       required: [vmta_id, node_id, observed_at, enabled, schedule, valkey, limits, allocation, usage, warnings]
