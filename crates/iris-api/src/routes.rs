@@ -98,6 +98,7 @@ pub async fn health() -> &'static str {
         crate::handlers::simulator::run_tests,
         crate::handlers::sending_ips::list,
         crate::handlers::sending_ips::get,
+        crate::handlers::sending_limits::get,
         crate::handlers::sending_ips::check,
         crate::handlers::alerts::kinds,
         crate::handlers::alerts::list_rules,

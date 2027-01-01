@@ -177,6 +177,22 @@ impl NodeRegistryRepository for PgNodeRegistryRepository {
         }))
     }
 
+    async fn list_with_adopted(
+        &self,
+    ) -> DomainResult<Vec<(ClusterNode, Option<serde_json::Value>)>> {
+        let q = format!(
+            "SELECT {SELECT_COLS}, CASE WHEN adopted_format IS NOT NULL THEN adopted_snapshot END AS snapshot
+             FROM cluster_nodes ORDER BY node_id"
+        );
+        let rows = sqlx::query(&q)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_sqlx)?;
+        rows.iter()
+            .map(|r| Ok((row_to_node(r)?, r.get("snapshot"))))
+            .collect()
+    }
+
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()> {
         sqlx::query("UPDATE cluster_nodes SET status = $2, last_seen = now() WHERE node_id = $1")
             .bind(node_id)

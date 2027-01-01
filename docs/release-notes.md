@@ -10,6 +10,8 @@
 
 - VMTAs & IPs keeps the selected VMTA across configuration, group membership, IP health and warm-up. Source details show routing dependencies, provider rates and matching message activity. Disabling a VMTA prompts for review of visible dependencies. Warm-up changes from either view reject stale schedules. [Validation and rollback](../specs/047-manage-sending-sources/quickstart.md#rollback)
 
+- Sending IP detail shows the saved warm-up allowance, calculated refill and burst, and recorded connection limits. Cluster viewers can inspect node adoption and maintenance while the source stays selected. The view labels unavailable capacity explicitly. [Validation and rollback](../specs/048-inspect-sending-limits/quickstart.md#rollback)
+
 ## v0.24.0 — Admin navigation, Messages and Sending Domains
 
 - Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.

@@ -198,6 +198,9 @@ async fn adopts_new_epoch_and_is_idempotent() {
     let cs = Arc::new(FakeConfigState::default());
     let reg = Arc::new(FakeRegistry::with_node(node("iris-1")));
     let mta = Arc::new(RecordingMta::default());
+    let before = reg.list_with_adopted().await.unwrap();
+    assert_eq!(before[0].0.node_id, "iris-1");
+    assert!(before[0].1.is_none());
     cs.publish_epoch(&ConfigSnapshot::default(), 1, 1);
     let mut r = reconciler(cs.clone(), reg.clone(), mta.clone());
 
@@ -209,6 +212,12 @@ async fn adopts_new_epoch_and_is_idempotent() {
     let (ep, status) = reg.adopted_of("iris-1");
     assert_eq!(ep, 1);
     assert_eq!(status, "active");
+    let after = reg.list_with_adopted().await.unwrap();
+    assert_eq!(after[0].0.adopted_epoch, 1);
+    assert_eq!(
+        after[0].1,
+        Some(serde_json::to_value(ConfigSnapshot::default()).unwrap())
+    );
 
     // Same epoch again → up to date, no new install.
     let d = r.reconcile_once().await.unwrap();

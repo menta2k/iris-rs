@@ -174,6 +174,10 @@ pub fn build_router(state: AppState) -> Router {
             put(handlers::simulator::update).delete(handlers::simulator::delete),
         )
         .route("/sending-ips", get(handlers::sending_ips::list))
+        .route(
+            "/sending-ips/:vmta_id/limits",
+            get(handlers::sending_limits::get),
+        )
         .route("/sending-ips/:vmta_id", get(handlers::sending_ips::get))
         .route(
             "/sending-ips/:vmta_id/check",

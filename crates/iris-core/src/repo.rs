@@ -349,6 +349,20 @@ pub trait NodeRegistryRepository: Send + Sync {
     /// What the node uses: snapshot, epoch, checksum and policy format. `None` if it was
     /// not recorded yet.
     async fn adopted(&self, node_id: &str) -> DomainResult<Option<AppliedConfig>>;
+    /// Nodes and their adoption evidence in one observation. Backends may batch the read.
+    async fn list_with_adopted(
+        &self,
+    ) -> DomainResult<Vec<(crate::entity::ClusterNode, Option<serde_json::Value>)>> {
+        let mut observed = Vec::new();
+        for node in self.list().await? {
+            let snapshot = self
+                .adopted(&node.node_id)
+                .await?
+                .and_then(|config| serde_json::from_str(&config.snapshot).ok());
+            observed.push((node, snapshot));
+        }
+        Ok(observed)
+    }
     /// Update only a node's status (e.g. `conflict`, `down`).
     async fn set_status(&self, node_id: &str, status: &str) -> DomainResult<()>;
     /// Operator write (spec 008): set a node's kumo-proxy endpoint — the SOCKS5

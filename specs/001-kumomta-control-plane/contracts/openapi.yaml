@@ -168,6 +168,32 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Generic' }
         '409': { description: The schedule changed or cannot be resumed in its current state. }
+  /sending-ips/{vmta_id}/limits:
+    get:
+      tags: [warmup]
+      summary: Inspect configured and adopted limits without reading or consuming quota
+      parameters:
+        - name: vmta_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: node_id
+          in: query
+          description: Requires cluster:read in addition to vmta:read.
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      responses:
+        '200':
+          description: Timestamped limit evidence
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: '#/components/schemas/EffectiveSendingLimits' }
+        '400': { description: Invalid VMTA ID or node selector }
+        '403': { description: Missing permission for the requested scope }
+        '404': { description: VMTA or node unavailable }
   /warmup/stats:
     get: { tags: [warmup], summary: Warmup delivery stats, responses: { '200': { $ref: '#/components/responses/Generic' } } }
   /blueprints:
@@ -436,6 +462,61 @@ components:
     Page: { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
     PageSize: { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
   schemas:
+    EffectiveSendingLimits:
+      type: object
+      required: [vmta_id, node_id, observed_at, enabled, schedule, valkey, limits, allocation, usage, warnings]
+      properties:
+        vmta_id: { type: string, format: uuid }
+        node_id: { type: string, nullable: true }
+        observed_at: { type: string, format: date-time }
+        enabled: { type: boolean }
+        schedule: { type: string, nullable: true, enum: [draft, active, paused, completed, null] }
+        valkey: { type: string, enum: [degraded, unknown] }
+        limits:
+          type: array
+          items:
+            type: object
+            required: [key, unit, origin, scope, configured, applied, reason]
+            properties:
+              key: { type: string }
+              unit: { type: string, enum: [messages_per_day, messages_per_hour, messages, connections] }
+              origin: { type: string }
+              scope: { type: string }
+              configured: { type: number, nullable: true }
+              applied: { type: number, nullable: true }
+              reason: { type: string }
+        allocation:
+          type: object
+          required: [mode, parts, participants, adopted, saved_shared, published_shared, nodes]
+          properties:
+            mode: { type: string, enum: [single, split, shared, unknown] }
+            parts: { type: integer, nullable: true, minimum: 1 }
+            participants: { type: integer, minimum: 0 }
+            adopted: { type: integer, minimum: 0 }
+            saved_shared: { type: boolean }
+            published_shared: { type: boolean, nullable: true }
+            nodes:
+              type: array
+              nullable: true
+              description: Available only with cluster:read on a cluster.
+              items:
+                type: object
+                required: [id, maintenance, adoption, shared]
+                properties:
+                  id: { type: string }
+                  maintenance: { type: boolean }
+                  adoption: { type: string, enum: [current, different, missing] }
+                  shared: { type: boolean, nullable: true }
+        usage:
+          type: object
+          nullable: true
+          description: Null when a live counter for the allowance window is unavailable.
+          required: [used, remaining, window_started_at]
+          properties:
+            used: { type: integer, minimum: 0 }
+            remaining: { type: integer, minimum: 0 }
+            window_started_at: { type: string, format: date-time }
+        warnings: { type: array, items: { type: string } }
     Error:
       type: object
       required: [error]

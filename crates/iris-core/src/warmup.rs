@@ -20,8 +20,6 @@ pub const GOOD_FOR_HOURS: i64 = 48;
 /// What a plan starts with.
 const FIRST_DAY: i32 = 50;
 const MAX_REASON_CHARS: usize = 300;
-/// A day is spread over so many parts.
-const BURSTS_PER_DAY: i32 = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,12 +195,8 @@ fn rounded(n: f64) -> i32 {
 /// in 24 hours over all nodes, except that each node may send one message a day.
 #[must_use]
 pub fn node_limit(daily: i32, nodes: usize) -> String {
-    let nodes = i32::try_from(nodes.max(1)).unwrap_or(i32::MAX);
-    let own = (daily / nodes).max(1);
-    let burst = (own / BURSTS_PER_DAY).max(1);
-    // After a quiet time, `burst` messages can go out in addition to the rate.
-    let rate = (own - burst).max(1);
-    format!("{rate}/day,max_burst={burst}")
+    let rate = crate::effective_limits::WarmupRate::from_daily(daily, nodes);
+    format!("{}/day,max_burst={}", rate.refill_per_day, rate.burst)
 }
 
 /// What is known about mail that went through an address.

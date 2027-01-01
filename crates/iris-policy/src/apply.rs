@@ -344,6 +344,12 @@ impl PolicyService {
         })
     }
 
+    /// Resolve saved settings for read-only inspection without rendering a policy.
+    pub async fn configured_snapshot(&self) -> DomainResult<ConfigSnapshot> {
+        let catalog = self.catalog.read().await?;
+        Ok(assemble(&catalog, self.global(&catalog)))
+    }
+
     /// The saved configuration. Everything is read at one moment (spec 011).
     pub async fn pending(&self) -> DomainResult<Pending> {
         self.pending_of(self.catalog.read().await?)
