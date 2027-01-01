@@ -194,6 +194,14 @@ pub struct NewVmta {
     pub enabled: bool,
 }
 
+impl NewVmta {
+    /// # Errors
+    /// The address must be one IP address: KumoMTA refuses anything else.
+    pub fn validate(&self) -> DomainResult<()> {
+        crate::vmta_address::check(&self.ip_address)
+    }
+}
+
 /// Create/replace input for a VMTA group (members by vmta id + weight).
 #[derive(Debug, Clone)]
 pub struct NewVmtaGroup {

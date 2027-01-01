@@ -575,3 +575,51 @@ async fn mailclass_rule_accepts_chained_conditions() {
         "a mailclass match needs a header or a condition"
     );
 }
+
+/// KumoMTA takes one address. A mask would make it refuse every group of the VMTA.
+#[tokio::test]
+async fn vmta_address_must_be_one_ip_address() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let t = h.owner_token().await;
+    let vmta = |name: &str, ip: &str| json!({ "name": name, "ip_address": ip, "ehlo_domain": "mail.example.com" });
+    for bad in ["203.0.113.5/25", "203.0.113.5:25", "mx.example.com", ""] {
+        let (status, body) = h
+            .request("POST", "/api/v1/vmtas", Some(&t), Some(vmta("bad", bad)))
+            .await;
+        assert_eq!(status, 400, "{bad}: {body}");
+        assert!(body.to_string().contains("single IP address"), "{body}");
+    }
+    // Blanks around it are dropped, and IPv6 is fine.
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/vmtas",
+            Some(&t),
+            Some(vmta("v4", " 203.0.113.5 ")),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["data"]["ip_address"], "203.0.113.5");
+    let (status, body) = h
+        .request(
+            "POST",
+            "/api/v1/vmtas",
+            Some(&t),
+            Some(vmta("v6", "2001:db8::5")),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    // A change cannot bring a mask in either.
+    let id = body["data"]["id"].as_str().unwrap();
+    let (status, body) = h
+        .request(
+            "PATCH",
+            &format!("/api/v1/vmtas/{id}"),
+            Some(&t),
+            Some(vmta("v6", "2001:db8::5/64")),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+}

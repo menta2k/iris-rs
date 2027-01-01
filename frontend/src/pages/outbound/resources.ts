@@ -185,7 +185,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     columns: ['name', 'ip_address', 'ehlo_domain', 'tls_mode', 'owner_node', 'enabled'],
     fields: [
       { key: 'name', label: 'Name', type: 'text', required: true },
-      { key: 'ip_address', label: 'IP address', type: 'text' },
+      { key: 'ip_address', label: 'IP address (one address, without a mask)', type: 'text' },
       { key: 'ehlo_domain', label: 'EHLO domain', type: 'text' },
       {
         key: 'tls_mode',

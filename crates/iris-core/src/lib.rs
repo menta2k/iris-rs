@@ -51,6 +51,7 @@ pub mod snapshot;
 pub mod suppression_import;
 pub mod suppression_list;
 pub mod valkey_state;
+pub mod vmta_address;
 pub mod warmup;
 pub mod worker_status;
 

@@ -54,3 +54,35 @@ fn lint_accepts_valid_lua() {
         "valid Lua must lint clean, got {issues:?}"
     );
 }
+
+/// A VMTA address with a mask makes KumoMTA refuse its groups, so the Apply is blocked.
+#[test]
+fn an_address_with_a_mask_blocks_the_apply_and_says_which_vmta() {
+    let vmta = |name: &str, ip: &str, enabled: bool| Vmta {
+        id: Uuid::new_v4(),
+        name: name.into(),
+        ip_address: ip.into(),
+        ehlo_domain: "mail.example.com".into(),
+        tls_mode: "Opportunistic".into(),
+        egress_identity: None,
+        proxy_server: None,
+        owner_node: None,
+        enabled,
+    };
+    let snap = ConfigSnapshot {
+        vmtas: vec![
+            vmta("good", "203.0.113.4", true),
+            vmta("masked", "203.0.113.5/25", true),
+            vmta("off", "203.0.113.6/25", false),
+        ],
+        ..Default::default()
+    };
+    let rendered = render(&snap).unwrap();
+    assert!(!rendered.is_valid());
+    assert_eq!(rendered.lint_issues.len(), 1, "{:?}", rendered.lint_issues);
+    let issue = &rendered.lint_issues[0];
+    assert!(
+        issue.contains("VMTA masked") && issue.contains("203.0.113.5/25"),
+        "{issue}"
+    );
+}
