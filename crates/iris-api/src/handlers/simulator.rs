@@ -12,10 +12,12 @@ use iris_core::{DomainError, ErrorKind, Permission, VersionId};
 use iris_policy::{SimulatedPolicy, Target};
 use iris_simulator::{simulate, Facts, Simulation, Step};
 use iris_workers::limit_parts;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
+use utoipa::ToSchema;
 
+use super::delivery_lookup::{explain, prepare_candidates, Evidence};
 use super::kumo_config::{behind, cluster_nodes};
 use super::outbound::id;
 use crate::audit::record_action;
@@ -37,6 +39,11 @@ pub struct RunBody {
     /// `active`, `pending` or the number of a version.
     pub targets: Vec<Value>,
     pub node: Option<String>,
+    /// Include read-only delivery evidence for up to two configurations.
+    #[serde(default)]
+    pub inspect: bool,
+    /// Optional VMTA identity to look for among possible candidates.
+    pub source_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +51,35 @@ pub struct RunBody {
 pub struct RunTestsBody {
     pub target: Value,
     pub node: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RunResponse {
+    data: RunResults,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct RunResults {
+    results: Vec<RunSide>,
+    differences: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    observations: Option<CurrentObservations>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct RunSide {
+    target: Value,
+    revision: Option<String>,
+    #[schema(value_type = Option<Object>)]
+    result: Option<Simulation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence: Option<Evidence>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct CurrentObservations {
+    /// Null when current suppression was not checked.
+    suppressed_now: Option<bool>,
 }
 
 fn target(value: &Value) -> Result<Target, DomainError> {
@@ -61,6 +97,7 @@ pub(super) async fn policy(
     svc: &Services,
     target: Target,
     node: Option<&str>,
+    require_adopted: bool,
 ) -> Result<Option<SimulatedPolicy>, ApiError> {
     let nodes = cluster_nodes(svc).await?;
     let this = svc.leadership.state().node_id.as_str().to_string();
@@ -72,7 +109,11 @@ pub(super) async fn policy(
         (Some(me), Some(registry))
             if target == Target::Active && behind(svc, &nodes).await?.contains(&me.node_id) =>
         {
-            registry.adopted(&me.node_id).await?
+            let adopted = registry.adopted(&me.node_id).await?;
+            if require_adopted && adopted.is_none() {
+                return Ok(None);
+            }
+            adopted
         }
         _ => None,
     };
@@ -146,13 +187,15 @@ pub(super) async fn off_thread<T: Send + 'static>(
         `client_ip` (the server itself by default), `listener` (`address:port`, the first by \
         default), `login` (user name; the password is assumed to be right) and `spam_result` \
         (`clean`, `suspicious`, `spam`). `targets`: up to 3 of `active`, `pending` and \
-        version numbers. `node`: whose policy, in a cluster"),
+        version numbers. `node`: whose policy, in a cluster. `inspect`: delivery evidence for up \
+        to two targets; `source_id` optionally checks a VMTA ID against the candidates"),
     responses(
         (status = 200, description = "`results` in the order of `targets`, each with `target`, \
             `revision` and `result` (null if nothing was applied yet), and the names of the \
-            `differences` between the first two. Nothing is sent or written. Whether a \
-            recipient is suppressed is told only with `suppression:read`, and where an inbound \
-            route leads only with `webhook:read`"),
+            `differences` between the first two. Inspection adds `evidence` to each result and \
+            `observations` for current facts. Nothing is sent or written. Whether a recipient is \
+            suppressed is told only with `suppression:read`, and where an inbound route leads \
+            only with `webhook:read`", body = RunResponse),
         (status = 400, description = "The message, a target or the node is not usable"),
         (status = 403, description = "`routing:read` is missing, or `vmta:read` for a version"),
         (status = 404, description = "A version does not exist (any more)"),
@@ -162,58 +205,105 @@ pub async fn run(
     State(s): State<AppState>,
     u: AuthUser,
     Json(b): Json<RunBody>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<RunResponse>, ApiError> {
     u.require(Permission::RoutingRead)?;
     let svc = s.services()?;
     b.message.validate()?;
-    if b.targets.is_empty() || b.targets.len() > MAX_TARGETS {
-        let text = format!("give 1 to {MAX_TARGETS} targets");
-        return Err(DomainError::validation(text).into());
+    let max_targets = if b.inspect { 2 } else { MAX_TARGETS };
+    if b.targets.is_empty() || b.targets.len() > max_targets {
+        return Err(DomainError::validation(format!("give 1 to {max_targets} targets")).into());
     }
+    if b.inspect && b.node.is_some() {
+        u.require(Permission::ClusterRead)?;
+    }
+    let source = if let Some(source) = &b.source_id {
+        u.require(Permission::VmtaRead)?;
+        if !b.inspect {
+            return Err(DomainError::validation("source_id requires inspect").into());
+        }
+        Some(id(source)?)
+    } else {
+        None
+    };
     let mut policies = vec![];
     for value in &b.targets {
         let target = target(value)?;
         if matches!(target, Target::Version(_)) {
             u.require(Permission::VmtaRead)?;
         }
-        policies.push(policy(svc, target, b.node.as_deref()).await?);
+        policies.push(policy(svc, target, b.node.as_deref(), b.inspect).await?);
     }
-    let facts = Facts {
-        suppressed: suppressed(svc, &u, &b.message.recipient).await?,
-        warmups: warmup_limits(svc).await?,
-        message_id: None,
+    let suppression = suppressed(svc, &u, &b.message.recipient).await?;
+    let facts = if b.inspect {
+        // Current counters and suppression state do not belong to a revision.
+        // Show observations separately so both sides evaluate policy only.
+        Facts::default()
+    } else {
+        Facts {
+            suppressed: suppression,
+            warmups: warmup_limits(svc).await?,
+            message_id: None,
+        }
     };
     let routes = u.require(Permission::WebhookRead).is_ok();
+    let show_version = u.require(Permission::VmtaRead).is_ok();
+    let show_node = u.require(Permission::ClusterRead).is_ok();
+    let inspect = b.inspect;
+    let message = b.message;
     let results = off_thread(move || {
         let one = |p: SimulatedPolicy| {
-            let result = simulate(&p.content, &b.message, &facts)?;
-            let shown = if routes {
-                result
-            } else {
-                without_destination(result)
-            };
-            Ok((p.revision, shown))
+            let mut shown = simulate(&p.content, &message, &facts)?;
+            if !routes {
+                shown = without_destination(shown);
+            }
+            let evidence = inspect.then(|| {
+                prepare_candidates(&p, &mut shown);
+                explain(&p, &shown, &message, source, show_version, show_node)
+            });
+            Ok((p.revision, shown, evidence))
         };
         let run = |policy: Option<SimulatedPolicy>| policy.map(one).transpose();
         policies.into_iter().map(run).collect::<Result<Vec<_>, _>>()
     })
     .await?;
     let differences = match &results[..] {
-        [Some((_, a)), Some((_, b)), ..] => a.differences(b),
+        [Some((_, a, _)), Some((_, b, _)), ..] => {
+            let mut fields = a.differences(b);
+            if inspect && (a.policy_rule != b.policy_rule || a.egress_origin != b.egress_origin) {
+                fields.push("routing");
+            }
+            fields
+        }
         _ => vec![],
     };
-    let results: Vec<Value> = b
+    let results = b
         .targets
-        .iter()
-        .zip(&results)
-        .map(|(target, r)| {
-            let (revision, result) = r.as_ref().map(|(a, b)| (a, b)).unzip();
-            json!({ "target": target, "revision": revision, "result": result })
+        .into_iter()
+        .zip(results)
+        .map(|(target, result)| match result {
+            Some((revision, simulation, evidence)) => RunSide {
+                target,
+                revision: Some(revision.0),
+                result: Some(simulation),
+                evidence,
+            },
+            None => RunSide {
+                target,
+                revision: None,
+                result: None,
+                evidence: None,
+            },
         })
         .collect();
-    Ok(Json(json!({
-        "data": { "results": results, "differences": differences }
-    })))
+    Ok(Json(RunResponse {
+        data: RunResults {
+            results,
+            differences,
+            observations: inspect.then_some(CurrentObservations {
+                suppressed_now: suppression,
+            }),
+        },
+    }))
 }
 
 #[utoipa::path(get, path = "/api/v1/simulator/tests", responses(
@@ -340,8 +430,11 @@ pub async fn run_tests(
     if matches!(target, Target::Version(_)) {
         u.require(Permission::VmtaRead)?;
     }
-    let policy = policy(svc, target, b.node.as_deref()).await?;
-    let Some(SimulatedPolicy { revision, content }) = policy else {
+    let policy = policy(svc, target, b.node.as_deref(), false).await?;
+    let Some(SimulatedPolicy {
+        revision, content, ..
+    }) = policy
+    else {
         return Ok(Json(json!({
             "data": [], "revision": null, "suppressions_checked": checked
         })));

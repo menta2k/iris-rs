@@ -180,6 +180,8 @@ watch([page, pageSize], () => attempt(load))
               <td class="note">{{ v.note }}</td>
               <td>
                 <div class="actions">
+                  <RouterLink v-if="auth.can('routing:read')" :to="{ path: '/tools/simulator', query: { version: v.version } }"
+                    :aria-label="`Simulate v${v.version}`">Simulate</RouterLink>
                   <button
                     v-if="versions[i + 1]"
                     type="button"

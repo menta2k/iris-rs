@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import PageHeader from '../../components/PageHeader.vue'
 import PolicyTestDrawer from '../../components/PolicyTestDrawer.vue'
 import PolicyTestList from '../../components/PolicyTestList.vue'
@@ -7,9 +8,12 @@ import SimulationResult from '../../components/SimulationResult.vue'
 import { listVersions } from '../../services/configHistory'
 import { ApiError } from '../../services/http'
 import { listResource } from '../../services/outbound'
+import { fetchSendingIps, type SendingIp } from '../../services/sendingIps'
 import {
   headerLines,
   parseHeaders,
+  parseLookupSource,
+  parseLookupTarget,
   simulate,
   targetName,
   type PolicyTest,
@@ -30,6 +34,7 @@ interface ListenerChoice {
 }
 
 const auth = useAuthStore()
+const route = useRoute()
 const writable = computed(() => auth.can('routing:write'))
 const form = ref({
   sender: '',
@@ -40,9 +45,15 @@ const form = ref({
   login: '',
   spam_result: 'clean' as SpamResult,
 })
-const first = ref<Target>('active')
+const requestedVersion = computed(() => auth.can('vmta:read') ? parseLookupTarget(route?.query.version) : null)
+const first = ref<Target>(requestedVersion.value ?? 'active')
 const second = ref<Target | ''>('pending')
 const node = ref('')
+const sources = ref<SendingIp[]>([])
+const requestedSource = computed(() => auth.can('vmta:read') ? parseLookupSource(route?.query.vmta_id) : null)
+const chosenSource = ref(requestedSource.value ?? '')
+const missingVersion = ref(false)
+const sourceLink = computed(() => sources.value.find(source => source.vmta_id === chosenSource.value))
 const versions = ref<number[]>([])
 const listeners = ref<ListenerChoice[]>([])
 const nodes = ref<string[]>([])
@@ -55,9 +66,30 @@ const busy = ref(false)
 const list = ref<{ load: () => Promise<void> } | null>(null)
 /** Counts what was asked, so that a late answer is not shown for something else. */
 let latest = 0
+let request: AbortController | undefined
 const recipient = ref<HTMLInputElement | null>(null)
 
-const targets = computed<Target[]>(() => ['active', 'pending', ...versions.value])
+const targets = computed<Target[]>(() => [...new Set<Target>([
+  'active', 'pending', ...versions.value,
+  ...(typeof first.value === 'number' ? [first.value] : []),
+  ...(typeof second.value === 'number' ? [second.value] : []),
+])])
+const sourceMissing = computed(() => !!chosenSource.value && !sourceLink.value)
+watch(requestedVersion, next => { first.value = next ?? 'active' })
+watch(requestedSource, next => { chosenSource.value = next ?? '' })
+
+function invalidate(): void {
+  latest++
+  request?.abort()
+  request = undefined
+  shown.value = null
+  saving.value = false
+  error.value = ''
+  missingVersion.value = false
+  busy.value = false
+}
+watch([form, first, second, node, chosenSource], invalidate, { deep: true })
+onUnmounted(invalidate)
 /** A saved test can name a listener that is gone. */
 const missingListener = computed(() => {
   const chosen = form.value.listener
@@ -85,26 +117,42 @@ function message(): SimulatedMessage | null {
 }
 
 async function run(): Promise<void> {
-  error.value = ''
   const described = message()
+  invalidate()
   if (!described) {
     error.value = 'Write one header a line, such as “Subject: Hello”.'
     return
   }
-  latest += 1
+  const chosen = second.value === '' ? [first.value] : [first.value, second.value]
+  if (new Set(chosen).size !== chosen.length) {
+    error.value = 'Choose different configurations to compare.'
+    return
+  }
   const turn = latest
+  const controller = new AbortController()
+  request = controller
   busy.value = true
   try {
-    const chosen = second.value === '' ? [first.value] : [first.value, second.value]
-    const reply = await simulate(described, chosen, node.value)
+    const reply = await simulate(described, chosen, node.value, {
+      sourceId: chosenSource.value || undefined,
+      signal: controller.signal,
+    })
     if (turn === latest) shown.value = { message: described, reply }
   } catch (e: unknown) {
     if (turn !== latest) return
-    shown.value = null
     error.value = e instanceof ApiError ? e.message : 'Request failed'
+    missingVersion.value = e instanceof ApiError && e.status === 404 && chosen.some(target => typeof target === 'number')
   } finally {
-    if (turn === latest) busy.value = false
+    if (turn === latest) {
+      busy.value = false
+      request = undefined
+    }
   }
+}
+
+function useActive(): void {
+  first.value = 'active'
+  if (typeof second.value === 'number' || second.value === 'active') second.value = ''
 }
 
 async function use(test: PolicyTest): Promise<void> {
@@ -118,11 +166,8 @@ async function use(test: PolicyTest): Promise<void> {
     login: m.login ?? '',
     spam_result: m.spam_result,
   }
-  latest += 1
-  busy.value = false
-  error.value = ''
+  invalidate()
   opened.value = test
-  shown.value = null
   await nextTick()
   recipient.value?.focus()
 }
@@ -143,6 +188,9 @@ async function choices(): Promise<void> {
     listVersions(1, VERSIONS).then(
       (r) => (versions.value = r.data.filter((v) => !v.active).map((v) => v.version)),
       () => undefined,
+    )
+    fetchSendingIps().then(
+      result => (sources.value = result), () => undefined,
     )
     listResource<ListenerChoice>('/listeners').then(
       (l) => (listeners.value = l.filter((x) => x.enabled)),
@@ -208,7 +256,7 @@ onMounted(choices)
             <option v-for="t in targets" :key="t" :value="t">{{ targetName(t) }}</option>
           </select>
         </label>
-        <label v-if="nodes.length > 1">
+        <label v-if="nodes.length">
           Node
           <select v-model="node">
             <option value="">The one that answers</option>
@@ -216,14 +264,26 @@ onMounted(choices)
           </select>
         </label>
       </div>
+      <label v-if="auth.can('vmta:read') && (sources.length || chosenSource)">
+        Source to inspect
+        <select v-model="chosenSource">
+          <option value="">All candidates</option>
+          <option v-for="source in sources" :key="source.vmta_id" :value="source.vmta_id">{{ source.name }} ({{ source.ip }})</option>
+          <option v-if="sourceMissing" :value="chosenSource">Unavailable source</option>
+        </select>
+      </label>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <div class="buttons">
+        <button v-if="missingVersion" type="button" class="btn-ghost" @click="useActive">Use active configuration</button>
         <button type="submit" :disabled="busy">{{ busy ? 'Simulating…' : 'Simulate' }}</button>
         <button v-if="writable && shown" type="button" class="btn-ghost" @click="saving = true">Save as test</button>
       </div>
     </form>
 
     <SimulationResult v-if="shown" :reply="shown.reply" />
+    <p v-if="shown && sourceLink && auth.can('vmta:read')">
+      <RouterLink :to="{ name: 'sending-source', params: { id: sourceLink.vmta_id } }">Current source limits</RouterLink>
+    </p>
     <PolicyTestList ref="list" :writable="writable" @use="use" @deleted="forget" />
 
     <PolicyTestDrawer

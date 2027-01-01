@@ -218,6 +218,7 @@ local function make_message(meta)
       end
     elseif key == 'iris_rule' then
       rule = value
+      if value ~= '' then result.policy_rule = value end
     elseif key == 'iris_route_kind' then
       result.route = value
       step('route', 'An inbound route of the type ' .. value .. ' is used' .. reason(host.line()) .. '.')
@@ -392,11 +393,13 @@ local function send(meta)
 
   local pool = config.egress_pool
   if not pool then
+    result.egress_origin = 'server_default'
     return step('pool', 'No routing rule applies, so the mail leaves from the default address of the server.')
   end
   local entries, total = pool_entries(pool)
   if not entries then return end
   local base, pinned = pool:match('^(.+)%-pin%-(.+)$')
+  result.egress_origin = ruled and 'rule' or 'default'
   if not ruled then
     step('pool', 'No routing rule applies, so the mail uses the default route, ' .. (base or pool) .. '.')
   end

@@ -144,7 +144,7 @@ pub(super) async fn simulation(
     svc: &Services,
     o: &Onboarding,
 ) -> Result<Option<Simulation>, ApiError> {
-    let Some(policy) = policy(svc, Target::Pending, None).await? else {
+    let Some(policy) = policy(svc, Target::Pending, None, false).await? else {
         return Ok(None);
     };
     let message = simulated_message(svc, o).await?;

@@ -247,11 +247,12 @@ async function closeForm() {
   if (initial.value !== JSON.stringify(form) && !(await ask('Discard your unsaved changes?', 'Discard'))) return
   showAdd.value = false
 }
+const ruleScoped = computed(() => spec.value.path === '/routing-rules' && 'rule_id' in route.query)
 const sourceScoped = computed(() => spec.value.path === '/vmtas' && 'vmta_id' in route.query)
 const filteredRows = computed<Row[]>(() => {
   const exact = spec.value.path === '/routing-rules' ? route.query?.rule :
     spec.value.path === '/vmtas' ? route.query?.vmta : undefined
-  let scoped = sourceScoped.value
+  let scoped = ruleScoped.value ? rows.value.filter(row => row.id === sourceId(route.query.rule_id)) : sourceScoped.value
     ? rows.value.filter(row => row.id === sourceId(route.query.vmta_id))
     : typeof exact === 'string' && exact ? rows.value.filter(row => row.name === exact) : rows.value
   if (domainScope.value && !spec.value.paged) {
@@ -472,6 +473,8 @@ watch(
   <section>
     <PageHeader :title="spec.title" :description="spec.description">
       <template #actions>
+        <RouterLink v-if="['/routing-rules', '/blueprints', '/automation-rules'].includes(spec.path) && auth.can('routing:read')"
+          to="/tools/simulator">Inspect delivery policy</RouterLink>
         <IntegrationBadge v-if="spec.integration" :name="spec.integration" />
         <button
           v-if="canRunAction"
@@ -631,12 +634,13 @@ watch(
       <span v-if="!spec.paged" class="count">{{ filteredRows.length }} of {{ rows.length }}</span>
     </div>
 
+    <p v-if="ruleScoped"><RouterLink to="/outbound/routing">All routing rules</RouterLink></p>
     <p v-if="sourceScoped"><RouterLink to="/outbound/vmtas">All VMTAs</RouterLink></p>
     <SavedFilters :scope="spec.path" :filters="{q:query}" @apply="query=$event.q" />
     <Pager v-if="spec.paged" v-model:page="page" v-model:page-size="pageSize" :total="total" />
     <DataTable :key="spec.path" :name="spec.title" :rows="filteredRows" :columns="spec.columns"
       :value="(row,c)=>display(row[c],c)" :loading="loading" :error="error" :actions="canAct" :paged="!!spec.paged"
-      :exportable="!!spec.paged" :empty="sourceScoped && !query ? 'The selected VMTA is unavailable.' : query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
+      :exportable="!!spec.paged" :empty="ruleScoped && !query ? 'The selected rule is unavailable.' : sourceScoped && !query ? 'The selected VMTA is unavailable.' : query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
       <template #cause="{row}">{{ causeLabel(typeof row.cause === 'string' ? row.cause : null) || 'Unknown' }}</template>
       <template #actions="{row}">
         <RouterLink v-if="spec.path === '/vmtas' && sourceId(row.id)"

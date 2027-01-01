@@ -12,6 +12,7 @@ pub mod config_versions;
 pub mod database;
 pub mod default_route;
 pub mod deliverability;
+mod delivery_lookup;
 pub mod domain_check;
 pub mod domains;
 pub mod greenarrow;
