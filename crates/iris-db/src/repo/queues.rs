@@ -20,6 +20,7 @@ use super::map_sqlx;
 const HISTORY_EVERY_MINUTES: i32 = 5;
 const HISTORY_HOURS: i32 = 24;
 const COMMANDS_KEPT_DAYS: i32 = 7;
+const MOVES_KEPT_DAYS: i32 = 30;
 /// A node that is gone for so long is forgotten.
 const NODE_KEPT_DAYS: i32 = 7;
 /// Failed attempts that answers are taken from.
@@ -108,6 +109,10 @@ impl PgQueueRepository {
                 COMMANDS_KEPT_DAYS,
             ),
             (
+                "DELETE FROM queue_moves WHERE created_at < now() - make_interval(days => $1)",
+                MOVES_KEPT_DAYS,
+            ),
+            (
                 "DELETE FROM node_queue_state WHERE tried_at < now() - make_interval(days => $1)",
                 NODE_KEPT_DAYS,
             ),
@@ -185,11 +190,18 @@ impl NodeQueueRepository for PgQueueRepository {
         .map_err(map_sqlx)?;
         row.map(|r| {
             let kind: String = r.get("kind");
+            let kind = QueueCommandKind::parse(&kind)
+                .ok_or_else(|| DomainError::internal(format!("unknown command {kind}")))?;
+            let argument: String = r.get("argument");
+            // A move carries more than the name of its queue.
+            let order = (kind == QueueCommandKind::Move)
+                .then(|| iris_core::queue_move::MoveOrder::decode(&argument))
+                .transpose()?;
             Ok(QueueCommand {
                 id: r.get("id"),
-                kind: QueueCommandKind::parse(&kind)
-                    .ok_or_else(|| DomainError::internal(format!("unknown command {kind}")))?,
-                queue: r.get("argument"),
+                kind,
+                queue: order.as_ref().map_or(argument, |o| o.queue.clone()),
+                order,
             })
         })
         .transpose()

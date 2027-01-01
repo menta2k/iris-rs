@@ -66,6 +66,8 @@ mod operations;
 mod outbound;
 #[path = "contract/proxy_routes.rs"]
 mod proxy_routes;
+#[path = "contract/queue_move.rs"]
+mod queue_move;
 #[path = "contract/queues.rs"]
 mod queues;
 #[path = "contract/retention.rs"]

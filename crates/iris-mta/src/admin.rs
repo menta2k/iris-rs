@@ -89,7 +89,7 @@ impl TimedRequest {
 pub(crate) struct RebindRequest {
     #[serde(flatten)]
     selector: Selector,
-    reason: &'static str,
+    reason: String,
     always_flush: bool,
     data: serde_json::Map<String, serde_json::Value>,
 }
@@ -102,9 +102,26 @@ impl RebindRequest {
         };
         Ok(Self {
             selector,
-            reason: "retried in Iris",
+            reason: "retried in Iris".into(),
             always_flush: true,
             data: serde_json::Map::new(),
+        })
+    }
+
+    /// Gives the waiting messages another group, which puts them into its queue. The group
+    /// that is shown for a message follows (spec 041).
+    pub fn move_to(order: &iris_core::queue_move::MoveOrder) -> DomainResult<Self> {
+        let selector = Selector {
+            queue_names: vec![], // unknown to rebind
+            ..Selector::new(&order.queue)?
+        };
+        let target = serde_json::Value::String(order.target.clone());
+        let data = [("tenant", target.clone()), ("iris_group", target)];
+        Ok(Self {
+            selector,
+            reason: order.note(),
+            always_flush: true,
+            data: data.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
         })
     }
 }
@@ -284,6 +301,31 @@ mod tests {
                 "always_flush": true, "data": {},
             })
         );
+    }
+
+    #[test]
+    fn a_move_changes_the_group_and_says_why() {
+        let order = iris_core::queue_move::MoveOrder {
+            id: Uuid::nil(),
+            queue: "news:cold@x.test".into(),
+            target: "warm".into(),
+            reason: "deferred".into(),
+        };
+        let body = to_value(RebindRequest::move_to(&order).unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "campaign": "news", "tenant": "cold", "domain": "x.test",
+                "reason": format!("iris-move:{} from cold to warm: deferred", Uuid::nil()),
+                "always_flush": true,
+                "data": { "tenant": "warm", "iris_group": "warm" },
+            })
+        );
+        let broad = iris_core::queue_move::MoveOrder {
+            queue: "@".into(),
+            ..order
+        };
+        assert!(RebindRequest::move_to(&broad).is_err());
     }
 
     #[test]

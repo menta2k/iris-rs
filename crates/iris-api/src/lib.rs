@@ -464,6 +464,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/dashboard/activity", get(handlers::analytics::activity))
         .route("/queues", get(handlers::queues::list))
         .route("/queues/action", post(handlers::queues::action))
+        .route("/queues/move", post(handlers::queue_move::start))
+        .route("/queues/move/options", get(handlers::queue_move::options))
+        .route("/queues/moves", get(handlers::queue_move::list))
         .route(
             "/queues/nodes/:node_id",
             axum::routing::delete(handlers::queues::forget_node),

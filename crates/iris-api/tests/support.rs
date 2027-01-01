@@ -213,6 +213,7 @@ impl Harness {
             api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
             proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
             queues: Arc::new(iris_db::PgQueueRepository::new(pool.clone())),
+            queue_moves: Arc::new(iris_db::PgQueueMoveRepository::new(pool.clone())),
             return_address_keys: iris_workers::ReturnAddressKeys::configured(Some(
                 iris_core::VerpKey::new(VERP_SECRET, 16),
             )),

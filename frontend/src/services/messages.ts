@@ -1,5 +1,6 @@
 // Find a message and see what happened to it (spec 012).
 
+import { moveNote } from './queueMoves'
 import { apiFetch } from './http'
 
 export interface Message {
@@ -143,6 +144,7 @@ const EVENT_NAMES: Record<string, string> = {
 export function entryTitle(entry: MessageEntry): string {
   if (entry.kind === 'bounce_message') return 'Bounce message received'
   if (entry.kind === 'complaint') return 'Complaint received'
+  if (entry.type === 'AdminRebind' && moveNote(entry.response)) return 'Moved by an administrator'
   const name = EVENT_NAMES[entry.type] ?? statusName(entry.type)
   return entry.attempt ? `${name} (attempt ${entry.attempt})` : name
 }

@@ -51,6 +51,8 @@ struct Mta {
     /// It does not answer for this queue.
     stuck: Mutex<Option<String>>,
     many: Mutex<usize>,
+    /// Queues as KumoMTA lists them, if given.
+    queues: Mutex<Option<Vec<(String, u64)>>>,
 }
 
 #[async_trait]
@@ -67,6 +69,9 @@ impl MtaAdapter for Mta {
             messages,
             status: "active".into(),
         };
+        if let Some(queues) = &*self.queues.lock().unwrap() {
+            return Ok(queues.iter().map(|(n, m)| queue(n, *m)).collect());
+        }
         let many = *self.many.lock().unwrap();
         if many > 0 {
             return Ok((0..many).map(|i| queue(&format!("q{i}"), 1)).collect());
@@ -103,6 +108,12 @@ impl MtaAdapter for Mta {
             MtaCommand::ResumeQueue(q) => {
                 active.retain(|s| !s.is_for(&q));
                 format!("resume {q}")
+            }
+            MtaCommand::MoveQueue(order) if self.is_stuck(&order.queue) => {
+                return Err(DomainError::dependency("no answer"));
+            }
+            MtaCommand::MoveQueue(order) => {
+                format!("move {} to {}", order.queue, order.target)
             }
             MtaCommand::RetryQueue(q) => format!("retry {q}"),
             MtaCommand::BounceQueue(q) => format!("bounce {q}"),
@@ -217,6 +228,7 @@ async fn commands_are_carried_out() {
         id: Uuid::new_v4(),
         kind,
         queue: "a".into(),
+        order: None,
     };
     *repo.wanted.lock().unwrap() = vec![want("a", None)];
     // The last is taken first.
@@ -251,6 +263,7 @@ async fn one_queue_does_not_keep_the_others_waiting() {
         id: Uuid::new_v4(),
         kind: QueueCommandKind::Suspend,
         queue: queue.into(),
+        order: None,
     };
     *repo.commands.lock().unwrap() = vec![suspend("a"), suspend("b")];
     job.tick().await.unwrap();
@@ -274,4 +287,87 @@ async fn small_queues_get_an_age_in_turn() {
         known.push(report.iter().filter(|q| q.oldest_at.is_some()).count());
     }
     assert_eq!(known, [50, 70, 90, 90]);
+}
+
+fn moving(queue: &str) -> QueueCommand {
+    QueueCommand {
+        id: Uuid::new_v4(),
+        kind: QueueCommandKind::Move,
+        queue: queue.into(),
+        order: Some(iris_core::queue_move::MoveOrder {
+            id: Uuid::new_v4(),
+            queue: queue.into(),
+            target: "warm".into(),
+            reason: String::new(),
+        }),
+    }
+}
+
+fn listed(mta: &Mta, queues: &[(&str, u64)]) {
+    let queues = queues.iter().map(|(n, m)| ((*n).to_string(), *m)).collect();
+    *mta.queues.lock().unwrap() = Some(queues);
+}
+
+/// Spec 052: the node says how many it found.
+#[tokio::test(start_paused = true)]
+async fn a_move_reports_what_was_waiting() {
+    let (repo, mta, job) = setup();
+    listed(&mta, &[("cold@x.test", 7), ("cold@y.test", 2)]);
+    *repo.commands.lock().unwrap() = vec![moving("cold@x.test")];
+    job.tick().await.unwrap();
+    assert_eq!(calls(&mta), ["move cold@x.test to warm"]);
+    assert_eq!(
+        *repo.finished.lock().unwrap(),
+        [(true, "found=7".to_string())]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_fails_still_says_what_was_waiting() {
+    let (repo, mta, job) = setup();
+    listed(&mta, &[("cold@x.test", 7)]);
+    *mta.stuck.lock().unwrap() = Some("cold@x.test".into());
+    *repo.commands.lock().unwrap() = vec![moving("cold@x.test")];
+    job.tick().await.unwrap();
+    let finished = repo.finished.lock().unwrap().clone();
+    assert!(!finished[0].0, "{finished:?}");
+    assert!(
+        finished[0]
+            .1
+            .starts_with("found=7; the request to KumoMTA failed"),
+        "{finished:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_asked_of_kumomta_without_mail_or_for_an_ambiguous_queue() {
+    let (repo, mta, job) = setup();
+    listed(
+        &mta,
+        &[
+            ("x.test", 3),
+            ("warm@x.test", 1),
+            ("iris_route_0", 4),
+            ("cold@y.test", 0),
+        ],
+    );
+    *repo.commands.lock().unwrap() = vec![
+        moving("iris_route_0"),
+        moving("x.test"),
+        moving("cold@gone.test"),
+        moving("cold@y.test"),
+    ];
+    job.tick().await.unwrap();
+    assert!(calls(&mta).is_empty());
+    let finished = repo.finished.lock().unwrap().clone();
+    assert_eq!(finished[0], (true, "found=0".to_string()), "an empty queue");
+    assert_eq!(finished[1], (true, "found=0".to_string()), "no such queue");
+    assert!(
+        !finished[2].0 && finished[2].1.contains("warm@x.test"),
+        "{finished:?}"
+    );
+    assert!(
+        !finished[3].0 && finished[3].1.contains("inbound route"),
+        "{finished:?}"
+    );
 }

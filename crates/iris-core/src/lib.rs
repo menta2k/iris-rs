@@ -43,6 +43,7 @@ pub mod probe;
 pub mod provider;
 pub mod proxy_route;
 pub mod queue;
+pub mod queue_move;
 pub mod repo;
 pub mod retention;
 pub mod return_address;
@@ -111,6 +112,7 @@ pub use probe::{MonitoringProbe, MonitoringRepository, ProbeStep};
 pub use provider::Provider;
 pub use proxy_route::ProxyRouteRepository;
 pub use queue::{NodeQueueRepository, QueueName, QueueRepository};
+pub use queue_move::QueueMoveRepository;
 pub use repo::{
     AppliedConfig, AuditRecord, AuditRepository, ClassificationRepository, ConfigStateRepository,
     DashboardRepository, DashboardSummary, DkimRepository, DmarcRepository,
