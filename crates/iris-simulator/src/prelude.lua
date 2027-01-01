@@ -248,6 +248,13 @@ local function make_message(meta)
     prepend_header = function(_, name, value)
       table.insert(added, 1, { name = name, value = tostring(value) })
     end,
+    -- Spec 036: the only repair the policy asks for is a missing Message-ID.
+    check_fix_conformance = function(_, _check, fix)
+      if tostring(fix or ''):find('MISSING_MESSAGE_ID_HEADER', 1, true) and not header('Message-ID') then
+        added[#added + 1] = { name = 'Message-ID', value = '<' .. input.id .. '@simulator>' }
+        step('header', 'The message has no Message-ID, so one is added before signing. The real one differs.')
+      end
+    end,
     get_data = function() return '' end,
     dkim_sign = function(_, signer)
       table.insert(result.signatures, { domain = signer.domain, selector = signer.selector })
