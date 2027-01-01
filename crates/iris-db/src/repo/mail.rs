@@ -119,6 +119,22 @@ pub(super) async fn insert_mail<'e>(
 
 #[async_trait]
 impl MailRecordRepository for PgMailRepository {
+    async fn bounce_sample(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> DomainResult<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT response FROM mail_records
+             WHERE type = 'Bounce' AND occurred_at >= $1 AND occurred_at <= now()
+                AND response IS NOT NULL AND btrim(response) <> ''
+             ORDER BY occurred_at DESC, id LIMIT 100",
+        )
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_sqlx)
+    }
+
     async fn insert(&self, rec: NewMailRecord) -> DomainResult<bool> {
         insert_mail(&self.pool, &rec, None).await
     }

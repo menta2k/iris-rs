@@ -306,5 +306,13 @@ pub trait CausePolicyRepository: Send + Sync {
     /// Failures, suppressions and watched ones per cause over the last `days`.
     async fn numbers(&self, days: u32) -> DomainResult<Vec<(Cause, CauseNumbers)>>;
     /// The latest first.
-    async fn events(&self, limit: u32) -> DomainResult<Vec<CauseEvent>>;
+    async fn events(&self, limit: u32) -> DomainResult<Vec<CauseEvent>> {
+        self.events_for_address(limit, None).await
+    }
+    /// Include decisions for the exact address and its whole-domain suppression scope.
+    async fn events_for_address(
+        &self,
+        limit: u32,
+        address: Option<&str>,
+    ) -> DomainResult<Vec<CauseEvent>>;
 }

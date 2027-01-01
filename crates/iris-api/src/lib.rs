@@ -331,6 +331,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/bounce-rules/order", put(handlers::bounce_rules::reorder))
         .route("/bounce-rules/test", post(handlers::bounce_rules::test))
         .route(
+            "/bounce-rules/preview",
+            post(handlers::bounce_rules::preview),
+        )
+        .route(
             "/onboardings",
             get(handlers::onboarding::list).post(handlers::onboarding::start),
         )

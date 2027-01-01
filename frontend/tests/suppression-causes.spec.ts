@@ -128,9 +128,9 @@ describe('Suppression Causes', () => {
   it('tries an answer and says what it is taken for', async () => {
     await open(SuppressionCauses)
     await wrapper.get('textarea').setValue('452 4.2.2 over quota')
-    await wrapper.get('form.try').trigger('submit')
+    await wrapper.get('.reply-tester form').trigger('submit')
     await flushPromises()
-    expect(wrapper.get('.try-result').text()).toContain('Mailbox full. Only watched')
+    expect(wrapper.get('.reply-tester [role=status]').text()).toContain('Mailbox full. Only watched')
     expect(wrapper.findAll('tbody tr')[1].classes()).toContain('hit')
   })
 

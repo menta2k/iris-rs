@@ -118,6 +118,7 @@ pub async fn health() -> &'static str {
         crate::handlers::bounce_rules::delete,
         crate::handlers::bounce_rules::reorder,
         crate::handlers::bounce_rules::test,
+        crate::handlers::bounce_rules::preview,
         crate::handlers::onboarding::list,
         crate::handlers::onboarding::start,
         crate::handlers::onboarding::get,

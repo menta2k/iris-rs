@@ -164,3 +164,99 @@ async fn reading_allows_testing_but_no_changes() {
     let t = h.token_with("mail:read").await;
     assert_eq!(call(&h, &t, "GET", "", Value::Null).await.0, 403);
 }
+
+#[tokio::test]
+async fn previews_an_unsaved_rule_without_mutating_rules_or_revealing_sample_text() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let owner = h.owner_token().await;
+    let write = h.token_with("suppression:write").await;
+    let mail = h.token_with("mail:read").await;
+    h.exec(
+        "INSERT INTO mail_records (kumo_id, type, recipient, response) VALUES
+        ('preview-1','Bounce','secret@example.test','552 mailbox full'),
+        ('preview-2','Bounce','other@example.test','550 5.1.1 user unknown'),
+        ('preview-3','Delivery','ignored@example.test','552 mailbox full')",
+    )
+    .await;
+    let path = "/api/v1/bounce-rules/preview";
+    let draft = serde_json::json!({"days":7,"rule":{"pattern":"mailbox full","action":"assign","cause":"mailbox_missing"}});
+    for denied in [&write, &mail] {
+        assert_eq!(
+            h.request("POST", path, Some(denied), Some(draft.clone()))
+                .await
+                .0,
+            403
+        );
+    }
+    let before = h
+        .request("GET", "/api/v1/bounce-rules", Some(&owner), None)
+        .await
+        .1;
+    let (status, reply) = h.request("POST", path, Some(&owner), Some(draft)).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["data"]["sampled"], 2);
+    assert_eq!(reply["data"]["changed"], 1);
+    assert_eq!(reply["data"]["unchanged"], 1);
+    assert_eq!(reply["data"]["cause_changed"], 1);
+    assert!(!reply.to_string().contains("example.test"));
+    assert!(!reply.to_string().contains("mailbox full"));
+    assert_eq!(
+        h.request("GET", "/api/v1/bounce-rules", Some(&owner), None)
+            .await
+            .1,
+        before
+    );
+}
+
+#[tokio::test]
+async fn preview_replaces_an_existing_rule_only_in_memory_and_checks_invalid_drafts() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let token = h.owner_token().await;
+    h.exec(
+        "INSERT INTO mail_records (kumo_id, type, recipient, response) VALUES
+        ('preview-existing','Bounce','person@example.test','552 mailbox full')",
+    )
+    .await;
+    let (created, original) = call(
+        &h,
+        &token,
+        "POST",
+        "",
+        json!({"pattern":"mailbox full", "action":"ignore"}),
+    )
+    .await;
+    assert_eq!(created, 201);
+    let id = original["data"]["id"].as_str().unwrap();
+    let preview = "/preview";
+    for (body, status) in [
+        (
+            json!({"days": 0, "rule": {"pattern":"mailbox full", "action":"ignore"}}),
+            400,
+        ),
+        (json!({"days": 7, "rule": {"pattern":"mailbox full"}}), 400),
+        (
+            json!({"days": 7, "id":"00000000-0000-0000-0000-000000000000", "rule": {"enabled":false}}),
+            404,
+        ),
+    ] {
+        let (actual, reply) = call(&h, &token, "POST", preview, body).await;
+        assert_eq!(actual, status, "{reply}");
+    }
+    let (status, reply) = call(
+        &h,
+        &token,
+        "POST",
+        preview,
+        json!({"days":7, "id":id, "rule":{"action":"suppress","min_attempts":2}}),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(reply["data"]["cause_changed"], 0);
+    assert_eq!(reply["data"]["action_changed"], 1);
+    let (_, after) = call(&h, &token, "GET", "", Value::Null).await;
+    assert_eq!(after["data"][0], original["data"]);
+}

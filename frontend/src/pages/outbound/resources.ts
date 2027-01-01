@@ -422,7 +422,7 @@ export const RESOURCES: Record<string, ResourceSpec> = {
     title: 'Bounces',
     description: 'Recent bounces with recipient, classification and the receiver response.',
     path: '/bounces',
-    columns: ['recipient', 'domain', 'classification', 'response', 'occurred_at'],
+    columns: ['recipient', 'domain', 'classification', 'cause', 'response', 'occurred_at'],
     fields: [],
     writePermission: 'mail:read',
     readOnly: true,

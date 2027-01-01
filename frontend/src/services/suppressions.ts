@@ -1,3 +1,4 @@
+import type { CauseEvent } from './suppressionCauses'
 import { apiDownload, apiFetch } from './http'
 
 export interface Suppression {
@@ -39,6 +40,7 @@ export interface SuppressionLookup {
   /** Counted by own rules. */
   rule_bounces: { pattern: string; count: number; limit: number; last_at: string }[]
   recent: MailResult[]
+  decisions?: CauseEvent[]
   /** False: the user may not see Mail Logs. */
   mail_visible: boolean
 }

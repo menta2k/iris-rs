@@ -69,6 +69,7 @@ const NON_DESCRIPTOR_BODIES = new Set<string>([
   'RotationBody', // DkimRotation.vue
   'RuleOrderBody', // BounceRules.vue
   'RuleTestBody', // BounceRules.vue
+  'PreviewBody', // BounceRulePreview.vue
   'ApplyBody', // KumoConfig.vue
   'RolloutBody', // KumoConfig.vue
   'MaintenanceBody', // ClusterHealth.vue
