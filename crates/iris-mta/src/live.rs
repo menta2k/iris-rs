@@ -455,6 +455,12 @@ impl MtaAdapter for LiveKumoMta {
                     .await
                     .map(|()| "waiting messages are being retried".into())
             }
+            MtaCommand::MoveQueue(order) => {
+                let body = RebindRequest::move_to(&order)?;
+                self.post(REBIND, &body)
+                    .await
+                    .map(|()| "waiting messages are being moved".into())
+            }
         }
     }
 }

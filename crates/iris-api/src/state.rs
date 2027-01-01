@@ -35,6 +35,7 @@ pub struct Services {
     pub ip_checks: Arc<iris_workers::IpHealthJob>,
     /// Queues of all nodes (spec 014).
     pub queues: Arc<dyn iris_core::QueueRepository>,
+    pub queue_moves: Arc<dyn iris_core::QueueMoveRepository>,
     /// Find the message that a complaint is about.
     pub return_address_keys: iris_workers::ReturnAddressKeys,
     /// Stores an event together with the suppression it causes (spec 009).

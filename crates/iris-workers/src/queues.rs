@@ -232,7 +232,40 @@ impl QueueJob {
                 }
                 self.retry(&queue).await
             }
+            QueueCommandKind::Move => self.move_mail(command).await,
         }
+    }
+
+    /// Counts the waiting mail and asks KumoMTA to move it (spec 052). KumoMTA answers
+    /// before it has moved anything; what arrived is counted from its log.
+    async fn move_mail(&self, command: &QueueCommand) -> DomainResult<String> {
+        let order = command
+            .order
+            .clone()
+            .ok_or_else(|| DomainError::internal("a move without its order"))?;
+        let queues = self.mta.list_queues().await?;
+        let with_mail = || queues.iter().filter(|q| q.messages > 0);
+        let others = with_mail().map(|q| q.name.as_str());
+        if let Some(why) = iris_core::queue_move::why_not_movable(&order.queue, others) {
+            return Err(DomainError::conflict(why));
+        }
+        let found = with_mail().find(|q| q.name == order.queue);
+        let found = found.map_or(0, |q| i64::try_from(q.messages).unwrap_or(i64::MAX));
+        let count = iris_core::queue_move::NodeCount { found }.encode();
+        if found > 0 {
+            let moved = self.mta.execute(MtaCommand::MoveQueue(order.clone())).await;
+            // KumoMTA can have taken the request all the same.
+            moved.map_err(|mut e| {
+                e.message = format!(
+                    "{count}; the request to KumoMTA failed, so it is not known whether \
+                     mail moved: {}",
+                    e.message
+                );
+                e
+            })?;
+        }
+        tracing::info!(queue = order.queue, target = order.target, found, "moved");
+        Ok(count)
     }
 
     /// Whether there was a command.

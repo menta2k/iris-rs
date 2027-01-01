@@ -53,7 +53,7 @@ describe('MailLogs page', () => {
     await flushPromises()
 
     const offered = wrapper.findAll('#event-types option').map((o) => o.text())
-    expect(offered).toEqual(['Delivery', 'Bounce', 'TransientFailure', 'Rejection', 'Expiration', 'Reception'])
+    expect(offered).toEqual(['Delivery', 'Bounce', 'TransientFailure', 'Rejection', 'Expiration', 'Reception', 'AdminRebind'])
     expect(wrapper.text()).toContain('each attempt the other server put off')
     expect(wrapper.text()).toContain('Record message details')
   })

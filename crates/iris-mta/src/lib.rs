@@ -68,6 +68,8 @@ pub enum MtaCommand {
     BounceQueue(String),
     /// Makes all waiting messages due.
     RetryQueue(String),
+    /// Gives the waiting messages of a queue another group (spec 052).
+    MoveQueue(iris_core::queue_move::MoveOrder),
     ReloadService,
     RestartService,
 }
@@ -135,6 +137,7 @@ pub struct StubMta {
     has_restart_hook: bool,
     last: Mutex<Option<(RenderedPolicy, bool)>>,
     suspensions: Mutex<Vec<ActiveSuspension>>,
+    queues: Mutex<Vec<QueueInfo>>,
 }
 
 impl StubMta {
@@ -145,7 +148,18 @@ impl StubMta {
             has_restart_hook,
             last: Mutex::new(None),
             suspensions: Mutex::default(),
+            queues: Mutex::default(),
         }
+    }
+
+    /// Queues with waiting mail, for tests. A move empties its queue.
+    pub fn seed_queues(&self, queues: &[(&str, u64)]) {
+        let queue = |(name, messages): &(&str, u64)| QueueInfo {
+            name: (*name).to_string(),
+            messages: *messages,
+            status: "active".into(),
+        };
+        *self.queues.lock().expect("stub mutex") = queues.iter().map(queue).collect();
     }
 
     /// The last applied policy, if any (for tests/preview).
@@ -185,6 +199,10 @@ impl MtaAdapter for StubMta {
         })
     }
 
+    async fn list_queues(&self) -> DomainResult<Vec<QueueInfo>> {
+        Ok(self.queues.lock().expect("stub mutex").clone())
+    }
+
     async fn suspensions(&self) -> DomainResult<Vec<ActiveSuspension>> {
         Ok(self.suspensions.lock().expect("stub mutex").clone())
     }
@@ -212,6 +230,11 @@ impl MtaAdapter for StubMta {
                 format!("stub: resumed queue {q}")
             }
             MtaCommand::RetryQueue(q) => format!("stub: retried queue {q}"),
+            MtaCommand::MoveQueue(o) => {
+                let mut queues = self.queues.lock().expect("stub mutex");
+                queues.retain(|q| q.name != o.queue);
+                format!("stub: moved queue {} to {}", o.queue, o.target)
+            }
             MtaCommand::BounceQueue(q) => format!("stub: bounced queue {q}"),
             MtaCommand::ReloadService => "stub: reloaded service".to_string(),
             MtaCommand::RestartService => "stub: restarted service".to_string(),

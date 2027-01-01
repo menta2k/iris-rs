@@ -407,6 +407,7 @@ async fn main() -> anyhow::Result<()> {
         api_keys: Arc::new(iris_db::PgApiKeyRepository::new(pool.clone())),
         proxy_routes: Arc::new(iris_db::PgProxyRouteRepository::new(pool.clone())),
         queues: queues.clone(),
+        queue_moves: Arc::new(iris_db::PgQueueMoveRepository::new(pool.clone())),
         return_address_keys: return_address_keys.clone(),
         auth,
         users,

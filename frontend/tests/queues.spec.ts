@@ -8,9 +8,11 @@ vi.mock('../src/services/http', async (importOriginal) => ({
 }))
 
 import Queues from '../src/pages/operations/Queues.vue'
-import { apiFetch } from '../src/services/http'
+import { ApiError, apiFetch } from '../src/services/http'
 import { formatSpan, parseQueue, type NodeResult, type QueueRow } from '../src/services/queues'
 import { useAuthStore } from '../src/stores/auth'
+import { moveNote, type MoveOptions, type QueueMove } from '../src/services/queueMoves'
+import { entryTitle, type MessageEntry } from '../src/services/messages'
 
 const queue: QueueRow = {
   name: 'bulk@x.test',
@@ -28,6 +30,14 @@ let nodes: ReturnType<typeof node>[]
 let results: NodeResult[]
 let recorded = true
 let wrapper: VueWrapper
+const moved: QueueMove = {
+  id: 'm1', source: 'bulk@x.test', target: 'warm', reason: 'deferred', created_by: 'a@b.c',
+  created_at: '2026-01-01T00:00:00Z', finished_at: '2026-01-01T00:00:05Z', state: 'done',
+  summary: '1200 of 1200 messages arrived in warm', found: 1200, arrived: 1200, unaccounted: 0,
+  queues: [{ queue: 'bulk@x.test', found: 1200, arrived: 1200, unaccounted: 0, nodes: [] }],
+}
+let moves: QueueMove[]
+let options: MoveOptions
 
 async function open(permissions = ['*']): Promise<VueWrapper> {
   setActivePinia(createPinia())
@@ -55,12 +65,27 @@ beforeEach(() => {
   nodes = [node('n1'), node('n2')]
   results = [{ node_id: 'n1', state: 'done', result: 'suspended' }]
   recorded = true
+  moves = []
+  options = {
+    source: 'bulk@x.test', provider: { key: 'yahoo', name: 'Yahoo and AOL' }, group: 'bulk', messages: 1200, blocked: null,
+    queues: [{ queue: 'bulk@x.test', group: 'bulk', messages: 1200, movable: true, why_not: null }],
+    targets: [
+      { name: 'warm', kind: 'group', usable: true, why_not: null },
+      { name: 'bulk', kind: 'group', usable: false, why_not: 'the mail already uses it' },
+    ],
+  }
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation(async (path: string) => {
     if (path.endsWith('/errors')) {
       return { data: recorded ? [{ response: '451 later', count: 3, last_at: '2026-01-01T00:00:00Z' }] : [], recorded }
     }
     if (path === '/queues/action') return { data: { summary: 'the summary', nodes: results } }
+    if (path === '/queues/moves') return { data: moves }
+    if (path.startsWith('/queues/move/options')) {
+      const whole = path.includes('provider=')
+      return { data: { ...options, queues: whole ? [...options.queues, { queue: 'bulk@y.test', group: 'bulk', messages: 5, movable: true, why_not: null }] : options.queues, messages: whole ? 1205 : 1200 } }
+    }
+    if (path === '/queues/move') return { data: moved }
     return { data: rows, meta: { total: rows.length, messages: 1200, page: 1, page_size: 50, nodes } }
   })
 })
@@ -83,7 +108,8 @@ describe('queues', () => {
     await wrapper.find('input[type=search]').setValue(' bulk ')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-    expect(vi.mocked(apiFetch).mock.lastCall?.[0]).toBe('/queues?page=1&page_size=50&search=bulk')
+    const lists = vi.mocked(apiFetch).mock.calls.map(([path]) => path).filter((path) => path.startsWith('/queues?'))
+    expect(lists.at(-1)).toBe('/queues?page=1&page_size=50&search=bulk')
   })
 
   it('suspends until resumed unless a time is chosen', async () => {
@@ -177,3 +203,94 @@ describe('names and times', () => {
     expect([0, 5, 180, 4320].map(ago)).toEqual(['< 1 min', '5 min', '3 h', '3 d'])
   })
 })
+
+describe('moving waiting mail', () => {
+  async function chooser(permissions?: string[]): Promise<void> {
+    await openQueue(permissions)
+    await press('Choose a group…')
+  }
+
+  it('shows what would move, asks, and reports what arrived', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await chooser()
+    expect(wrapper.text()).toContain('1,200 messages in 1 queue would move')
+    expect(wrapper.text()).toContain('bulk: the mail already uses it')
+    const select = wrapper.findAll('select').find((s) => s.text().includes('Choose a group or VMTA'))!
+    expect(select.findAll('option').map((o) => o.text())).toEqual(['Choose a group or VMTA', 'warm'])
+    await select.setValue('warm')
+    await wrapper.find('.move form').trigger('submit')
+    await flushPromises()
+    expect(sent()).toEqual([{ queue: 'bulk@x.test', target: 'warm', reason: undefined }])
+    expect(wrapper.find('.move .outcome').text()).toContain('1200 of 1200 messages arrived in warm')
+    expect(wrapper.find('.move .outcome').classes()).not.toContain('problem')
+  })
+
+  it('moves every queue of the provider when asked', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await chooser()
+    await wrapper.find('.move input[type=checkbox]').setValue(true)
+    await flushPromises()
+    expect(wrapper.text()).toContain('1,205 messages in 2 queues would move')
+    const select = wrapper.findAll('select').find((s) => s.text().includes('Choose a group or VMTA'))!
+    await select.setValue('warm')
+    await wrapper.find('.move form').trigger('submit')
+    await flushPromises()
+    expect(sent()).toEqual([{ provider: 'yahoo', target: 'warm', reason: undefined }])
+  })
+
+  it('shows nothing to confirm while the list for another source cannot be loaded', async () => {
+    await chooser()
+    vi.mocked(apiFetch).mockImplementation(async (path: string) => {
+      if (path.startsWith('/queues/move/options')) throw new ApiError(500, 'INTERNAL', 'no answer')
+      return { data: [], meta: { total: 0, messages: 0, page: 1, page_size: 50, nodes } }
+    })
+    await wrapper.find('.move input[type=checkbox]').setValue(true)
+    await flushPromises()
+    expect(wrapper.find('.move form').exists()).toBe(false)
+    expect(wrapper.find('.move .error').text()).toContain('no answer')
+    expect(sent()).toEqual([])
+  })
+
+  it('does not ask for a group when nothing can be moved, and says why', async () => {
+    options = { ...options, blocked: 'the saved configuration is not applied yet' }
+    await chooser()
+    expect(wrapper.find('.move .notice').text()).toContain('not applied yet')
+    expect(wrapper.find('.move button[type=submit]').exists()).toBe(false)
+  })
+
+  it('is not offered without the permission, and a move is not sent when declined', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await chooser()
+    const select = wrapper.findAll('select').find((s) => s.text().includes('Choose a group or VMTA'))!
+    await select.setValue('warm')
+    await wrapper.find('.move form').trigger('submit')
+    await flushPromises()
+    expect(sent()).toEqual([])
+    wrapper.unmount()
+    await openQueue(['queue:read'])
+    expect(wrapper.find('.move').exists()).toBe(false)
+  })
+
+  it('lists recent moves and warns about messages that did not arrive', async () => {
+    moves = [
+      { ...moved, id: 'm2', state: 'incomplete', summary: '2 were not seen in the new queue' },
+      moved,
+    ]
+    await open()
+    expect(wrapper.find('.moves .warning').text()).toContain('2 were not seen')
+    expect(wrapper.find('.moves summary').text()).toBe('Moved mail, last 24 hours (2)')
+    expect(wrapper.find('.moves table').text()).toContain('Check needed')
+  })
+
+  it('reads the note that KumoMTA keeps with a moved message', () => {
+    const note = 'Rebound from cold@x.test: iris-move:3f2b8c1e-0000-4000-8000-000000000001 from cold to warm: deferred'
+    expect(moveNote(note)).toBe('Moved from cold to warm: deferred')
+    expect(moveNote(note.replace(': deferred', ''))).toBe('Moved from cold to warm')
+    expect(moveNote('retried in Iris')).toBeNull()
+    expect(moveNote(null)).toBeNull()
+    const entry = { kind: 'event', type: 'AdminRebind', response: note, attempt: 0 } as unknown as MessageEntry
+    expect(entryTitle(entry)).toBe('Moved by an administrator')
+    expect(entryTitle({ ...entry, response: 'retried in Iris' })).toBe('Requeued by an administrator')
+  })
+})
+

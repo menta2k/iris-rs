@@ -5,6 +5,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
 import Pager from '../../components/Pager.vue'
 import QueueDetails from '../../components/QueueDetails.vue'
+import QueueMoves from '../../components/QueueMoves.vue'
+import { fetchMoves, type QueueMove } from '../../services/queueMoves'
 import { ApiError } from '../../services/http'
 import { useAuthStore } from '../../stores/auth'
 import { fetchQueues, forgetQueueNode, formatSpan, parseQueue, type QueuePage, type QueueStatus } from '../../services/queues'
@@ -34,6 +36,7 @@ const silent = computed(() => nodes.value.filter((n) => n.stale || n.error))
 const selected = ref<QueuePage['data'][number] | null>(null)
 /** The open queue can be on another page by now, or empty. */
 const current = ref(true)
+const moves = ref<QueueMove[]>([])
 
 async function load(): Promise<void> {
   const mine = ++latest
@@ -47,11 +50,21 @@ async function load(): Promise<void> {
     if (mine !== latest) return
     found.value = reply
     error.value = ''
+    void loadMoves()
     const row = reply.data.find((q) => q.name === open.value)
     if (row) selected.value = row
     current.value = !!row
   } catch (e: unknown) {
     if (mine === latest) error.value = e instanceof ApiError ? e.message : 'Could not load the queues'
+  }
+}
+
+/** The list is of use without them. */
+async function loadMoves(): Promise<void> {
+  try {
+    moves.value = await fetchMoves()
+  } catch {
+    moves.value = []
   }
 }
 
@@ -104,7 +117,7 @@ onUnmounted(() => clearInterval(timer))
   <section>
     <PageHeader
       title="Queues"
-      description="Mail that is waiting on every node, by pool and destination. Open a queue to see why it waits, or to suspend, retry or bounce it."
+      description="Mail that is waiting on every node, by pool and destination. Open a queue to see why it waits, or to suspend, retry, bounce or move its mail to another group."
     />
 
     <form class="filters" @submit.prevent="filter">
@@ -172,6 +185,7 @@ onUnmounted(() => clearInterval(timer))
         v-model:page-size="pageSize"
         :total="found.meta.total"
       />
+      <QueueMoves :moves="moves" />
     </template>
 
     <QueueDetails v-if="selected" :key="selected.name" :queue="selected" :nodes="nodes" :filter="node" :current="current" @close="close" @changed="load" />

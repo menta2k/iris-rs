@@ -13,6 +13,7 @@ import {
   type QueueRow,
 } from '../services/queues'
 import { useAuthStore } from '../stores/auth'
+import QueueMove from './QueueMove.vue'
 
 const props = defineProps<{
   queue: QueueRow
@@ -172,6 +173,8 @@ async function run(action: QueueActionName): Promise<void> {
         </li>
       </ul>
     </div>
+
+    <QueueMove v-if="auth.can('queue:control') && queue.messages > 0" :queue="queue.name" @changed="emit('changed')" />
 
     <template v-if="auth.can('mail:read')">
       <h4>Why mail is waiting</h4>

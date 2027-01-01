@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Queues: move waiting mail to another group.** When a receiver defers mail from one group of addresses, open the queue and move what is waiting to another group, for one queue or for all domains of its provider at once. Iris refuses the move if KumoMTA could not use the target, counts afterwards whether every message arrived, and keeps a warning on the Queues page if not. Moves are in the audit log, Mail Logs and the message's timeline. Upgrade every node before using it. See [queue-move.md](queue-move.md).
+
 - VMTAs: the IP address must be one address. An address with a mask (`203.0.113.5/25`) or a port was saved as it was, and KumoMTA then refused every group that contains the VMTA: new mail for those groups was put off at submission with `421 4.3.0`, and waiting mail could not be moved to them. Saving such an address is now refused, and a VMTA that already has one blocks Apply config with a message that names it. After the upgrade, a blocked Apply means: correct the address of the named VMTA.
 
 - Policy Simulator: with "Add Message-ID" switched on, every simulation ended as "Not known" (`msg:check_fix_conformance`). The simulator now follows that step and says when a Message-ID would be added. Real mail was not affected.

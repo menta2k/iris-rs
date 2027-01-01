@@ -91,10 +91,18 @@ pub enum QueueCommandKind {
     Resume,
     Bounce,
     Retry,
+    /// Moves waiting mail to another group (spec 052).
+    Move,
 }
 
 impl QueueCommandKind {
-    const ALL: [Self; 4] = [Self::Suspend, Self::Resume, Self::Bounce, Self::Retry];
+    const ALL: [Self; 5] = [
+        Self::Suspend,
+        Self::Resume,
+        Self::Bounce,
+        Self::Retry,
+        Self::Move,
+    ];
 
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -103,6 +111,7 @@ impl QueueCommandKind {
             Self::Resume => "resume_queue",
             Self::Bounce => "bounce_queue",
             Self::Retry => "retry_queue",
+            Self::Move => "move_queue",
         }
     }
 
@@ -118,6 +127,8 @@ pub struct QueueCommand {
     pub id: Uuid,
     pub kind: QueueCommandKind,
     pub queue: String,
+    /// Only for [`QueueCommandKind::Move`].
+    pub order: Option<crate::queue_move::MoveOrder>,
 }
 
 /// How far a command is.

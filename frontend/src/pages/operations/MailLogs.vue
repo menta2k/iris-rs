@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moveNote } from '../../services/queueMoves'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { eventMessageId, messageHours, messageRange, messageSince } from '../../services/investigation'
 import { messageInvestigationLink } from '../../composables/useMessageViews'
@@ -225,7 +226,7 @@ onUnmounted(() => {
 
     <form class="card filters" @submit.prevent="search">
       <label>Event type<input v-model="filter.kind" list="event-types" placeholder="All types" /></label>
-      <datalist id="event-types"><option v-for="k in ['Delivery','Bounce','TransientFailure','Rejection','Expiration','Reception']" :key="k">{{k}}</option></datalist>
+      <datalist id="event-types"><option v-for="k in ['Delivery','Bounce','TransientFailure','Rejection','Expiration','Reception','AdminRebind']" :key="k">{{k}}</option></datalist>
       <label>Domain<input v-model="filter.domain" placeholder="Any domain" /></label>
       <label class="wide">Search<input v-model="filter.q" placeholder="Sender, recipient, message ID, response…" /></label>
       <label>Time range<select v-model="hours"><option value="">All time</option><option v-for="h in messageHours" :key="h" :value="String(h)">{{ h>24 ? h/24+' days' : h+'h' }}</option></select></label>
@@ -253,7 +254,7 @@ onUnmounted(() => {
       :describe="r=>'View '+r.type+' record for '+r.recipient" @open="r=>{selected=r;tab='Overview'}">
       <template #occurred_at="{text}"><time class="mono" :title="text">{{stamp(text)}}</time></template>
       <template #type="{text}"><span class="badge" :class="text==='Delivery' ? 'badge-ok' : text==='Bounce'||text==='Expiration' ? 'badge-bad':'badge-warn'">{{ text }}</span></template>
-      <template #response="{text,row}"><span class="response" :title="text">{{ text }}</span><span v-if="causeLabel(row.cause)" class="cause">{{ causeLabel(row.cause) }}</span></template>
+      <template #response="{text,row}"><span class="response" :title="text">{{ moveNote(text) ?? text }}</span><span v-if="causeLabel(row.cause)" class="cause">{{ causeLabel(row.cause) }}</span></template>
       <template #actions="{row}">
         <RouterLink v-if="eventMessageId(row)" :to="messageInvestigationLink(eventMessageId(row)!)"
           :data-return-focus="'event-' + row.id" @click.stop>Investigate</RouterLink>

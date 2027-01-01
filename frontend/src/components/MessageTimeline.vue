@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { moveNote } from '../services/queueMoves'
 import { computed, ref, watch } from 'vue'
 import { investigationPath } from '../services/investigation'
 import MessageEvidenceList from './MessageEvidenceList.vue'
@@ -16,7 +17,7 @@ const props = defineProps<{ messageId: string }>()
 const timeline = ref<MessageTimeline | null>(null)
 const problem = ref('')
 const entries = computed(() => timeline.value?.events.map(event => ({
-  ...event, title: entryTitle(event), detail: [event.egress_source, event.peer].filter(Boolean).join(' → '),
+  ...event, title: entryTitle(event), detail: moveNote(event.response)?.replace(/^Moved /, '') ?? [event.egress_source, event.peer].filter(Boolean).join(' → '),
 })) ?? [])
 let request = 0
 

@@ -222,7 +222,8 @@ async fn carry_out(
             true
         }
         QueueCommandKind::Resume => svc.queues.resume(&action.queue, node).await?,
-        QueueCommandKind::Bounce | QueueCommandKind::Retry => false,
+        // A move has its own request.
+        QueueCommandKind::Bounce | QueueCommandKind::Retry | QueueCommandKind::Move => false,
     };
     let targets = action.node.as_ref().map_or(all, |n| vec![n.clone()]);
     let ids = svc

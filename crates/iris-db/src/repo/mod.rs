@@ -35,6 +35,7 @@ mod operations;
 mod outbound;
 mod policy_tests;
 mod proxy_routes;
+mod queue_moves;
 mod queues;
 mod retention;
 mod return_address;
@@ -83,6 +84,7 @@ pub use operations::{
 pub use outbound::PgOutboundRepository;
 pub use policy_tests::PgPolicyTestRepository;
 pub use proxy_routes::PgProxyRouteRepository;
+pub use queue_moves::PgQueueMoveRepository;
 pub use queues::PgQueueRepository;
 pub use retention::PgRetentionRepository;
 pub use return_address::PgReturnAddressSecretRepository;
