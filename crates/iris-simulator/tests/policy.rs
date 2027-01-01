@@ -554,3 +554,20 @@ fn a_run_is_fast() {
     assert_eq!(got.pool.as_deref(), Some("bulk"), "{got:#?}");
     assert!(start.elapsed() < std::time::Duration::from_secs(1));
 }
+
+/// Spec 036: the switch that adds a Message-ID must not stop the simulation.
+#[test]
+fn a_missing_message_id_is_added_and_the_run_goes_on() {
+    let mut s = snapshot();
+    s.global.add_message_id = true;
+    let without = run(&s, &message());
+    assert_eq!(without.decision, Decision::Accepted, "{without:#?}");
+    assert!(without.unknown.is_empty(), "{without:#?}");
+    assert!(without.headers_added.iter().any(|h| h.name == "Message-ID"));
+    assert!(told(&without, "no Message-ID"), "{without:#?}");
+
+    let with = run(&s, &with_header("Message-ID", "<1@example.org>"));
+    assert_eq!(with.decision, Decision::Accepted, "{with:#?}");
+    assert!(!with.headers_added.iter().any(|h| h.name == "Message-ID"));
+    assert_eq!(with.queue, without.queue);
+}
