@@ -66,6 +66,7 @@ async function load(): Promise<void> {
 }
 /** Options for the choices; without the right to read them the steps still show. */
 async function loadOptions(): Promise<void> {
+  if (!auth.can('vmta:read')) return
   const [g, l] = await Promise.allSettled([
     listResource<{ name: string }>('/vmta-groups'),
     listResource<Listener>('/listeners'),
@@ -140,7 +141,7 @@ onMounted(() => Promise.all([load(), loadOptions()]))
             <p v-if="stepError" class="error" role="alert">{{ stepError }}</p>
 
             <template v-if="s.key === 'dkim' && view.dkim">
-              <p class="soft">Iris generated the key and keeps the private part encrypted. Selector <code>{{ view.dkim.selector }}</code>. To replace it later, use Key and history on <RouterLink to="/domain-safety/health">Domain Health</RouterLink>.</p>
+              <p class="soft">Iris generated the key and keeps the private part encrypted. Selector <code>{{ view.dkim.selector }}</code>. To replace it later, use Key and history on <RouterLink :to="{ path: '/domain-safety/health', query: { domain, selector: view.dkim.selector } }">Domain Health</RouterLink>.</p>
             </template>
 
             <template v-else-if="s.key === 'dns' || s.key === 'verify'">
@@ -175,7 +176,7 @@ onMounted(() => Promise.all([load(), loadOptions()]))
             </form>
 
             <template v-else-if="s.key === 'routing'">
-              <p class="soft">Iris made a rule for mail whose From address is of this domain. It stays off until you activate. It is put before your other rules, so it decides for all mail of this domain; change its priority on Routing Rules if another rule should win. It is an ordinary rule on <RouterLink to="/outbound/routing">Routing Rules</RouterLink>.</p>
+              <p class="soft">Iris made a rule for mail whose From address is of this domain. It stays off until you activate. It is put before your other rules, so it decides for all mail of this domain; change its priority on Routing Rules if another rule should win. It is an ordinary rule on <RouterLink v-if="auth.can('routing:read')" :to="{ path: '/outbound/routing', query: { domain } }">Routing Rules</RouterLink>.</p>
               <fieldset v-if="listed.length && canRoute && live">
                 <legend>Put the domain on the Allowed From list of</legend>
                 <label v-for="l in listed" :key="l.id" class="check"><input v-model="chosen" type="checkbox" :value="l.id" /> {{ l.name }}</label>

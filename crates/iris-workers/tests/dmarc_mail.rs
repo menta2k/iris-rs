@@ -64,7 +64,11 @@ impl DmarcRepository for Reports {
         self.stored.lock().unwrap().push(report.clone());
         Ok(())
     }
-    async fn search_reports(&self, _: Search) -> DomainResult<Page<DmarcReport>> {
+    async fn search_reports_in_domain(
+        &self,
+        _: Search,
+        _: Option<&str>,
+    ) -> DomainResult<Page<DmarcReport>> {
         Err(DomainError::internal("not used"))
     }
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>> {

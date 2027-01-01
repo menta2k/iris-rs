@@ -633,7 +633,14 @@ pub trait DmarcRepository: Send + Sync {
     async fn list_reports(&self, page: Pagination) -> DomainResult<Page<DmarcReport>> {
         self.search_reports(Search::new(page, None)).await
     }
-    async fn search_reports(&self, search: Search) -> DomainResult<Page<DmarcReport>>;
+    async fn search_reports(&self, search: Search) -> DomainResult<Page<DmarcReport>> {
+        self.search_reports_in_domain(search, None).await
+    }
+    async fn search_reports_in_domain(
+        &self,
+        search: Search,
+        domain: Option<&str>,
+    ) -> DomainResult<Page<DmarcReport>>;
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>>;
 }
 

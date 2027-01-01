@@ -360,7 +360,11 @@ impl DmarcRepository for PgDmarcRepository {
         tx.commit().await.map_err(map_sqlx)?;
         Ok(())
     }
-    async fn search_reports(&self, search: Search) -> DomainResult<Page<DmarcReport>> {
+    async fn search_reports_in_domain(
+        &self,
+        search: Search,
+        domain: Option<&str>,
+    ) -> DomainResult<Page<DmarcReport>> {
         let p = search.page();
         let (total, reports) = super::admin_search::rows(
             &self.pool,
@@ -368,7 +372,12 @@ impl DmarcRepository for PgDmarcRepository {
             "SELECT id,org_name,report_id,domain,received_at FROM dmarc_reports",
             &["org_name", "domain", "report_id"],
             Some("received_at"),
-            |_| {},
+            |sql| {
+                if let Some(domain) = domain {
+                    sql.push(" AND lower(rtrim(domain, '.')) = ")
+                        .push_bind(domain.to_owned());
+                }
+            },
         )
         .await?;
         // Fetch only the selected parents' children, using one round trip per page.

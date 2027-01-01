@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { domainSection, normalizeDomainName } from '../../services/domainInventory'
 import DkimRotation from '../../components/DkimRotation.vue'
+import { useLatestRequest } from '../../composables/useLatestRequest'
 import { useViewQuery } from '../../composables/useViewQuery'
 import PageHeader from '../../components/PageHeader.vue'
 import {
@@ -30,12 +32,16 @@ const checking = ref('')
 const open = ref('')
 const changes = ref<DomainChange[]>([])
 const changesError = ref('')
+const historyRequest = useLatestRequest()
 
 const text = (e: unknown): string => (e instanceof ApiError ? e.message : 'Request failed')
 const when = (at: string): string => new Date(at).toLocaleString()
-const domain = useViewQuery().get('domain')
+const view = useViewQuery()
+const requested = computed(() => view.get('domain'))
+const domain = computed(() => normalizeDomainName(requested.value))
+watch(requested, () => { historyRequest.cancel(); open.value = ''; changes.value = []; changesError.value = '' })
 const sorted = computed(() =>
-  (domains.value ?? []).filter(row => !domain || row.domain === domain).sort(
+  (domains.value ?? []).filter(row => !requested.value || normalizeDomainName(row.domain) === domain.value).sort(
     (a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.domain.localeCompare(b.domain),
   ),
 )
@@ -48,19 +54,21 @@ async function load(): Promise<void> {
     error.value = text(e)
   }
 }
-async function loadChanges(domain: string): Promise<void> {
+async function loadChanges(domain: string, key: string): Promise<void> {
+  const turn = historyRequest.begin()
   changes.value = []
   changesError.value = ''
   try {
-    const found = await fetchDomainChanges(domain)
-    if (open.value === domain) changes.value = found
+    const found = await fetchDomainChanges(domain, turn.signal)
+    if (turn.current() && open.value === key) changes.value = found
   } catch (e: unknown) {
-    changesError.value = text(e)
+    if (turn.current() && open.value === key) changesError.value = text(e)
   }
 }
-async function toggle(domain: string): Promise<void> {
-  open.value = open.value === domain ? '' : domain
-  if (open.value) await loadChanges(domain)
+async function toggle(row: DomainHealth): Promise<void> {
+  open.value = open.value === row.id ? '' : row.id
+  if (open.value) await loadChanges(row.domain, row.id)
+  else historyRequest.cancel()
 }
 async function check(domain: string): Promise<void> {
   checking.value = domain
@@ -72,7 +80,8 @@ async function check(domain: string): Promise<void> {
   }
   await load()
   if (failed) error.value = failed
-  if (open.value === domain) await loadChanges(domain)
+  const expanded = domains.value?.find(row => row.id === open.value && row.domain === domain)
+  if (expanded) await loadChanges(domain, expanded.id)
   checking.value = ''
 }
 onMounted(load)
@@ -90,18 +99,20 @@ onMounted(load)
       There are no sending domains yet. <RouterLink to="/domain-safety/dkim">Add one with DKIM</RouterLink>.
     </p>
 
-    <p v-if="domain && domains && !sorted.length" role="status">No health record is available for {{ domain }}.</p>
+    <p v-if="requested && domains && !sorted.length" role="status">No health record is available for {{ requested }}.</p>
     <RouterLink v-if="domain" to="/domain-safety/health">All sending domains</RouterLink>
     <article v-for="d in sorted" :key="d.id" class="card">
       <header>
         <h3>{{ d.domain }}</h3>
+        <span class="soft">Selector · {{ d.selector }}</span>
+        <RouterLink :to="domainSection('dns', d.domain, auth.can, d.selector)!">Manual DNS check</RouterLink>
         <span class="status" :class="d.status"><span aria-hidden="true">{{ STATUS[d.status].mark }}</span> {{ STATUS[d.status].label }}</span>
         <span class="soft grow">{{ d.checked_at ? `checked ${when(d.checked_at)}` : 'not checked yet' }}</span>
         <button v-if="writable" type="button" class="btn-ghost" :disabled="checking !== ''" @click="check(d.domain)">
           {{ checking === d.domain ? 'Checking…' : 'Check now' }}
         </button>
-        <button type="button" class="btn-ghost" :aria-expanded="open === d.domain" @click="toggle(d.domain)">
-          {{ open === d.domain ? 'Less' : 'Key and history' }}
+        <button type="button" class="btn-ghost" :aria-expanded="open === d.id" @click="toggle(d)">
+          {{ open === d.id ? 'Less' : 'Key and history' }}
         </button>
       </header>
       <ul class="checks">
@@ -115,7 +126,7 @@ onMounted(load)
           </div>
         </li>
       </ul>
-      <div v-if="open === d.domain" class="more">
+      <div v-if="open === d.id" class="more">
         <DkimRotation :domain="d" :writable="writable" @changed="load" />
         <div>
           <h4>What changed</h4>

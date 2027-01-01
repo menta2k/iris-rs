@@ -113,7 +113,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         </header>
         <main id="main-content" class="content" :class="{ 'content-plain': !showChrome }">
           <DestinationNavigation v-if="showChrome" />
-          <router-view v-if="route.meta.public || (showChrome && routeAllowed(route.path, auth.can, route.query.view))" />
+          <router-view v-if="route.meta.public || (showChrome && routeAllowed(route.path, auth.can, route.query.view))"
+            :key="route.params.domain ? route.path : undefined" />
           <section v-else-if="showChrome" aria-labelledby="access-denied">
             <h1 id="access-denied">Access denied</h1>
             <p>Your account does not have permission to open this view.</p>

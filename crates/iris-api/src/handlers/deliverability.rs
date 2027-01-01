@@ -335,13 +335,36 @@ pub async fn ingest_feedback_report(
 }
 
 // ---------- DMARC ----------
+#[derive(Debug, Deserialize)]
+pub struct DmarcQuery {
+    page: Option<u32>,
+    page_size: Option<u32>,
+    q: Option<String>,
+    domain: Option<String>,
+}
+
 pub async fn list_dmarc_reports(
     State(s): State<AppState>,
     u: AuthUser,
-    Query(q): Query<AdminQuery>,
+    Query(q): Query<DmarcQuery>,
 ) -> Result<Json<Value>, ApiError> {
     u.require(Permission::MailRead)?;
-    let page = s.services()?.dmarc.search_reports(q.search()).await?;
+    let domain = q
+        .domain
+        .as_deref()
+        .map(iris_core::onboarding::normalise_domain)
+        .transpose()?;
+    let search = AdminQuery {
+        page: q.page,
+        page_size: q.page_size,
+        q: q.q,
+    }
+    .search();
+    let page = s
+        .services()?
+        .dmarc
+        .search_reports_in_domain(search, domain.as_deref())
+        .await?;
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "org_name": r.org_name, "report_id": r.report_id, "domain": r.domain,

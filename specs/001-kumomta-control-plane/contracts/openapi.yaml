@@ -178,7 +178,15 @@ paths:
   /dmarc/stats:
     get: { tags: [dmarc], summary: DMARC stats, responses: { '200': { $ref: '#/components/responses/Generic' } } }
   /dmarc/reports:
-    get: { tags: [dmarc], summary: List DMARC reports, responses: { '200': { $ref: '#/components/responses/List' } } }
+    get:
+      tags: [dmarc]
+      summary: List DMARC reports
+      parameters:
+        - name: domain
+          in: query
+          schema: { type: string }
+          description: Exact sending domain before pagination.
+      responses: { '200': { $ref: '#/components/responses/List' } }
   /dmarc/domains:
     get: { tags: [dmarc], summary: List DMARC domains, responses: { '200': { $ref: '#/components/responses/List' } } }
   /queues:
