@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- Bounces, Classification rules and Suppression policy now share an SMTP response tester. Rule editors can preview an unsaved draft against recent replies, and suppression lookup shows recorded address and domain decisions. [Validation and rollback](../specs/046-explain-suppressions/quickstart.md#rollback)
+
 ## v0.24.0 — Admin navigation, Messages and Sending Domains
 
 - Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.

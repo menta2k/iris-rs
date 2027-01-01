@@ -114,9 +114,23 @@ impl CausePolicyRepository for PgCausePolicyRepository {
             .collect())
     }
 
-    async fn events(&self, limit: u32) -> DomainResult<Vec<CauseEvent>> {
-        let rows = sqlx::query("SELECT * FROM cause_events ORDER BY at DESC LIMIT $1")
+    async fn events_for_address(
+        &self,
+        limit: u32,
+        address: Option<&str>,
+    ) -> DomainResult<Vec<CauseEvent>> {
+        let address = address.map(str::to_ascii_lowercase);
+        let domain = address
+            .as_deref()
+            .and_then(|a| a.rsplit_once('@'))
+            .map(|(_, d)| format!("@{d}"));
+        let rows = sqlx::query(
+            "SELECT * FROM cause_events WHERE $2::text IS NULL OR lower(target) = $2 OR lower(target) = $3
+             ORDER BY at DESC, cause, target, kind LIMIT $1",
+        )
             .bind(i64::from(limit))
+            .bind(address)
+            .bind(domain)
             .fetch_all(&self.pool)
             .await
             .map_err(map_sqlx)?;

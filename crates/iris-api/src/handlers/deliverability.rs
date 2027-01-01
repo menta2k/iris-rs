@@ -235,7 +235,7 @@ pub async fn list_bounces(
     Ok(Json(json!({
         "data": page.items.iter().map(|r| json!({
             "id": r.id, "recipient": r.recipient, "domain": r.domain,
-            "classification": r.classification, "response": r.response,
+            "classification": r.classification, "response": r.response, "cause": r.cause,
             "occurred_at": r.occurred_at.to_rfc3339(),
         })).collect::<Vec<_>>(),
         "meta": { "total": page.total, "page": page.page, "page_size": page.page_size },

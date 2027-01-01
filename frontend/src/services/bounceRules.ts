@@ -32,6 +32,27 @@ export interface RuleTest {
   /** Who decides: the policy of the cause, nobody yet (watched), or the rules as before. */
   outcome: 'policy' | 'watch' | 'as_before'
   summary: string
+  effective?: {
+    action: 'suppress' | 'count' | 'none' | 'policy'
+    threshold: number | null
+    ttl_secs: number | null
+    policy: { threshold: number; period_secs: number | null; durations: number[] } | null
+    legacy_reason?: string | null
+  }
+}
+
+export interface BouncePreview {
+  sampled: number
+  changed: number
+  unchanged: number
+  cause_changed: number
+  action_changed: number
+}
+
+export async function previewBounceRule(rule: BounceRuleBody, days: number, id?: string, signal?: AbortSignal) {
+  return (await apiFetch<{ data: BouncePreview }>('/bounce-rules/preview', {
+    method: 'POST', body: { rule, days, id }, signal,
+  })).data
 }
 
 const BASE = '/bounce-rules'
@@ -51,6 +72,6 @@ export function deleteBounceRule(id: string): Promise<unknown> {
 export async function orderBounceRules(ids: string[]): Promise<BounceRule[]> {
   return (await apiFetch<{ data: BounceRule[] }>(`${BASE}/order`, { method: 'PUT', body: { ids } })).data
 }
-export async function testBounceRules(response: string): Promise<RuleTest> {
-  return (await apiFetch<{ data: RuleTest }>(`${BASE}/test`, { method: 'POST', body: { response } })).data
+export async function testBounceRules(response: string, signal?: AbortSignal): Promise<RuleTest> {
+  return (await apiFetch<{ data: RuleTest }>(`${BASE}/test`, { method: 'POST', body: { response }, signal })).data
 }

@@ -129,11 +129,11 @@ pub async fn lookup(
     u.require(Permission::SuppressionRead)?;
     let address = check_address(&q.address).map_err(DomainError::validation)?;
     let with_mail = u.require(Permission::MailRead).is_ok();
-    let found = s
-        .services()?
-        .suppression_directory
-        .lookup(address, with_mail)
-        .await?;
+    let svc = s.services()?;
+    let (found, decisions) = tokio::try_join!(
+        svc.suppression_directory.lookup(address, with_mail),
+        svc.causes.events_for_address(25, Some(address)),
+    )?;
     let entries: Vec<_> = found.entries.iter().map(entry_json).collect();
     Ok(Json(json!({ "data": {
         "address": address,
@@ -144,6 +144,7 @@ pub async fn lookup(
         "rule_bounces": found.rule_bounces,
         "recent": found.recent,
         "mail_visible": with_mail,
+        "decisions": decisions,
     } })))
 }
 

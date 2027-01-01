@@ -22,6 +22,8 @@ import {
   type SelectOption,
 } from './resources'
 import { useAuthStore } from '../../stores/auth'
+import { causeLabel } from '../../services/suppressionCauses'
+import BounceTester from '../../components/BounceTester.vue'
 import ReportEvidence from '../../components/ReportEvidence.vue'
 import DomainCounts from '../../components/DomainCounts.vue'
 import ResourceActions from '../../components/ResourceActions.vue'
@@ -185,6 +187,8 @@ const canRunRowAction = computed(() => {
   return action !== undefined && auth.can(action.permission)
 })
 const selected = ref<Row | null>(null)
+const bounceRows = computed(() => spec.value.path === '/bounces' && auth.can('suppression:read'))
+const bounceReply = ref<string | null>(null)
 const reports = computed(() => spec.value.path === '/dmarc/reports' && auth.can('mail:read'))
 const probes = computed(() => spec.value.path === '/monitoring/probes' && auth.can('monitoring:read'))
 watch(rows, () => { selected.value = null })
@@ -194,7 +198,7 @@ async function missing() {
   await refresh()
   if (turn === generation && !error.value) error.value = 'This record is no longer available.'
 }
-const canAct = computed(() => reports.value || probes.value || canEdit.value || canDelete.value || canRunRowAction.value || (spec.value.signing && canWrite.value))
+const canAct = computed(() => bounceRows.value || reports.value || probes.value || canEdit.value || canDelete.value || canRunRowAction.value || (spec.value.signing && canWrite.value))
 const singular = computed(
   () => spec.value.singular ?? spec.value.title.replace(/s$/, '').toLowerCase(),
 )
@@ -431,6 +435,7 @@ watch(
     actionBusy.value = saving.value = false
     showAdd.value = false
     editingId.value = null
+    bounceReply.value = null
     actionNote.value = ''
     void refresh()
     void loadFieldOptions()
@@ -589,6 +594,11 @@ watch(
       <strong>{{ domainScope }}</strong> · <RouterLink :to="route.path">Show all</RouterLink>
     </p>
     <DomainCounts v-if="reports && !domainScope" />
+    <aside v-if="bounceReply !== null" v-focus-trap="{ onClose: () => (bounceReply = null) }"
+      class="drawer" role="dialog" aria-modal="true" aria-label="Test bounce reply">
+      <button type="button" class="btn-ghost" aria-label="Close tester" @click="bounceReply = null">Close</button>
+      <BounceTester :response="bounceReply" />
+    </aside>
     <ReportEvidence v-if="selected && (reports || probes)" :row="selected" :probe="probes"
       @close="selected = null" @missing="missing" />
     <div class="toolbar">
@@ -601,7 +611,12 @@ watch(
     <DataTable :key="spec.path" :name="spec.title" :rows="filteredRows" :columns="spec.columns"
       :value="(row,c)=>display(row[c],c)" :loading="loading" :error="error" :actions="canAct" :paged="!!spec.paged"
       :exportable="!!spec.paged" :empty="query ? 'No matching records.' : canWrite ? 'Nothing here yet. Use + New above to add the first one.' : 'Nothing here yet.'">
+      <template #cause="{row}">{{ causeLabel(typeof row.cause === 'string' ? row.cause : null) || 'Unknown' }}</template>
       <template #actions="{row}">
+        <template v-if="bounceRows">
+          <button v-if="typeof row.response === 'string' && row.response.trim()" type="button" class="btn-ghost" @click="bounceReply = row.response">Test reply</button>
+          <RouterLink v-if="row.recipient" :to="{ path: '/domain-safety/suppressions', query: { search: String(row.recipient) } }">Suppression history</RouterLink>
+        </template>
         <button v-if="reports || probes" type="button" class="btn-ghost small" @click="selected = row">Details</button>
         <ResourceActions :spec="spec" :row="row" :singular="singular"
           @edit="openEdit(row)" @changed="changed" @failed="failed" />

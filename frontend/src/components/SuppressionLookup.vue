@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import BounceTester from './BounceTester.vue'
+import { causeLabel, targetText } from '../services/suppressionCauses'
 import { ApiError } from '../services/http'
 import { lookupSuppression, sourceName, type SuppressionLookup } from '../services/suppressions'
 
@@ -7,6 +9,7 @@ const props = defineProps<{ address: string }>()
 
 const found = ref<SuppressionLookup | null>(null)
 const error = ref('')
+const reply = ref<string | null>(null)
 let latest = 0
 
 const when = (at: string): string => new Date(at).toLocaleString()
@@ -17,6 +20,7 @@ async function load(): Promise<void> {
   const mine = ++latest
   error.value = ''
   found.value = null
+  reply.value = null
   try {
     const reply = await lookupSuppression(props.address)
     if (mine === latest) found.value = reply
@@ -53,6 +57,14 @@ defineExpose({ load })
         {{ r.count }} of {{ r.limit }} failures for the rule "{{ r.pattern }}", the last one {{ when(r.last_at) }}.
       </p>
 
+      <h4>Recorded suppression decisions</h4>
+      <ul v-if="found.decisions?.length">
+        <li v-for="(event, index) in found.decisions" :key="index">
+          {{ when(event.at) }} · {{ causeLabel(event.cause) || event.cause }} ·
+          {{ event.suppressed ? 'Suppressed' : 'Watch only' }} · {{ targetText(event.target) }}
+        </li>
+      </ul>
+      <p v-else class="soft">No retained policy decisions for this address.</p>
       <p v-if="!found.mail_visible" class="soft">
         What receivers answered is shown to users who may read Mail Logs.
       </p>
@@ -63,10 +75,16 @@ defineExpose({ load })
           <thead><tr><th scope="col">Time</th><th scope="col">Result</th><th scope="col">Answer</th></tr></thead>
           <tbody>
             <tr v-for="(r, i) in found.recent" :key="i">
-              <td>{{ when(r.at) }}</td><td>{{ r.kind }}</td><td class="answer">{{ r.response || '—' }}</td>
+              <td>{{ when(r.at) }}</td><td>{{ r.kind }}</td><td class="answer">{{ r.response || '—' }}
+                <button v-if="r.response" type="button" class="btn-ghost" @click="reply = r.response">Test reply</button>
+              </td>
             </tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="reply" class="card">
+        <button type="button" class="btn-ghost" @click="reply = null">Close tester</button>
+        <BounceTester :response="reply" />
       </div>
     </template>
   </section>

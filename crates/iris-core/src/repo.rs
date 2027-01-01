@@ -416,6 +416,12 @@ pub struct MailRecordFilter {
 /// Persistence for mail records (the ingested KumoMTA logs).
 #[async_trait]
 pub trait MailRecordRepository: Send + Sync {
+    /// A bounded, newest-first sample of recorded final bounce replies.
+    async fn bounce_sample(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> DomainResult<Vec<String>>;
+
     /// Insert idempotently on `kumo_id`; returns `true` if a new row was created,
     /// `false` if the record already existed (dedupe on redelivery).
     async fn insert(&self, rec: NewMailRecord) -> DomainResult<bool>;

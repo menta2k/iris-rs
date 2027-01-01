@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useViewQuery } from '../../composables/useViewQuery'
+import BounceTester from '../../components/BounceTester.vue'
 import PageHeader from '../../components/PageHeader.vue'
-import { testBounceRules, type RuleTest } from '../../services/bounceRules'
+import { type RuleTest } from '../../services/bounceRules'
 import { ApiError } from '../../services/http'
 import {
   fetchCauseEvents,
@@ -49,9 +50,7 @@ const form = ref<CausePolicy>({ mode: 'off', threshold: 1, period_secs: null, du
 /** The period of the form in hours. */
 const hours = ref(72)
 const formError = ref('')
-const answer = ref('')
 const result = ref<RuleTest | null>(null)
-const testError = ref('')
 
 const text = (e: unknown): string => (e instanceof ApiError ? e.message : 'Request failed')
 const labelOf = (cause: string): string => causes.value?.find((c) => c.cause === cause)?.label ?? cause
@@ -120,15 +119,6 @@ async function save(): Promise<void> {
     busy.value = false
   }
 }
-async function test(): Promise<void> {
-  testError.value = ''
-  try {
-    result.value = await testBounceRules(answer.value)
-  } catch (e: unknown) {
-    result.value = null
-    testError.value = text(e)
-  }
-}
 onMounted(load)
 </script>
 
@@ -178,18 +168,7 @@ onMounted(load)
       <router-link to="/operations/bounce-rules">Bounce Rules</router-link>.
     </p>
 
-    <div class="card">
-      <h3>Try an answer</h3>
-      <form class="try" @submit.prevent="test">
-        <label>What the server answered <textarea v-model="answer" rows="2" required placeholder="452 4.2.2 Mailbox full" /></label>
-        <button type="submit" :disabled="!answer.trim()">Test</button>
-      </form>
-      <p v-if="testError" class="error" role="alert">{{ testError }}</p>
-      <p v-if="result" class="try-result" role="status">
-        {{ result.summary }}
-        <span v-if="result.assigned_by" class="soft sub">The own rule "{{ result.assigned_by.pattern }}" gave this cause.</span>
-      </p>
-    </div>
+    <div class="card"><BounceTester @tested="result = $event" /></div>
 
     <div class="card">
       <h3>Latest decisions</h3>
@@ -198,7 +177,10 @@ onMounted(load)
         <li v-for="(e, i) in events" :key="i">
           <time :datetime="e.at">{{ new Date(e.at).toLocaleString() }}</time>
           <span>
-            {{ labelOf(e.cause) }}: {{ targetText(e.target) }}
+            {{ labelOf(e.cause) }} ·
+            <RouterLink :to="{ path: '/domain-safety/suppressions', query: { search: e.target.startsWith('@') ? e.target.slice(1) : e.target } }">
+              {{ targetText(e.target) }}
+            </RouterLink>
             {{ e.suppressed ? 'was suppressed' : 'would have been suppressed' }}
             <span class="soft">({{ e.failures }} {{ e.failures === 1 ? 'failure' : 'failures' }}<template v-if="e.suppressed">, time {{ e.step }}</template>)</span>
           </span>

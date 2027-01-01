@@ -67,7 +67,7 @@ impl CausePolicyRepository for Policies {
     async fn numbers(&self, _: u32) -> DomainResult<Vec<(Cause, CauseNumbers)>> {
         Ok(vec![])
     }
-    async fn events(&self, _: u32) -> DomainResult<Vec<CauseEvent>> {
+    async fn events_for_address(&self, _: u32, _: Option<&str>) -> DomainResult<Vec<CauseEvent>> {
         Ok(vec![])
     }
 }

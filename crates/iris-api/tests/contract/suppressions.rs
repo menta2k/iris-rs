@@ -178,3 +178,28 @@ async fn reading_does_not_allow_importing() {
     assert_eq!(get(&h, &t, "/export").await.0, 403);
     assert_eq!(get(&h, &t, "/lookup?address=a@x.test").await.0, 403);
 }
+
+#[tokio::test]
+async fn lookup_only_shows_recorded_decisions_for_the_address_and_domain() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let suppression = h.token_with("suppression:read").await;
+    let mail = h.token_with("mail:read").await;
+    h.exec(
+        "INSERT INTO cause_events (cause, target, kind, failures, step) VALUES
+        ('mailbox_full','person@example.test','would',3,1),
+        ('domain_missing','@example.test','suppressed',1,1),
+        ('mailbox_full','other@example.test','would',3,1)",
+    )
+    .await;
+    let uri = "/api/v1/suppressions/lookup?address=person%40example.test";
+    let (status, reply) = h.request("GET", uri, Some(&suppression), None).await;
+    assert_eq!(status, 200);
+    let list = reply["data"]["decisions"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().any(|entry| entry["target"] == "@example.test"));
+    assert!(!reply.to_string().contains("other@example.test"));
+    assert_eq!(reply["data"]["mail_visible"], false);
+    assert_eq!(h.request("GET", uri, Some(&mail), None).await.0, 403);
+}

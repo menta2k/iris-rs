@@ -3,7 +3,7 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
-use iris_core::bounce_rule::{decide, BounceRuleSettings, RuleAction};
+use iris_core::bounce_rule::{decide, BounceRuleSettings, RuleAction, Verdict, MAX_BOUNCE_RULES};
 use iris_core::cause::Cause;
 use iris_core::cause_policy::{judge, Failed};
 use iris_core::{BounceRule, DomainError, Permission};
@@ -194,8 +194,6 @@ pub async fn test(
     u: AuthUser,
     Json(b): Json<RuleTestBody>,
 ) -> Result<Json<Value>, ApiError> {
-    use iris_core::bounce_rule::Verdict;
-
     u.require(Permission::SuppressionRead)?;
     if b.response.trim().is_empty() || b.response.len() > MAX_RESPONSE_BYTES {
         return Err(DomainError::validation("enter the answer of the server").into());
@@ -216,5 +214,121 @@ pub async fn test(
         "cause": judgement.cause, "cause_label": judgement.cause.label(),
         "assigned_by": judgement.assigned_by, "outcome": judgement.outcome(),
         "summary": judgement.summary(),
+        "effective": effective(&judgement),
+
     } })))
+}
+
+fn effective(judgement: &iris_core::cause_policy::Judgement<'_>) -> Value {
+    let (action, threshold, ttl_secs) = match judgement.legacy.as_ref().map(|d| d.verdict) {
+        Some(Verdict::Suppress { ttl_secs }) => ("suppress", Some(1), ttl_secs),
+        Some(
+            Verdict::SuppressAfter { failures, ttl_secs } | Verdict::Count { failures, ttl_secs },
+        ) => ("count", Some(failures), ttl_secs),
+        Some(Verdict::Nothing) => ("none", None, None),
+        None if judgement.policy.is_some() => ("policy", None, None),
+        None => ("none", None, None),
+    };
+    json!({
+        "action": action, "threshold": threshold, "ttl_secs": ttl_secs,
+        "policy": judgement.policy.map(|p| json!({
+            "threshold": p.threshold, "period_secs": p.period_secs, "durations": p.durations,
+        })),
+        "legacy_reason": judgement.legacy.as_ref().map(|d| d.explanation()),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreviewBody {
+    days: u32,
+    id: Option<Uuid>,
+    rule: BounceRuleBody,
+}
+
+/// Compare a draft with the saved rules without changing either mail or configuration.
+#[utoipa::path(post, path = "/api/v1/bounce-rules/preview",
+    request_body(content = Object, description = "days (1–30), optional existing rule id, and rule draft"),
+    responses(
+        (status = 200, description = "Sample denominator and aggregate changes"),
+        (status = 400, description = "Invalid interval or rule draft"),
+        (status = 403, description = "Both suppression:write and mail:read are required"),
+        (status = 404, description = "The rule being edited no longer exists"),
+    ))]
+pub async fn preview(
+    State(s): State<AppState>,
+    u: AuthUser,
+    Json(body): Json<PreviewBody>,
+) -> Result<Json<Value>, ApiError> {
+    u.require(Permission::SuppressionWrite)?;
+    u.require(Permission::MailRead)?;
+    if !(1..=30).contains(&body.days) {
+        return Err(DomainError::validation("choose a range of 1 to 30 days").into());
+    }
+    let svc = s.services()?;
+    let rules = svc.bounces.list().await?;
+    let draft = apply_draft(&rules, body.id, body.rule)?;
+    let since = chrono::Utc::now() - chrono::Duration::days(i64::from(body.days));
+    let (settings, policies, replies) = tokio::try_join!(
+        svc.global_settings.get(),
+        svc.causes.list(),
+        svc.mail.bounce_sample(since),
+    )?;
+    let mut classified = 0;
+    let mut policy_changed = 0;
+    let mut changed = 0;
+    for reply in &replies {
+        let failed = Failed::Finally { expired: false };
+        let before = judge(&rules, &policies, &settings, reply, failed);
+        let after = judge(&draft, &policies, &settings, reply, failed);
+        let cause = before.cause != after.cause;
+        let action = before.outcome() != after.outcome()
+            || before.policy != after.policy
+            || before.legacy.as_ref().map(|d| d.verdict)
+                != after.legacy.as_ref().map(|d| d.verdict);
+        classified += usize::from(cause);
+        policy_changed += usize::from(action);
+        changed += usize::from(cause || action);
+    }
+    Ok(Json(json!({"data": {
+        "sampled": replies.len(), "changed": changed, "unchanged": replies.len() - changed,
+        "cause_changed": classified, "action_changed": policy_changed,
+    }})))
+}
+
+fn apply_draft(
+    rules: &[BounceRule],
+    id: Option<Uuid>,
+    draft: BounceRuleBody,
+) -> Result<Vec<BounceRule>, DomainError> {
+    let mut changed = rules.to_vec();
+    if let Some(id) = id {
+        let rule = changed
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| DomainError::not_found("bounce rule not found"))?;
+        rule.settings = draft.over(rule.settings.clone()).checked()?;
+    } else {
+        if changed.len() >= MAX_BOUNCE_RULES {
+            return Err(DomainError::validation("there are already 200 rules"));
+        }
+        let action = draft
+            .action
+            .ok_or_else(|| DomainError::validation("choose what the rule does"))?;
+        let seed = BounceRuleSettings {
+            pattern: String::new(),
+            note: String::new(),
+            action,
+            min_attempts: 1,
+            suppress_ttl: None,
+            enabled: true,
+            cause: None,
+        };
+        changed.push(BounceRule {
+            id: Uuid::nil(),
+            position: changed.len() as i32 + 1,
+            settings: draft.over(seed).checked()?,
+        });
+    }
+    Ok(changed)
 }

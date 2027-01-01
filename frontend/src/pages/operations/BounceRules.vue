@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { ask } from '../../services/feedback'
 import { computed, onMounted, ref } from 'vue'
+import BounceRulePreview from '../../components/BounceRulePreview.vue'
+import BounceTester from '../../components/BounceTester.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import {
   createBounceRule,
   deleteBounceRule,
   fetchBounceRules,
   orderBounceRules,
-  testBounceRules,
   updateBounceRule,
   type BounceRule,
   type BounceRuleBody,
@@ -52,9 +53,7 @@ const busy = ref(false)
 const editing = ref<string | null>(null)
 const form = ref(emptyForm())
 const formError = ref('')
-const answer = ref('')
 const result = ref<RuleTest | null>(null)
-const testError = ref('')
 
 const text = (e: unknown): string => (e instanceof ApiError ? e.message : 'Request failed')
 /** A time set through the API need not be one of ours. */
@@ -128,15 +127,6 @@ async function save(): Promise<void> {
     busy.value = false
   }
 }
-async function test(): Promise<void> {
-  testError.value = ''
-  try {
-    result.value = await testBounceRules(answer.value)
-  } catch (e: unknown) {
-    result.value = null
-    testError.value = text(e)
-  }
-}
 onMounted(load)
 </script>
 
@@ -183,15 +173,7 @@ onMounted(load)
       </table>
     </div>
 
-    <div class="card">
-      <h3>Try an answer</h3>
-      <form @submit.prevent="test">
-        <label>What the server answered <textarea v-model="answer" rows="2" required placeholder="552 5.2.2 Mailbox full" /></label>
-        <button type="submit" :disabled="!answer.trim()">Test</button>
-      </form>
-      <p v-if="testError" class="error" role="alert">{{ testError }}</p>
-      <p v-if="result" role="status">{{ result.summary || result.explanation }}</p>
-    </div>
+    <div class="card"><BounceTester @tested="result = $event" /></div>
 
     <div class="card">
       <h3>What Iris decides by itself</h3>
@@ -248,6 +230,7 @@ onMounted(load)
         <label>Note <input v-model="form.note" type="text" maxlength="200" /></label>
         <label class="check"><input v-model="form.enabled" type="checkbox" /> On</label>
         <p v-if="formError" class="error" role="alert">{{ formError }}</p>
+        <BounceRulePreview v-if="auth.can('mail:read')" :rule="form" :rule-id="editing || undefined" />
         <div class="buttons">
           <button type="submit" :disabled="busy">Save</button>
           <button type="button" class="btn-ghost" @click="editing = null">Cancel</button>

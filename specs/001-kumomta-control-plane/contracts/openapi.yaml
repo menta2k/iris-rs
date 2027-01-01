@@ -173,6 +173,24 @@ paths:
     post: { tags: [bounce-rules], summary: Reset bounce rules to defaults, responses: { '200': { $ref: '#/components/responses/List' } } }
   /bounce-rules/test:
     post: { tags: [bounce-rules], summary: Test a bounce diagnostic, responses: { '200': { $ref: '#/components/responses/Generic' } } }
+  /bounce-rules/preview:
+    post:
+      tags: [bounce-rules]
+      summary: Compare a draft against up to 100 final bounce replies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days, rule]
+              properties:
+                days: { type: integer, minimum: 1, maximum: 30 }
+                id: { type: string, format: uuid }
+                rule: { type: object }
+      responses:
+        '200': { $ref: '#/components/responses/Generic' }
+        '403': { description: Both suppression write and mail read access are required. }
   /feedback-reports:
     get: { tags: [feedback], summary: List ARF feedback reports, responses: { '200': { $ref: '#/components/responses/List' } } }
   /dmarc/stats:
