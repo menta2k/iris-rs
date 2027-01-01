@@ -216,3 +216,29 @@ async fn the_choices_and_the_permission() {
         assert!(!text.contains(word), "{word}: {text}");
     }
 }
+
+#[tokio::test]
+async fn event_ids_and_header_ids_are_not_investigation_ids() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let mail = h.token_with("mail:read").await;
+    let settings = h.token_with("settings:read").await;
+    a_message(&h).await;
+    let (status, events) = h
+        .request("GET", "/api/v1/mail-records", Some(&mail), None)
+        .await;
+    assert_eq!(status, 200);
+    let row = &events["data"][0];
+    assert_eq!(row["kumo_id"], "m1");
+    assert_eq!(investigation(&h, &mail).await["message"]["id"], "m1");
+
+    for id in [row["id"].as_str().unwrap(), "%3Cclient%40header.test%3E"] {
+        let path = format!("{URI}/{id}/investigation");
+        assert_eq!(h.request("GET", &path, Some(&mail), None).await.0, 404);
+    }
+    let path = format!("{URI}/m1/investigation");
+    let (status, denied) = h.request("GET", &path, Some(&settings), None).await;
+    assert_eq!(status, 403);
+    assert!(denied.get("data").is_none());
+}

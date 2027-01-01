@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { investigationPath } from '../../services/investigation'
+import { eventMessageId, messageHours, messageRange, messageSince } from '../../services/investigation'
+import { messageInvestigationLink } from '../../composables/useMessageViews'
 import SavedFilters from '../../components/SavedFilters.vue'
 import DataTable from '../../components/DataTable.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -57,8 +58,11 @@ const filter = reactive<MailFilter>({
 })
 /** What the list shows. Live updates must not use what is still being typed. */
 const applied = ref<MailFilter>({ ...filter })
-const hours = ref(['1','6','24','168','720'].includes(qp('hours')) ? qp('hours') : '')
+const initialRange = messageRange(route.query)
+const hours = ref(initialRange ? String(initialRange) : '')
 const appliedHours = ref(hours.value)
+const sharedSince = ref(messageSince(route.query, 0, 'events'))
+const inspectedMessage = computed(() => selected.value && eventMessageId(selected.value))
 const chipNames:Record<string,string> = {q:'Search',rule:'Routing rule',source:'VMTA',cause:'Cause'}
 const chips = computed(()=>Object.entries(applied.value).filter(([,v])=>v))
 function restore(saved:Record<string,string>) {
@@ -93,15 +97,13 @@ async function refresh(): Promise<void> {
   try {
     const clean: MailFilter = {
       ...applied.value,
-      since: [1,6,24,168,720].includes(+appliedHours.value)
-        ? new Date((Math.floor(Date.now()/3600000)+1-Number(appliedHours.value))*3600000).toISOString() : undefined,
+      since: messageSince({ since: sharedSince.value }, Number(appliedHours.value), 'events'),
       kind: applied.value.kind || undefined,
       domain: applied.value.domain || undefined,
       recipient: applied.value.recipient || undefined,
       page: page.value,
       page_size: pageSize.value,
     }
-    view.save({...applied.value, hours:appliedHours.value, page:page.value>1 ? page.value : undefined, page_size:pageSize.value===25 ? undefined:pageSize.value})
     const reply = await listMail(clean)
     if (request !== generation) return
     rows.value = reply.data
@@ -116,19 +118,29 @@ async function refresh(): Promise<void> {
   }
 }
 
-/** Reset to page 1 and reload — used by the filter form and page-size change. */
+function saveView() {
+  view.save({
+    ...applied.value, hours: appliedHours.value, since: sharedSince.value,
+    page: page.value > 1 ? page.value : undefined, page_size: pageSize.value === 25 ? undefined : pageSize.value,
+  })
+}
+
+/** Reset to page 1 when submitting new criteria. */
 function search(): void {
   applied.value = { ...filter }
+  if (appliedHours.value !== hours.value) sharedSince.value = undefined
   appliedHours.value = hours.value
   rows.value = []
   unseen.value = 0
   page.value = 1
+  saveView()
   void refresh()
 }
 
 function onPage(p: number): void {
   rows.value=[]
   page.value = p
+  saveView()
   void refresh()
 }
 
@@ -136,6 +148,7 @@ function onPageSize(n: number): void {
   rows.value=[]
   pageSize.value = n
   page.value = 1
+  saveView()
   void refresh()
 }
 
@@ -168,6 +181,7 @@ function catchUp() {
   paused.value=false
   unseen.value=0
   page.value=1
+  saveView()
   void refresh()
 }
 function pause() {
@@ -214,7 +228,7 @@ onUnmounted(() => {
       <datalist id="event-types"><option v-for="k in ['Delivery','Bounce','TransientFailure','Rejection','Expiration','Reception']" :key="k">{{k}}</option></datalist>
       <label>Domain<input v-model="filter.domain" placeholder="Any domain" /></label>
       <label class="wide">Search<input v-model="filter.q" placeholder="Sender, recipient, message ID, response…" /></label>
-      <label>Time range<select v-model="hours"><option value="">All time</option><option v-for="h in [1,6,24,168,720]" :key="h" :value="String(h)">{{ h>24 ? h/24+' days' : h+'h' }}</option></select></label>
+      <label>Time range<select v-model="hours"><option value="">All time</option><option v-for="h in messageHours" :key="h" :value="String(h)">{{ h>24 ? h/24+' days' : h+'h' }}</option></select></label>
       <template v-if="expanded">
         <label>Recipient<input v-model="filter.recipient" placeholder="Exact address" /></label>
         <label>VMTA<input v-model="filter.source" placeholder="Source name" /></label>
@@ -235,11 +249,15 @@ onUnmounted(() => {
     <SavedFilters scope="mail" :filters="{...Object.fromEntries(chips),hours:appliedHours}" @apply="restore" />
     <DataTable name="Mail logs" :rows="rows" :columns="['occurred_at','type','recipient','domain','routing_rule','response']"
       :value="(r,key)=>key==='routing_rule' ? ruleName(r.routing_rule) : String(r[key as keyof MailRecord] ?? '—')"
-      :labels="{occurred_at:'Time'}" paged interactive exportable :loading="loading" :error="error"
+      :labels="{occurred_at:'Time'}" paged interactive exportable actions :loading="loading" :error="error"
       :describe="r=>'View '+r.type+' record for '+r.recipient" @open="r=>{selected=r;tab='Overview'}">
       <template #occurred_at="{text}"><time class="mono" :title="text">{{stamp(text)}}</time></template>
       <template #type="{text}"><span class="badge" :class="text==='Delivery' ? 'badge-ok' : text==='Bounce'||text==='Expiration' ? 'badge-bad':'badge-warn'">{{ text }}</span></template>
       <template #response="{text,row}"><span class="response" :title="text">{{ text }}</span><span v-if="causeLabel(row.cause)" class="cause">{{ causeLabel(row.cause) }}</span></template>
+      <template #actions="{row}">
+        <RouterLink v-if="eventMessageId(row)" :to="messageInvestigationLink(eventMessageId(row)!)"
+          :data-return-focus="'event-' + row.id" @click.stop>Investigate</RouterLink>
+      </template>
     </DataTable>
 
     <Pager
@@ -280,7 +298,7 @@ onUnmounted(() => {
         <button v-if="selected.sender" class="btn-ghost" @click="copyText(selected.sender)">Copy sender</button>
       </div>
       <div class="chips">
-        <router-link v-if="selected.kumo_id" :to="investigationPath(selected.kumo_id)">Investigate message</router-link>
+        <router-link v-if="inspectedMessage" :to="messageInvestigationLink(inspectedMessage)" :data-return-focus="'event-' + selected.id">Investigate message</router-link>
         <router-link v-if="auth.can('queue:read') && selected.domain" :to="{path:'/operations/queues',query:{search:selected.domain}}">Related queues</router-link>
         <router-link v-if="auth.can('suppression:read') && selected.recipient" :to="{path:'/domain-safety/suppressions',query:{search:selected.recipient}}">Suppressions</router-link>
         <router-link v-if="auth.can('dkim:read')" to="/domain-safety/health">Domain health</router-link>
@@ -289,7 +307,10 @@ onUnmounted(() => {
       <pre v-else-if="tab==='SMTP response'">{{selected.response ?? 'No response recorded.'}}
 {{selected.diagnostic}}</pre>
       <pre v-else-if="tab==='Record'">{{JSON.stringify(selected,null,2)}}</pre>
-      <MessageTimeline v-else :message-id="selected.kumo_id" />
+      <template v-else>
+        <MessageTimeline v-if="inspectedMessage" :message-id="inspectedMessage" />
+        <p v-else>This event has no recorded message ID. The SMTP response and raw record are available here.</p>
+      </template>
     </aside>
   </section>
 </template>

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { contextTarget } from '../../router/context'
-import { useRoute } from 'vue-router'
+import { useLatestRequest } from '../../composables/useLatestRequest'
+import { previousMessageView } from '../../composables/useMessageViews'
+import { useRoute, useRouter } from 'vue-router'
+import MessageEvidenceList from '../../components/MessageEvidenceList.vue'
 import PageHeader from '../../components/PageHeader.vue'
 import {
   getInvestigation,
@@ -15,20 +18,24 @@ import { causeLabel } from '../../services/suppressionCauses'
 import { useAuthStore } from '../../stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const origin = computed(() => { void route.fullPath; return previousMessageView() })
 const auth = useAuthStore()
 const found = ref<Investigation | null>(null)
 const problem = ref('')
+const requests = useLatestRequest()
 
 const id = computed(() => String(route.params.id ?? ''))
 
 async function load(messageId: string): Promise<void> {
+  const request = requests.begin()
   found.value = null
   problem.value = ''
   try {
-    const loaded = await getInvestigation(messageId)
-    if (messageId === id.value) found.value = loaded
+    const loaded = await getInvestigation(messageId, request.signal)
+    if (request.current()) found.value = loaded
   } catch (e: unknown) {
-    if (messageId === id.value) problem.value = e instanceof Error ? e.message : 'Unexpected error'
+    if (request.current()) problem.value = e instanceof Error ? e.message : 'Unexpected error'
   }
 }
 watch(id, load, { immediate: true })
@@ -53,7 +60,12 @@ const NOT_RECORDED = 'Not recorded for this message'
       title="Message investigation"
       description="How one message was submitted, routed and signed, and every attempt to deliver it, as recorded when it happened."
     />
-    <p><RouterLink to="/operations/messages">← Message Search</RouterLink></p>
+    <p>
+      <button v-if="origin" type="button" class="btn-ghost" @click="router.back()">
+        {{ origin.startsWith('/operations/mail-logs') ? 'Back to Live events' : 'Back to Message Search' }}
+      </button>
+      <RouterLink v-else to="/operations/messages">Message Search</RouterLink>
+    </p>
     <p v-if="problem" class="error" role="alert">{{ problem }}</p>
     <p v-else-if="!found" class="soft">Loading…</p>
     <template v-else>
@@ -196,7 +208,7 @@ const NOT_RECORDED = 'Not recorded for this message'
             </dd>
             <dd v-else class="soft">{{ NOT_RECORDED }}</dd>
             <dt>Return address</dt>
-            <dd class="wrap">{{ found.authentication.return_address || '(empty, a bounce message)' }}</dd>
+            <dd class="wrap">{{ found.authentication.return_address === null ? NOT_RECORDED : found.authentication.return_address || '(empty, a bounce message)' }}</dd>
           </dl>
         </article>
 
@@ -241,11 +253,9 @@ const NOT_RECORDED = 'Not recorded for this message'
           </p>
           <details v-if="found.delivery.steps.length">
             <summary>Other events ({{ found.delivery.steps.length }})</summary>
-            <ul>
-              <li v-for="s in found.delivery.steps" :key="`${s.record_type}-${s.at}`">
-                {{ statusName(s.record_type) }} <span class="soft">{{ time(s.at) }}</span>
-              </li>
-            </ul>
+            <MessageEvidenceList :entries="found.delivery.steps.map(step => ({
+              ...step, kind: step.record_type, title: statusName(step.record_type), detail: step.node,
+            }))" />
           </details>
         </article>
       </div>
