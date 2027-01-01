@@ -57,6 +57,10 @@ const problem = ref('')
 /** What the shown results belong to, so that paging ignores later edits. */
 let searched: MessageSearch = {}
 
+function turn(page: number) {
+  void router?.replace({ query: { ...router.currentRoute.value.query, page: page > 1 ? String(page) : undefined } })
+  return load(page)
+}
 async function load(page: number): Promise<void> {
   busy.value = true
   problem.value = ''
@@ -72,7 +76,7 @@ async function load(page: number): Promise<void> {
   }
 }
 
-function search(): Promise<void> {
+function search(onPage = 1): Promise<void> {
   selected.value = null
   const { days, ...words } = terms
   const given = Object.fromEntries(
@@ -82,12 +86,18 @@ function search(): Promise<void> {
   )
   searched = { ...given, from: new Date(Date.now() - days * DAY_MS).toISOString() }
   // The search is in the address, so that it can be shared and repeated.
-  void router?.replace({ query: { ...given, ...(days === 7 ? {} : { days: String(days) }) } })
-  return load(1)
+  void router?.replace({ query: {
+    ...given, ...(days === 7 ? {} : { days: String(days) }),
+    ...(onPage > 1 ? { page: String(onPage) } : {}),
+  } })
+  return load(onPage)
 }
 
 onMounted(() => {
-  if (terms.recipient || terms.sender || terms.message_id || filtered()) void search()
+  if (terms.recipient || terms.sender || terms.message_id || filtered()) {
+    const page = given('page')
+    void search(/^[1-9]\d{0,6}$/.test(page) ? Number(page) : 1)
+  }
   // Only suggestions: every filter also takes what is typed.
   getFilterValues()
     .then((values) => (choices.value = values))
@@ -101,7 +111,7 @@ onMounted(() => {
       title="Message Search"
       description="Find a message by its recipient, sender or id, and see what happened to it."
     />
-    <form class="card search" @submit.prevent="search">
+    <form class="card search" @submit.prevent="search()">
       <label>Recipient <input v-model="terms.recipient" type="text" autocomplete="off" /></label>
       <label>Sender <input v-model="terms.sender" type="text" autocomplete="off" /></label>
       <label>Message id <input v-model="terms.message_id" type="text" autocomplete="off" /></label>
@@ -205,17 +215,17 @@ onMounted(() => {
               <td data-label="Sender" class="address">{{ m.sender || '—' }}</td>
               <td data-label="Answer" class="answer">{{ m.response ?? '—' }}</td>
               <td data-label="Details">
-                <RouterLink :to="investigationPath(m.message_id)">Investigate</RouterLink>
+                <RouterLink :to="investigationPath(m.message_id)" :data-return-focus="'message-' + m.message_id">Investigate</RouterLink>
               </td>
             </tr>
           </tbody>
         </table>
         <div v-if="meta && (meta.page > 1 || meta.has_more)" class="pages">
-          <button type="button" class="btn-ghost" :disabled="busy || meta.page <= 1" @click="load(meta.page - 1)">
+          <button type="button" class="btn-ghost" :disabled="busy || meta.page <= 1" @click="turn(meta.page - 1)">
             Newer
           </button>
           <span class="soft">Page {{ meta.page }}</span>
-          <button type="button" class="btn-ghost" :disabled="busy || !meta.has_more" @click="load(meta.page + 1)">
+          <button type="button" class="btn-ghost" :disabled="busy || !meta.has_more" @click="turn(meta.page + 1)">
             Older
           </button>
         </div>

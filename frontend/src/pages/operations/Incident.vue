@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import { useRoute } from 'vue-router'
 import PageHeader from '../../components/PageHeader.vue'
 import SilenceForm from '../../components/SilenceForm.vue'
@@ -48,6 +49,7 @@ const rules = ref<AlertRule[]>([])
 const error = ref('')
 const busy = ref(false)
 const note = ref('')
+useUnsavedChanges(() => !!note.value.trim() && !busy.value)
 const silencing = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
 
@@ -145,7 +147,7 @@ onUnmounted(() => clearInterval(timer))
             <strong>{{ EVENTS[e.kind] ?? e.kind }}</strong>
             <span class="text">{{ e.text }}</span>
             <span v-if="e.actor" class="soft"> {{ e.actor }}</span>
-            <RouterLink v-if="e.kind === 'config_version' && (e.version ?? 0) > 1 && auth.can('vmta:read')" :to="`/operations/config-history?version=${e.version}`">See its changes</RouterLink>
+            <RouterLink v-if="e.kind === 'config_version' && (e.version ?? 0) > 1 && auth.can('vmta:read')" :to="`/operations/config-history?version=${e.version}`" :data-return-focus="'version-' + e.version + '-' + index">See its changes</RouterLink>
           </div>
         </li>
       </ol>

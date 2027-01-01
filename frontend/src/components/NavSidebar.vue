@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { destinationFor, navigationFor, tabLocation } from '../router/navigation'
 import { useAuthStore } from '../stores/auth'
 
 interface Props {
@@ -9,20 +10,6 @@ interface Props {
 }
 withDefaults(defineProps<Props>(), { open: false })
 defineEmits<{ (e: 'close'): void }>()
-
-interface NavItem {
-  label: string
-  to: string
-  /** Permission required to see this item; omitted = always visible. */
-  permission?: string
-}
-
-interface NavGroup {
-  title: string
-  /** Icon key (see ICONS below). */
-  icon: string
-  items: NavItem[]
-}
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -43,132 +30,12 @@ function iconPaths(key: string): string[] {
   return ICONS[key] ?? ICONS.overview
 }
 
-const allGroups: NavGroup[] = [
-  {
-    title: 'Overview',
-    icon: 'overview',
-    items: [
-      { label: 'Dashboard', to: '/', permission: 'dashboard:read' },
-      { label: 'Providers', to: '/providers', permission: 'dashboard:read' },
-    ],
-  },
-  {
-    title: 'Sending',
-    icon: 'sending',
-    items: [
-      { label: 'Listeners', to: '/outbound/listeners', permission: 'vmta:read' },
-      { label: 'VMTAs', to: '/outbound/vmtas', permission: 'vmta:read' },
-      { label: 'VMTA Groups', to: '/outbound/groups', permission: 'vmta:read' },
-      { label: 'Routing Rules', to: '/outbound/routing', permission: 'routing:read' },
-      { label: 'Sending IPs', to: '/outbound/sending-ips', permission: 'vmta:read' },
-      { label: 'IP Warmup', to: '/outbound/warmup', permission: 'vmta:read' },
-      { label: 'Delivery Blueprints', to: '/outbound/blueprints', permission: 'vmta:read' },
-      { label: 'Shaping Automation', to: '/outbound/automation', permission: 'vmta:read' },
-      { label: 'KumoMTA Config', to: '/operations/kumo-config', permission: 'vmta:read' },
-      { label: 'Config History', to: '/operations/config-history', permission: 'vmta:read' },
-    ],
-  },
-  {
-    title: 'Monitoring',
-    icon: 'monitoring',
-    items: [
-      { label: 'Alerts', to: '/operations/alerts', permission: 'alerts:read' },
-      { label: 'Alert Rules', to: '/operations/alert-rules', permission: 'alerts:read' },
-      { label: 'Message Search', to: '/operations/messages', permission: 'mail:read' },
-      { label: 'Mail Logs', to: '/operations/mail-logs', permission: 'mail:read' },
-      { label: 'Bounces', to: '/operations/bounces', permission: 'mail:read' },
-      { label: 'Bounce Actions', to: '/operations/dsn', permission: 'mail:read' },
-      { label: 'Suppression Causes', to: '/operations/suppression-causes', permission: 'suppression:read' },
-      { label: 'Bounce Rules', to: '/operations/bounce-rules', permission: 'suppression:read' },
-      { label: 'Feedback', to: '/operations/feedback-reports', permission: 'mail:read' },
-      { label: 'DMARC Reports', to: '/operations/dmarc', permission: 'mail:read' },
-      { label: 'Workers', to: '/operations/workers', permission: 'worker-logs:read' },
-    ],
-  },
-  {
-    title: 'Deliverability',
-    icon: 'deliverability',
-    items: [
-      { label: 'Add Sending Domain', to: '/domain-safety/onboarding', permission: 'dkim:read' },
-      { label: 'Domain Health', to: '/domain-safety/health', permission: 'dkim:read' },
-      { label: 'DKIM Domains', to: '/domain-safety/dkim', permission: 'dkim:read' },
-      { label: 'Suppressions', to: '/domain-safety/suppressions', permission: 'suppression:read' },
-      { label: 'TLS Policy', to: '/domain-safety/tls', permission: 'dkim:read' },
-      { label: 'Feedback Loops', to: '/operations/feedback-loops', permission: 'suppression:read' },
-      { label: 'Domain Readiness', to: '/domain-safety/domain-check', permission: 'dkim:read' },
-    ],
-  },
-  {
-    title: 'Inbound',
-    icon: 'inbound',
-    items: [
-      { label: 'Inbound Routes', to: '/inbound/routes', permission: 'webhook:read' },
-      { label: 'Rspamd Results', to: '/inbound/rspamd', permission: 'rspamd:read' },
-      { label: 'Inbox Accounts', to: '/monitoring/accounts', permission: 'monitoring:read' },
-      { label: 'Inbox Probes', to: '/monitoring/probes', permission: 'monitoring:read' },
-    ],
-  },
-  {
-    title: 'Operations',
-    icon: 'operations',
-    items: [
-      { label: 'Queues', to: '/operations/queues', permission: 'queue:read' },
-      { label: 'Operations Console', to: '/operations/console', permission: 'settings:read' },
-      { label: 'Cluster Health', to: '/operations/cluster', permission: 'cluster:read' },
-      { label: 'Subject Classifications', to: '/operations/classifications', permission: 'settings:read' },
-      { label: 'Event Processors', to: '/operations/event-processors', permission: 'settings:read' },
-      { label: 'TLS Certificates', to: '/operations/certificates', permission: 'settings:read' },
-      { label: 'Notifications', to: '/operations/notifications', permission: 'settings:read' },
-      { label: 'Retention', to: '/operations/retention', permission: 'settings:read' },
-    ],
-  },
-  {
-    title: 'Tools',
-    icon: 'tools',
-    items: [
-      { label: 'Policy Simulator', to: '/tools/simulator', permission: 'routing:read' },
-      { label: 'Self Test', to: '/tools/self-test', permission: 'tools:read' },
-    ],
-  },
-  {
-    title: 'Access & Security',
-    icon: 'security',
-    items: [
-      { label: 'Injection API', to: '/security/injection', permission: 'injection:read' },
-      { label: 'Users', to: '/security/users', permission: 'user:read' },
-      { label: 'API Keys', to: '/security/api-keys' },
-      { label: 'Password, MFA & Permissions', to: '/security/mfa' },
-      { label: 'Audit Log', to: '/security/audit', permission: 'audit:read' },
-    ],
-  },
-]
-
 const filter = ref('')
-
-// Presentation only: the server still enforces RBAC on every request.
-const groups = computed<NavGroup[]>(() => {
-  const q = filter.value.trim().toLowerCase()
-  return allGroups
-    .map((g) => ({
-      title: g.title,
-      icon: g.icon,
-      items: g.items.filter(
-        (item) =>
-          (item.permission === undefined || auth.can(item.permission)) &&
-          (q === '' || item.label.toLowerCase().includes(q) || g.title.toLowerCase().includes(q)),
-      ),
-    }))
-    .filter((g) => g.items.length > 0)
-})
-
-// Which section owns the current route (for active state + auto-expand).
-const activeGroup = computed<string | null>(() => {
-  const best = allGroups
-    .flatMap((g) => g.items.map((i) => ({ title: g.title, to: i.to })))
-    .filter((x) => (x.to === '/' ? route.path === '/' : route.path.startsWith(x.to)))
-    .sort((a, b) => b.to.length - a.to.length)[0]
-  return best?.title ?? null
-})
+const groups = computed(() => navigationFor(auth.can, filter.value))
+const active = computed(() => destinationFor(route.path, route.query.view)?.label)
+const activeGroup = computed(() => navigationFor(auth.can).find(group =>
+  group.destinations.some(destination => destination.label === active.value),
+)?.label)
 
 // Collapsible accordion state, persisted across sessions. Default: only the
 // active section is expanded, keeping the list short (common admin pattern).
@@ -176,7 +43,10 @@ const STORAGE_KEY = 'iris.nav.open'
 function loadOpen(): Record<string, boolean> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return JSON.parse(raw) as Record<string, boolean>
+    if (raw) {
+      const stored = JSON.parse(raw) as Record<string, boolean>
+      return activeGroup.value ? { ...stored, [activeGroup.value]: true } : stored
+    }
   } catch {
     // ignore malformed storage
   }
@@ -234,33 +104,34 @@ function slug(title: string): string {
       />
     </div>
     <div class="nav-scroll">
-      <div v-for="group in groups" :key="group.title" class="nav-group">
+      <div v-for="group in groups" :key="group.label" class="nav-group">
         <button
           type="button"
           class="nav-section"
-          :class="{ 'has-active': activeGroup === group.title }"
-          :aria-expanded="isOpen(group.title)"
-          :aria-controls="`navsec-${slug(group.title)}`"
-          @click="toggleGroup(group.title)"
+          :class="{ 'has-active': activeGroup === group.label }"
+          :aria-expanded="isOpen(group.label)"
+          :aria-controls="`navsec-${slug(group.label)}`"
+          @click="toggleGroup(group.label)"
         >
           <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true">
             <path v-for="(d, i) in iconPaths(group.icon)" :key="i" :d="d" />
           </svg>
-          <span class="nav-section-title">{{ group.title }}</span>
-          <svg class="nav-chevron" :class="{ open: isOpen(group.title) }" viewBox="0 0 24 24" aria-hidden="true">
+          <span class="nav-section-title">{{ group.label }}</span>
+          <svg class="nav-chevron" :class="{ open: isOpen(group.label) }" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9 6l6 6-6 6" />
           </svg>
         </button>
-        <div v-show="isOpen(group.title)" :id="`navsec-${slug(group.title)}`" class="nav-items">
+        <div v-show="isOpen(group.label)" :id="`navsec-${slug(group.label)}`" class="nav-items">
           <router-link
-            v-for="item in group.items"
-            :key="item.to"
-            :to="item.to"
+            v-for="destination in group.destinations"
+            :key="destination.label"
+            :to="tabLocation(destination.tabs[0])"
             class="nav-link"
-            active-class="is-active"
-            :exact-active-class="item.to === '/' ? 'is-active' : ''"
+            active-class="" exact-active-class=""
+            :class="{ 'is-active': destination.label === active }"
           >
-            {{ item.label }}
+            {{ destination.label }}<span v-if="filter.trim() && destination.tabs[0].label !== destination.label"
+              class="match-label"> · {{ destination.tabs[0].label }}</span>
           </router-link>
         </div>
       </div>
@@ -270,6 +141,7 @@ function slug(title: string): string {
 </template>
 
 <style scoped>
+.match-label { font-size: .75rem; }
 .nav {
   width: 16.25rem;
   flex-shrink: 0;

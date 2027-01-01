@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useViewQuery } from '../../composables/useViewQuery'
 import PageHeader from '../../components/PageHeader.vue'
 import { testBounceRules, type RuleTest } from '../../services/bounceRules'
 import { ApiError } from '../../services/http'
@@ -36,6 +37,8 @@ const MAX_STEPS = 3
 const auth = useAuthStore()
 const writable = computed(() => auth.can('suppression:write'))
 const causes = ref<CauseRow[] | null>(null)
+const chosen = useViewQuery().get('cause')
+const visibleCauses = computed(() => (causes.value ?? []).filter(cause => !chosen || cause.cause === chosen))
 const days = ref(7)
 const events = ref<CauseEvent[]>([])
 const error = ref('')
@@ -131,6 +134,8 @@ onMounted(load)
 
 <template>
   <section>
+    <RouterLink v-if="chosen" to="/operations/suppression-causes">All suppression causes</RouterLink>
+    <p v-if="chosen && causes && !visibleCauses.length" role="status">This suppression cause is unavailable.</p>
     <PageHeader
       title="Suppression Causes"
       description="Iris recognises why a delivery failed, and each cause has its own policy: whether, after how many failures and for how long the recipient is suppressed."
@@ -153,7 +158,7 @@ onMounted(load)
           </tr>
         </thead>
         <tbody>
-          <tr v-for="c in causes" :key="c.cause" :class="{ hit: result?.cause === c.cause }">
+          <tr v-for="c in visibleCauses" :key="c.cause" :class="{ hit: result?.cause === c.cause }">
             <th scope="row">{{ c.label }}</th>
             <td :class="{ soft: !c.policy || c.policy.mode === 'off' }">{{ effect(c) }}</td>
             <td class="num">{{ c.numbers.failures }}</td>

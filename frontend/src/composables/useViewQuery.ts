@@ -15,6 +15,7 @@ export function useViewQuery() {
       if (!v) delete query[k]
       else query[k] = String(v)
     }
+    if (JSON.stringify(query) === JSON.stringify(route.query)) return
     void router.replace({path:route.path,query,hash:route.hash})
   }
   const size = (fallback:number) => [25,50,100].includes(+get('page_size')) ? +get('page_size') : fallback

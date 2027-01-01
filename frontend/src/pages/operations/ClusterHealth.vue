@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useViewQuery } from '../../composables/useViewQuery'
 import { ask } from '../../services/feedback'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
@@ -67,6 +68,7 @@ interface BufferBacklog {
 }
 
 const status = ref<ClusterStatus | null>(null)
+const selectedNode = useViewQuery().get('node')
 const buffer = ref<BufferBacklog | null>(null)
 const error = ref('')
 // Of an action. Looking again does not remove it.
@@ -211,6 +213,10 @@ onMounted(load)
       </div>
 
       <h3 class="section">Nodes</h3>
+      <p v-if="selectedNode" role="status">
+        {{ status.nodes.some(n => n.node_id === selectedNode) ? 'Selected node' : 'Node unavailable' }} · {{ selectedNode }}
+        <RouterLink to="/operations/cluster">Clear selection</RouterLink>
+      </p>
       <div class="card table-card">
         <table>
           <thead>
@@ -222,7 +228,7 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="n in status.nodes" :key="n.node_id">
+            <tr v-for="n in status.nodes" :key="n.node_id" :class="{ 'selected-node': selectedNode === n.node_id }">
               <td class="mono">{{ n.node_id }}</td>
               <td>
                 <span :class="['badge', n.role === 'leader' ? 'badge-ok' : 'badge-off']">{{ n.role }}</span>
@@ -237,7 +243,7 @@ onMounted(load)
       </div>
 
       <template v-if="status.config_nodes && status.config_nodes.length">
-        <h3 class="section">Service</h3>
+        <h3 id="services" class="section">Service</h3>
         <div class="card table-card">
           <table>
             <thead>
@@ -374,13 +380,13 @@ onMounted(load)
             </tbody>
           </table>
         </div>
-        <ProxyRoutes v-if="hasOthers" :endpoints="endpoints" />
+        <ProxyRoutes id="proxy-routes" v-if="hasOthers" :endpoints="endpoints" />
       </template>
 
-      <DatabaseServers :version="version" />
-      <ValkeyCluster :version="version" />
+      <DatabaseServers id="database" :version="version" />
+      <ValkeyCluster id="valkey" :version="version" />
 
-      <h3 class="section">Event buffer</h3>
+      <h3 id="event-buffer" class="section">Event buffer</h3>
       <div v-if="buffer" class="grid">
         <div class="card stat">
           <span class="label">Pending events</span>
@@ -406,6 +412,7 @@ onMounted(load)
 </template>
 
 <style scoped>
+.selected-node { outline: 1px solid var(--color-brand-300); outline-offset: -1px; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));

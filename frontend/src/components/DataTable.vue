@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends object">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useViewQuery } from '../composables/useViewQuery'
 import { notify } from '../services/feedback'
 import { copyText } from '../services/copyText'
 
@@ -21,8 +22,13 @@ const props = defineProps<{
 const emit = defineEmits<{open:[row:T]}>()
 const hidden = ref<string[]>([])
 const compact = ref(false)
-const sort = ref('')
-const desc = ref(false)
+const view = useViewQuery()
+const requestedSort = view.get('sort')
+const sort = ref(props.columns.includes(requestedSort) ? requestedSort : '')
+const desc = ref(view.get('direction') === 'desc')
+watch([sort, desc], () => view.save({
+  sort: sort.value, direction: sort.value && desc.value ? 'desc' : undefined,
+}))
 const visible = computed(() => props.columns.filter(c => !hidden.value.includes(c)))
 const label = (key:string) => props.labels?.[key] ?? key.replace(/_/g,' ').replace(/^./, c => c.toUpperCase())
 const raw = (row:T, c:string) => row[c as keyof T]

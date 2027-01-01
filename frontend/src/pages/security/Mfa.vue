@@ -85,7 +85,7 @@ async function disable(): Promise<void> {
     </div>
 
     <div class="card">
-      <h3>Your permissions</h3>
+      <h3 id="permissions">Your permissions</h3>
       <div class="perms">
         <span v-for="p in auth.user?.permissions ?? []" :key="p" class="badge">{{ p }}</span>
         <span v-if="(auth.user?.permissions ?? []).length === 0" class="hint">No permissions.</span>

@@ -215,6 +215,7 @@ onMounted(refresh)
     </div>
 
     <DeploymentPanel
+      id="deployments"
       v-if="isCluster && auth.can('cluster:read')"
       ref="panel"
       only-current

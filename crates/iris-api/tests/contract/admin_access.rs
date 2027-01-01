@@ -200,3 +200,45 @@ async fn credentials_are_required_encrypted_and_write_only() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn navigation_does_not_change_api_permissions() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let settings = h.token_with("settings:read").await;
+    let mail = h.token_with("mail:read").await;
+    for (path, allowed, denied) in [
+        ("/api/v1/mail-records", &mail, &settings),
+        ("/api/v1/global-settings", &settings, &mail),
+    ] {
+        let (status, reply) = h.request("GET", path, Some(allowed), None).await;
+        assert_eq!(status, 200, "{path}");
+        assert!(reply.get("data").is_some());
+        let (status, reply) = h.request("GET", path, Some(denied), None).await;
+        assert_eq!(status, 403, "{path}");
+        assert!(reply.get("data").is_none());
+    }
+}
+
+#[tokio::test]
+async fn stale_navigation_targets_do_not_fall_back_to_other_records() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let alerts = h.token_with("alerts:read").await;
+    let config = h.token_with("vmta:read").await;
+    for (path, allowed, denied) in [
+        ("/api/v1/alerts/incidents/999999", &alerts, &config),
+        ("/api/v1/kumo-config/versions/999999", &config, &alerts),
+    ] {
+        for _ in 0..2 {
+            let (status, reply) = h.request("GET", path, Some(allowed), None).await;
+            assert_eq!(status, 404, "{path}");
+            assert!(reply.get("data").is_none());
+        }
+        let (status, reply) = h.request("GET", path, Some(denied), None).await;
+        assert_eq!(status, 403, "{path}");
+        assert!(reply.get("data").is_none());
+    }
+}

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import DkimRotation from '../../components/DkimRotation.vue'
+import { useViewQuery } from '../../composables/useViewQuery'
 import PageHeader from '../../components/PageHeader.vue'
 import {
   checkDomain,
@@ -32,8 +33,9 @@ const changesError = ref('')
 
 const text = (e: unknown): string => (e instanceof ApiError ? e.message : 'Request failed')
 const when = (at: string): string => new Date(at).toLocaleString()
+const domain = useViewQuery().get('domain')
 const sorted = computed(() =>
-  [...(domains.value ?? [])].sort(
+  (domains.value ?? []).filter(row => !domain || row.domain === domain).sort(
     (a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.domain.localeCompare(b.domain),
   ),
 )
@@ -88,6 +90,8 @@ onMounted(load)
       There are no sending domains yet. <RouterLink to="/domain-safety/dkim">Add one with DKIM</RouterLink>.
     </p>
 
+    <p v-if="domain && domains && !sorted.length" role="status">No health record is available for {{ domain }}.</p>
+    <RouterLink v-if="domain" to="/domain-safety/health">All sending domains</RouterLink>
     <article v-for="d in sorted" :key="d.id" class="card">
       <header>
         <h3>{{ d.domain }}</h3>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { investigationPath } from '../../services/investigation'
 import SavedFilters from '../../components/SavedFilters.vue'
 import DataTable from '../../components/DataTable.vue'
 import { useAuthStore } from '../../stores/auth'
@@ -279,7 +280,7 @@ onUnmounted(() => {
         <button v-if="selected.sender" class="btn-ghost" @click="copyText(selected.sender)">Copy sender</button>
       </div>
       <div class="chips">
-        <router-link :to="{path:'/operations/messages',query:{message_id:selected.kumo_id}}">Message history</router-link>
+        <router-link v-if="selected.kumo_id" :to="investigationPath(selected.kumo_id)">Investigate message</router-link>
         <router-link v-if="auth.can('queue:read') && selected.domain" :to="{path:'/operations/queues',query:{search:selected.domain}}">Related queues</router-link>
         <router-link v-if="auth.can('suppression:read') && selected.recipient" :to="{path:'/domain-safety/suppressions',query:{search:selected.recipient}}">Suppressions</router-link>
         <router-link v-if="auth.can('dkim:read')" to="/domain-safety/health">Domain health</router-link>

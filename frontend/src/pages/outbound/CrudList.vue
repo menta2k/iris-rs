@@ -236,9 +236,12 @@ async function closeForm() {
   showAdd.value = false
 }
 const filteredRows = computed<Row[]>(() => {
+  const exact = spec.value.path === '/routing-rules' ? route.query?.rule :
+    spec.value.path === '/vmtas' ? route.query?.vmta : undefined
+  const scoped = typeof exact === 'string' && exact ? rows.value.filter(row => row.name === exact) : rows.value
   const q = query.value.trim().toLowerCase()
-  if (!q || spec.value.paged) return rows.value
-  return rows.value.filter((row) =>
+  if (!q || spec.value.paged) return scoped
+  return scoped.filter((row) =>
     spec.value.columns.some((c) => display(row[c], c).toLowerCase().includes(q)),
   )
 })
