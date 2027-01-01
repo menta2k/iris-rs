@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useViewQuery } from '../../composables/useViewQuery'
 import PageHeader from '../../components/PageHeader.vue'
 import { finished, formatRate } from '../../services/analytics'
 import { fetchSendingIps, IP_STATE, type SendingIp } from '../../services/sendingIps'
 
 const ips = ref<SendingIp[] | null>(null)
 const error = ref('')
+const address = useViewQuery().get('address')
+const matches = computed(() => (ips.value ?? []).filter(source => !address || source.ip === address))
 
 const lists = (ip: SendingIp): string => {
   if (!ip.lists_asked) return 'Not checked'
@@ -35,12 +38,14 @@ onMounted(async () => {
       title="Sending IPs"
       description="How receivers see each address you send from, by the mail of the last 24 hours."
     />
+    <RouterLink v-if="address" to="/outbound/sending-ips">All sending IPs</RouterLink>
+    <p v-if="address && ips && !matches.length" role="status">No current VMTA has this sending IP.</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="!ips && !error" class="soft">Loading addresses…</p>
     <p v-else-if="ips && !ips.length" class="soft">
       There are no sending addresses. <router-link to="/outbound/vmtas">Add a VMTA</router-link> first.
     </p>
-    <div v-else-if="ips" class="scroll">
+    <div v-else-if="matches.length" class="scroll">
       <table>
         <thead>
           <tr>
@@ -53,9 +58,9 @@ onMounted(async () => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="ip in ips" :key="ip.vmta_id">
+          <tr v-for="ip in matches" :key="ip.vmta_id">
             <td>
-              <router-link :to="`/outbound/sending-ips/${ip.vmta_id}`">{{ ip.name }}</router-link>
+              <router-link :to="`/outbound/sending-ips/${ip.vmta_id}`" :data-return-focus="'ip-' + ip.vmta_id">{{ ip.name }}</router-link>
               <span class="soft sub">{{ ip.ip }}<template v-if="!ip.enabled">, off</template></span>
             </td>
             <td class="state">

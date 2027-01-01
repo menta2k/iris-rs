@@ -1,3 +1,4 @@
+import { stringifyQuery, type RouteLocationRaw } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -63,7 +64,11 @@ async function open(found: Found, permissions = ['*']): Promise<VueWrapper> {
   useAuthStore().user = { id: 'u', email: 'a@b.c', roles: [], permissions }
   vi.mocked(apiFetch).mockResolvedValue({ data: found })
   const wrapper = mount(Investigation, {
-    global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } },
+    global: { stubs: { RouterLink: { props: ['to'], methods: { href(to: RouteLocationRaw) {
+      if (typeof to === 'string') return to
+      if (!('path' in to)) return ''
+      return to.path + (to.query ? '?' + stringifyQuery(to.query) : '')
+    } }, template: '<a :href="href(to)"><slot /></a>' } } },
   })
   await flushPromises()
   return wrapper
@@ -171,7 +176,17 @@ describe('Message investigation', () => {
 
   it('offers only the links the user may open', async () => {
     const links = (wrapper: VueWrapper) => wrapper.findAll('[data-part] a').map((a) => a.attributes('href'))
-    expect(links(await open(recorded()))).toEqual(['/outbound/routing', '/operations/config-history'])
+    expect(links(await open(recorded()))).toEqual([
+      '/outbound/routing?rule=Newsletters', '/outbound/vmtas?vmta=vmta-3',
+      '/outbound/sending-ips?address=203.0.113.7', '/operations/cluster?node=node-a', '/providers?provider=other',
+      '/operations/config-history?version=12', '/domain-safety/health?domain=example.com',
+      '/operations/suppression-causes?cause=temporary', '/operations/suppression-causes?cause=temporary',
+    ])
+    const retired = recorded()
+    retired.routing.config_version!.current = false
+    retired.routing.config_version!.kept = false
+    expect(links(await open(retired))).not.toContain('/outbound/routing?rule=Newsletters')
+    expect(links(await open(retired))).not.toContain('/operations/config-history?version=12')
     expect(links(await open(recorded(), ['mail:read']))).toEqual([])
   })
 

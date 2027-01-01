@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useViewQuery } from '../../composables/useViewQuery'
 import PageHeader from '../../components/PageHeader.vue'
 import Pager from '../../components/Pager.vue'
 import SilenceForm from '../../components/SilenceForm.vue'
@@ -26,9 +27,13 @@ const auth = useAuthStore()
 const writable = computed(() => auth.can('alerts:write'))
 const incidents = ref<Incident[] | null>(null)
 const total = ref(0)
-const page = ref(1)
-const state = ref<IncidentState | ''>('')
-const severity = ref<Severity | ''>('')
+const view = useViewQuery()
+const page = ref(view.page())
+const states: IncidentState[] = ['pending', 'open', 'resolved']
+const initialState = view.get('state') as IncidentState
+const initialSeverity = view.get('severity') as Severity
+const state = ref<IncidentState | ''>(states.includes(initialState) ? initialState : '')
+const severity = ref<Severity | ''>(Object.hasOwn(SEVERITY, initialSeverity) ? initialSeverity : '')
 const rules = ref<AlertRules | null>(null)
 const silences = ref<Silence[]>([])
 const silencing = ref(false)
@@ -92,6 +97,9 @@ watch([state, severity], () => {
   else page.value = 1
 })
 watch(page, load)
+watch([page, state, severity], () => view.save({
+  page: page.value > 1 ? page.value : undefined, state: state.value, severity: severity.value,
+}))
 onMounted(() => {
   void load()
   timer = setInterval(load, EVERY_MS)
@@ -147,7 +155,7 @@ onUnmounted(() => clearInterval(timer))
           <tr v-for="i in incidents" :key="i.id" :class="{ over: i.state === 'resolved' }">
             <td data-label="Severity"><span class="severity" :class="i.severity"><span aria-hidden="true">{{ SEVERITY[i.severity].mark }}</span> {{ SEVERITY[i.severity].label }}</span></td>
             <td data-label="Problem" class="problem">
-              <RouterLink :to="`/operations/alerts/${i.id}`">{{ i.rule }}: {{ i.subject }}</RouterLink>
+              <RouterLink :to="`/operations/alerts/${i.id}`" :data-return-focus="'incident-' + i.id">{{ i.rule }}: {{ i.subject }}</RouterLink>
               <span class="soft sub">{{ i.summary }}</span>
             </td>
             <td data-label="Since"><time :datetime="i.started_at">{{ when(i.started_at) }}</time></td>
@@ -159,7 +167,7 @@ onUnmounted(() => clearInterval(timer))
     <Pager v-if="total > PER_PAGE" v-model:page="page" :page-size="PER_PAGE" :page-size-options="[PER_PAGE]" :total="total" />
 
     <div v-if="silences.length" class="card">
-      <h3>Silences</h3>
+      <h3 id="silences">Silences</h3>
       <ul>
         <li v-for="s in silences" :key="s.id">
           <div>

@@ -322,7 +322,7 @@ function diagnose(): Promise<void> {
         <div v-if="auth.can('settings:write')" class="row sticky-actions"><span v-if="dirty">Unsaved changes</span><button type="button" @click="saveSettings">Save settings</button></div>
       </fieldset>
 
-      <SystemMonitor @dirty="monitorDirty = $event" v-if="auth.can('settings:read')" />
+      <SystemMonitor id="system-monitor" @dirty="monitorDirty = $event" v-if="auth.can('settings:read')" />
       <fieldset v-if="auth.can('queue:read')">
         <legend>Queues</legend>
         <p class="hint">
@@ -333,9 +333,9 @@ function diagnose(): Promise<void> {
 
       <fieldset>
         <legend>Tools</legend>
-        <label>Diagnose sender <input v-model="diagnoseSender" type="text" /></label>
+        <label id="diagnose-sender">Diagnose sender <input v-model="diagnoseSender" type="text" /></label>
         <div class="row"><button type="button" @click="diagnose">Diagnose</button></div>
-        <BlocklistCheck v-if="auth.can('dashboard:read')" />
+        <BlocklistCheck id="blocklist-lookup" v-if="auth.can('dashboard:read')" />
       </fieldset>
     </div>
   </section>

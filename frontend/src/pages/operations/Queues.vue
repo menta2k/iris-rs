@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useViewQuery } from '../../composables/useViewQuery'
 import { ask } from '../../services/feedback'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PageHeader from '../../components/PageHeader.vue'
@@ -18,9 +19,10 @@ const STATUS: Record<QueueStatus, string> = {
 const auth = useAuthStore()
 const found = ref<QueuePage | null>(null)
 const search = ref(new URLSearchParams(location.search).get('search') ?? '')
-const node = ref('')
-const page = ref(1)
-const pageSize = ref(50)
+const view = useViewQuery()
+const node = ref(view.get('node'))
+const page = ref(view.page())
+const pageSize = ref(view.size(50))
 const error = ref('')
 /** Name of the open queue; it stays open when its row changes. */
 const open = ref('')
@@ -74,6 +76,7 @@ async function forget(nodeId: string): Promise<void> {
   }
 }
 function filter(): void {
+  view.save({ search: search.value.trim(), node: node.value, page: undefined })
   if (page.value === 1) void load()
   else page.value = 1
 }
@@ -86,7 +89,10 @@ function next(at: string | null): string {
   return new Date(at).getTime() <= Date.now() ? 'Now' : `In ${formatSpan(at)}`
 }
 
-watch([page, pageSize], load)
+watch([page, pageSize], () => {
+  view.save({ page: page.value > 1 ? page.value : undefined, page_size: pageSize.value !== 50 ? pageSize.value : undefined })
+  void load()
+})
 onMounted(() => {
   void load()
   timer = setInterval(() => void load(), REFRESH_MS)

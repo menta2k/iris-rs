@@ -1,5 +1,10 @@
 # Release notes
 
+## Unreleased
+
+- Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.
+- Message investigation links open the recorded configuration version and related records where the account has access. Returning from an incident restores the alert filters, page and keyboard focus.
+
 ## v0.23.0: Inbound mail into Dovecot (LMTP)
 
 - **Inbound → Routes has a new delivery, LMTP**, for a mailbox server such as Dovecot: give

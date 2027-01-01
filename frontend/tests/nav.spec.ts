@@ -15,7 +15,7 @@ import type { CurrentUser } from '../src/stores/auth'
 
 const RouterLinkStub = {
   props: ['to'],
-  template: '<a :href="to"><slot /></a>',
+  template: '<a :href="to.path"><slot /></a>',
 }
 
 function mountNav() {
@@ -42,15 +42,15 @@ describe('NavSidebar permission gating', () => {
     const text = mountNav().text()
     expect(text).toContain('Dashboard')
     expect(text).toContain('Users')
-    expect(text).toContain('MFA & Permissions') // no permission required
-    expect(text).not.toContain('Audit Log') // audit:read missing → hidden
-    expect(text).not.toContain('Self Test') // tools:read missing → Tools hidden
-    expect(text).not.toContain('Config History') // vmta:read missing
-    expect(text).not.toContain('Message Search') // mail:read missing
+    expect(text).toContain('My account') // no permission required
+    expect(text).not.toContain('Audit log') // audit:read missing → hidden
+    expect(text).not.toContain('Diagnostics') // tools:read and settings:read missing
+    expect(text).not.toContain('Configuration') // vmta:read missing
+    expect(text).not.toContain('Messages') // mail:read missing
     expect(text).not.toContain('Queues') // queue:read missing
   })
 
-  it('shows everything for an owner (wildcard)', () => {
+  it('shows all destinations and finds legacy page names for an owner', async () => {
     const auth = useAuthStore()
     auth.user = {
       id: 'owner',
@@ -59,12 +59,12 @@ describe('NavSidebar permission gating', () => {
       permissions: ['*'],
     } satisfies CurrentUser
 
-    const text = mountNav().text()
-    expect(text).toContain('Dashboard')
-    expect(text).toContain('Users')
-    expect(text).toContain('Audit Log')
-    expect(text).toContain('Self Test') // Tools section visible to owner
-    expect(text).toContain('Config History')
-    expect(text).toContain('Message Search')
+    const nav = mountNav()
+    expect(nav.findAll('a')).toHaveLength(24)
+    expect(nav.text()).toContain('Audit log')
+    for (const [label, path] of [['Config History', '/operations/config-history'], ['Message Search', '/operations/messages'], ['Self Test', '/tools/self-test']]) {
+      await nav.get('input').setValue(label)
+      expect(nav.get('a').attributes('href')).toBe(path)
+    }
   })
 })

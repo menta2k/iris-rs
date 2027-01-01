@@ -19,8 +19,9 @@ import {
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
-const given = useRoute().query.provider
-const period = ref<Period>('7d')
+const route = useRoute()
+const given = route.query.provider
+const period = ref<Period>(PERIODS.find(item => item.value === route.query.period)?.value ?? '7d')
 const provider = ref(typeof given === 'string' ? given : '')
 const source = ref('')
 

@@ -1,4 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { captureReturnFocus, rememberReturnFocus, restoreReturnFocus } from './context'
+import { destinationFor, tabFor } from './navigation'
 import { useAuthStore } from '../stores/auth'
 
 // Route table grows per user story (US1 auth/security, US2 outbound, ...).
@@ -90,11 +92,45 @@ const routes: RouteRecordRaw[] = [
   { path: '/security/injection', component: () => import('../pages/outbound/CrudList.vue'), meta: { resource: 'injectionCredentials' } },
 ]
 
-export const router = createRouter({ history: createWebHistory(), routes })
+// Some sections appear only after the view's first read completes.
+function sectionPosition(id: string) {
+  const offset = { el: '#' + id, top: 72 }
+  if (document.getElementById(id)) return offset
+  return new Promise<typeof offset | { top: number }>(resolve => {
+    const observer = new MutationObserver(() => {
+      if (!document.getElementById(id)) return
+      observer.disconnect()
+      clearTimeout(timer)
+      resolve(offset)
+    })
+    const timer = setTimeout(() => {
+      observer.disconnect()
+      resolve({ top: 0 })
+    }, 2000)
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+}
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return restoreReturnFocus(to.fullPath).then(() => savedPosition)
+    const destination = destinationFor(to.path, to.query.view)
+    const section = destination && tabFor(destination, to.path, to.query.view)?.section
+    if (to.hash) return { el: to.hash, top: 72 }
+    if (section) return sectionPosition(section)
+    if (to.path !== from.path || from.query.view !== to.query.view) return { top: 0 }
+  },
+})
 
 // Auth guard: unauthenticated users are sent to /login; a fresh session with a
 // persisted token but no loaded user hydrates `me` before proceeding.
-router.beforeEach(async (to) => {
+router.afterEach((to, from, failure) => {
+  if (!failure && to.path !== from.path) rememberReturnFocus(from.fullPath)
+})
+router.beforeEach(async (to, from) => {
+  if (to.path !== from.path) captureReturnFocus(from.fullPath)
   const auth = useAuthStore()
   if (to.meta.public) {
     return true

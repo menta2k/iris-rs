@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import DestinationNavigation from './components/DestinationNavigation.vue'
+import { clearReturnContext } from './router/context'
+import { routeAllowed } from './router/navigation'
 import ConfigState from './components/ConfigState.vue'
 import { clearFilters } from './components/SavedFilters.vue'
 import FeedbackHost from './components/FeedbackHost.vue'
@@ -44,6 +47,7 @@ watch(
 watch(navOpen, open => {
   if (!open && mobile.value) toggle.value?.focus()
 }, {flush:'post'})
+watch(() => [auth.user?.id, auth.user?.permissions.join('|'), auth.token], clearReturnContext, { flush: 'sync' })
 watch(showChrome, shown => {
   if (!shown) {
     finishConfirmation()
@@ -104,7 +108,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           </button>
         </header>
         <main id="main-content" class="content" :class="{ 'content-plain': !showChrome }">
-          <router-view v-if="showChrome || route.meta.public" />
+          <DestinationNavigation v-if="showChrome" />
+          <router-view v-if="route.meta.public || (showChrome && routeAllowed(route.path, auth.can, route.query.view))" />
+          <section v-else-if="showChrome" aria-labelledby="access-denied">
+            <h1 id="access-denied">Access denied</h1>
+            <p>Your account does not have permission to open this view.</p>
+          </section>
         </main>
       </div>
     </div>

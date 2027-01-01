@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { contextTarget } from '../../router/context'
 import { useRoute } from 'vue-router'
 import PageHeader from '../../components/PageHeader.vue'
 import {
@@ -40,9 +41,8 @@ const time = (at: string | null): string =>
 
 const BADGES = { delivered: 'badge-ok', failed: 'badge-bad', waiting: 'badge-warn', deferred: 'badge-warn' }
 
-/** A link to the page of a recorded name, if it still exists and may be opened. */
-function link(named: Named | null, to: string, permission: string): string | null {
-  return named?.exists && auth.can(permission) ? to : null
+function nameTarget(kind: 'rule' | 'vmta', named: Named) {
+  return contextTarget(kind, named.name, auth.can, named.exists && found.value?.routing.config_version?.current === true)
 }
 const NOT_RECORDED = 'Not recorded for this message'
 </script>
@@ -62,7 +62,12 @@ const NOT_RECORDED = 'Not recorded for this message'
         <span v-if="!found.message.finished" class="soft">This message is not finished.</span>
         <dl>
           <dt>To</dt>
-          <dd>{{ found.message.recipient ?? '—' }}</dd>
+          <dd>
+            <RouterLink v-if="contextTarget('recipient', found.message.recipient, auth.can)" :to="contextTarget('recipient', found.message.recipient, auth.can)!" data-return-focus="recipient">
+              {{ found.message.recipient }}
+            </RouterLink>
+            <template v-else>{{ found.message.recipient ?? '—' }}</template>
+          </dd>
           <dt>From</dt>
           <dd>{{ found.message.sender || '(empty, a bounce message)' }}</dd>
           <dt>Submission ID</dt>
@@ -102,7 +107,7 @@ const NOT_RECORDED = 'Not recorded for this message'
           <dl>
             <dt>Routing rule</dt>
             <dd v-if="found.routing.rule" data-name="rule">
-              <RouterLink v-if="link(found.routing.rule, '/outbound/routing', 'routing:read')" to="/outbound/routing">
+              <RouterLink v-if="nameTarget('rule', found.routing.rule)" :to="nameTarget('rule', found.routing.rule)!" data-return-focus="routing-rule">
                 {{ found.routing.rule.name }}
               </RouterLink>
               <template v-else>{{ found.routing.rule.name }}</template>
@@ -119,21 +124,41 @@ const NOT_RECORDED = 'Not recorded for this message'
             <dd v-else class="soft">{{ NOT_RECORDED }}</dd>
             <dt>VMTA</dt>
             <dd v-if="found.routing.vmta" data-name="vmta">
-              {{ found.routing.vmta.name }}
+              <RouterLink v-if="nameTarget('vmta', found.routing.vmta)" :to="nameTarget('vmta', found.routing.vmta)!" data-return-focus="routing-vmta">
+                {{ found.routing.vmta.name }}
+              </RouterLink>
+              <template v-else>{{ found.routing.vmta.name }}</template>
               <span v-if="!found.routing.vmta.exists" class="gone">no longer exists</span>
             </dd>
             <dd v-else class="soft">—</dd>
             <dt>Sending IP</dt>
             <dd :class="{ soft: !found.routing.source_address }">
-              {{ found.routing.source_address ?? NOT_RECORDED }}
+              <RouterLink v-if="found.routing.source_address && auth.can('vmta:read')"
+                :to="{ path: '/outbound/sending-ips', query: { address: found.routing.source_address } }" data-return-focus="routing-ip">
+                {{ found.routing.source_address }}
+              </RouterLink>
+              <template v-else>{{ found.routing.source_address ?? NOT_RECORDED }}</template>
             </dd>
             <dt>Node</dt>
-            <dd class="mono">{{ found.routing.node ?? '—' }}</dd>
+            <dd class="mono">
+              <RouterLink v-if="contextTarget('node', found.routing.node, auth.can)" :to="contextTarget('node', found.routing.node, auth.can)!" data-return-focus="routing-node">{{ found.routing.node }}</RouterLink>
+              <template v-else>{{ found.routing.node ?? '—' }}</template>
+            </dd>
+            <template v-if="found.routing.provider">
+              <dt>Provider</dt>
+              <dd>
+                <RouterLink v-if="contextTarget('provider', found.routing.provider, auth.can)" :to="contextTarget('provider', found.routing.provider, auth.can)!" data-return-focus="routing-provider">
+                  {{ found.routing.provider }}
+                </RouterLink>
+                <template v-else>{{ found.routing.provider }}</template>
+              </dd>
+            </template>
             <dt>Configuration version</dt>
             <dd v-if="found.routing.config_version" data-name="version">
               <RouterLink
                 v-if="found.routing.config_version.kept && auth.can('vmta:read')"
-                to="/operations/config-history"
+                :to="{ path: '/operations/config-history', query: { version: found.routing.config_version.number } }"
+                data-return-focus="config-version"
               >
                 Version {{ found.routing.config_version.number }}
               </RouterLink>
@@ -158,7 +183,9 @@ const NOT_RECORDED = 'Not recorded for this message'
           <dl>
             <dt>DKIM signature</dt>
             <dd v-if="found.authentication.dkim?.signed" data-name="dkim">
-              {{ found.authentication.dkim.domain }}
+              <RouterLink v-if="contextTarget('domain', found.authentication.dkim.domain, auth.can, found.authentication.dkim.exists)"
+                :to="contextTarget('domain', found.authentication.dkim.domain, auth.can)!" data-return-focus="dkim-domain">{{ found.authentication.dkim.domain }}</RouterLink>
+              <template v-else>{{ found.authentication.dkim.domain }}</template>
               <span class="soft">selector {{ found.authentication.dkim.selector }}</span>
               <span v-if="!found.authentication.dkim.exists" class="gone">
                 this key is no longer the one of the domain
@@ -191,7 +218,11 @@ const NOT_RECORDED = 'Not recorded for this message'
                 <template v-if="a.vmta"> ({{ a.vmta }})</template>
               </div>
               <div v-if="a.response" class="wrap answer">{{ a.response }}</div>
-              <div v-if="a.cause" class="soft">Cause: {{ causeLabel(a.cause) }}</div>
+              <div v-if="a.cause" class="soft">
+                Cause:
+                <RouterLink v-if="contextTarget('cause', a.cause, auth.can)" :to="contextTarget('cause', a.cause, auth.can)!" :data-return-focus="'cause-' + a.number">{{ causeLabel(a.cause) }}</RouterLink>
+                <template v-else>{{ causeLabel(a.cause) }}</template>
+              </div>
             </li>
           </ol>
           <p v-if="!found.delivery.attempts.length && !found.delivery.result" class="soft">
