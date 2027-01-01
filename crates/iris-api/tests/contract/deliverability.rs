@@ -226,3 +226,27 @@ async fn an_authorised_caller_can_hand_over_a_bounce() {
     assert_eq!(reply["recipient"], "bob@sink.test");
     assert_eq!(reply["suppressed"], true);
 }
+
+#[tokio::test]
+async fn dmarc_domain_scope_is_exact_and_is_applied_before_pagination() {
+    let Some(h) = Harness::setup().await else {
+        return;
+    };
+    let mail = h.token_with("mail:read").await;
+    let dkim = h.token_with("dkim:read").await;
+    h.exec(
+        "INSERT INTO dmarc_reports (org_name, report_id, domain, received_at) VALUES
+        ('example.test', 'wanted', 'EXAMPLE.TEST', now() - interval '1 day'),
+        ('example.test', 'other', 'sub.example.test', now()),
+        ('example.test', 'another', 'unrelated.test', now())",
+    )
+    .await;
+    let path = "/api/v1/dmarc/reports?domain=Example.Test.&page_size=1&q=example";
+    let (status, body) = h.request("GET", path, Some(&mail), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["meta"]["total"], 1);
+    assert_eq!(body["data"][0]["report_id"], "wanted");
+    assert_eq!(h.request("GET", path, Some(&dkim), None).await.0, 403);
+    let invalid = "/api/v1/dmarc/reports?domain=%2F";
+    assert_eq!(h.request("GET", invalid, Some(&mail), None).await.0, 400);
+}

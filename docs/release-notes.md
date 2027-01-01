@@ -1,10 +1,11 @@
 # Release notes
 
-## Unreleased
+## v0.24.0 — Admin navigation, Messages and Sending Domains
 
 - Related admin pages now share sidebar destinations and tabs. Existing bookmarks and former page names still work.
 - Message investigation links open the recorded configuration version and related records where the account has access. Returning from an incident restores the alert filters, page and keyboard focus.
 - Message Search and Live events share recipient and time filters while keeping their own filters. Both open the same investigation and restore the originating list and keyboard focus. Unlinked events retain their SMTP response and raw record.
+- Sending Domains now lists guided setups, DKIM keys and periodic health together. Resume an existing setup or keep the selected domain across health, manual DNS checks, signing keys, sending rules and DMARC reports. [Validation and rollback](../specs/045-manage-sending-domains/quickstart.md#rollback)
 
 ## v0.23.0: Inbound mail into Dovecot (LMTP)
 

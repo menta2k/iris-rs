@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { apiFetch, ApiError } from '../../services/http'
+import { useViewQuery } from '../../composables/useViewQuery'
+import { useLatestRequest } from '../../composables/useLatestRequest'
 import PageHeader from '../../components/PageHeader.vue'
 
 interface Check {
@@ -16,10 +18,21 @@ interface DomainCheckResult {
   }
 }
 
-const form = reactive({ domain: '', selector: 'default' })
+const view = useViewQuery()
+const request = useLatestRequest()
+const form = reactive({ domain: view.get('domain'), selector: view.get('selector') || 'default' })
 const result = ref<DomainCheckResult | null>(null)
 const error = ref('')
 const busy = ref(false)
+watch(() => [view.get('domain'), view.get('selector')], ([domain, selector], [previousDomain, previousSelector]) => {
+  if (domain === previousDomain && selector === previousSelector) return
+  request.cancel()
+  busy.value = false
+  error.value = ''
+  result.value = null
+  form.domain = domain
+  form.selector = selector || 'default'
+})
 
 function messageOf(e: unknown): string {
   if (e instanceof ApiError) return e.message
@@ -27,19 +40,20 @@ function messageOf(e: unknown): string {
 }
 
 async function check(): Promise<void> {
+  const turn = request.begin()
   error.value = ''
   busy.value = true
   result.value = null
   try {
     const reply = await apiFetch<{ data: DomainCheckResult }>('/domain-check', {
-      method: 'POST',
+      method: 'POST', signal: turn.signal,
       body: { domain: form.domain, selector: form.selector },
     })
-    result.value = reply.data
+    if (turn.current()) result.value = reply.data
   } catch (e: unknown) {
-    error.value = messageOf(e)
+    if (turn.current()) error.value = messageOf(e)
   } finally {
-    busy.value = false
+    if (turn.current()) busy.value = false
   }
 }
 
@@ -50,7 +64,7 @@ function mark(ok: boolean): string {
 
 <template>
   <section>
-    <PageHeader title="Domain Bounce Readiness" description="Check that a sending domain has the MX, SPF and DKIM records it needs before you send." />
+    <PageHeader title="Domain Bounce Readiness" description="Run a manual DNS check for any domain. Results here are separate from periodic health checks." />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <form class="card check" @submit.prevent="check">

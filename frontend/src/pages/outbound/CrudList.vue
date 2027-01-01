@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { normalizeDomainName } from '../../services/domainInventory'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
 import SavedFilters from '../../components/SavedFilters.vue'
 import DataTable from '../../components/DataTable.vue'
@@ -40,8 +41,13 @@ import { listPage } from '../../services/paging'
 
 const spec = ref<ResourceSpec>(resolveSpec())
 const form = reactive<Row>({})
+const domainScope = computed(() => {
+  const name = route.query?.domain
+  const path = resolveSpec().path
+  return typeof name === 'string' && ['/dmarc/reports', '/dkim-domains', '/routing-rules'].includes(path) ? name : ''
+})
 const {rows, query, page, pageSize, total, error, loading, refresh, reset} = usePagedList<Row>(
-  async params => spec.value.paged ? listPage<Row>(spec.value.path, params)
+  async params => spec.value.paged ? listPage<Row>(spec.value.path, params, spec.value.path === '/dmarc/reports' ? domainScope.value : undefined)
     : {data: await listResource<Row>(spec.value.path)},
   () => !!spec.value.paged,
 )
@@ -196,6 +202,7 @@ const singular = computed(
 function openCreate(): void {
   editingId.value = null
   resetForm()
+  if (spec.value.signing && domainScope.value) form.domain = normalizeDomainName(domainScope.value) ?? ''
   initial.value = JSON.stringify(form)
   reveal.value = advanced.value = false
   showAdd.value = true
@@ -238,7 +245,12 @@ async function closeForm() {
 const filteredRows = computed<Row[]>(() => {
   const exact = spec.value.path === '/routing-rules' ? route.query?.rule :
     spec.value.path === '/vmtas' ? route.query?.vmta : undefined
-  const scoped = typeof exact === 'string' && exact ? rows.value.filter(row => row.name === exact) : rows.value
+  let scoped = typeof exact === 'string' && exact ? rows.value.filter(row => row.name === exact) : rows.value
+  if (domainScope.value && !spec.value.paged) {
+    const domain = normalizeDomainName(domainScope.value)
+    scoped = domain ? scoped.filter(row => spec.value.signing ? normalizeDomainName(row.domain) === domain :
+      row.match_type === 'sender_domain' && normalizeDomainName(row.match_sender_domain) === domain) : []
+  }
   const q = query.value.trim().toLowerCase()
   if (!q || spec.value.paged) return scoped
   return scoped.filter((row) =>
@@ -409,7 +421,7 @@ onMounted(() => {
 
 // Re-initialize when navigating between resource routes that share this component.
 watch(
-  () => route.meta.resource,
+  [() => route.meta.resource, domainScope],
   () => {
     spec.value = resolveSpec()
     resetForm()
@@ -572,7 +584,11 @@ watch(
       </aside>
     </Teleport>
 
-    <DomainCounts v-if="reports" />
+    <p v-if="domainScope">
+      {{ spec.path === '/routing-rules' ? 'Rules that explicitly match this From domain' : 'Showing records for' }}
+      <strong>{{ domainScope }}</strong> · <RouterLink :to="route.path">Show all</RouterLink>
+    </p>
+    <DomainCounts v-if="reports && !domainScope" />
     <ReportEvidence v-if="selected && (reports || probes)" :row="selected" :probe="probes"
       @close="selected = null" @missing="missing" />
     <div class="toolbar">

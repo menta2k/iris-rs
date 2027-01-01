@@ -101,7 +101,11 @@ impl DmarcRepository for FakeDmarc {
         self.stored.lock().unwrap().push(report.clone());
         Ok(())
     }
-    async fn search_reports(&self, _: iris_core::model::Search) -> DomainResult<Page<DmarcReport>> {
+    async fn search_reports_in_domain(
+        &self,
+        _: iris_core::model::Search,
+        _: Option<&str>,
+    ) -> DomainResult<Page<DmarcReport>> {
         Err(DomainError::internal("x"))
     }
     async fn domains(&self) -> DomainResult<Vec<(String, i64)>> {

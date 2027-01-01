@@ -43,8 +43,8 @@ const groups: NavigationGroup[] = [
   ] },
   { label: "Deliverability", icon: "deliverability", destinations: [
     { label: "Sending domains", tabs: [
+      { label: "Domains", legacyLabel: "Add Sending Domain", path: "/domain-safety/onboarding", permission: "dkim:read" },
       { label: "Health", legacyLabel: "Domain Health", path: "/domain-safety/health", permission: "dkim:read" },
-      { label: "Setup", legacyLabel: "Add Sending Domain", path: "/domain-safety/onboarding", permission: "dkim:read" },
       { label: "DKIM keys", legacyLabel: "DKIM Domains", path: "/domain-safety/dkim", permission: "dkim:read" },
       { label: "DNS checks", legacyLabel: "Domain Readiness", path: "/domain-safety/domain-check", permission: "dkim:read" },
       { label: "DMARC reports", legacyLabel: "DMARC Reports", path: "/operations/dmarc", permission: "mail:read" },

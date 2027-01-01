@@ -139,6 +139,11 @@ fn page(doc: &mut OpenApi, path: &str, permission: &str, row: ObjectBuilder) {
     if path == "/monitoring/probes" {
         op = op.parameter(query("account_id", string()));
     }
+    if path == "/dmarc/reports" {
+        op = op.parameter(
+            query("domain", string()).description(Some("Exact sending domain before pagination")),
+        );
+    }
     add(doc, Get, path, op);
 }
 

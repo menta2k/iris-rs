@@ -53,9 +53,12 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset()
   vi.mocked(apiFetch).mockImplementation(async (path: string, options?: { method?: string }) => {
     if (options?.method && failure) throw failure
+    if (path === '/dkim-domains' || path === '/domains/health') return { data: [] }
     if (path === '/vmta-groups') return { data: [{ name: 'bulk' }, { name: 'other' }] }
     if (path === '/listeners') return { data: [{ id: 'l1', name: 'in', kind: 'submission', allowed_from_domains: ['old.example'] }, { id: 'l2', name: 'open', kind: 'submission', allowed_from_domains: [] }] }
-    if (path === '/onboardings') return options?.method ? { data: current } : { data: [current.onboarding] }
+    if (path === '/onboardings') return options?.method
+      ? { data: { ...current, onboarding: { ...current.onboarding, domain: 'other.example' } } }
+      : { data: [current.onboarding] }
     if (path.endsWith('/tests')) return { data: [{ id: 't1', recipient: 'me@example.org', node: 'n1', sent_by: 'a@b.c', sent_at: '2026-01-01T00:00:00Z', fate: { status: 'delivered', answer: '250 ok', source: 'vmta-1', at: null } }] }
     if (path.endsWith('/simulate')) return { data: { result: { decision: 'accepted', text: null, pool: 'bulk', sources: [{ name: 'vmta-1', ip: '192.0.2.1' }], signatures: [{ domain: 'new.example', selector: 's1' }], sender_after: null } } }
     return { data: current }
@@ -67,17 +70,19 @@ describe('Add Sending Domain', () => {
     await open(Onboardings)
     expect(wrapper.text()).toContain('new.example')
     expect(wrapper.text()).toContain('Being set up')
-    await wrapper.find('input').setValue(' New.Example ')
+    await press('Add domain')
+    await wrapper.get('#onboarding-domain').setValue(' Other.Example ')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-    expect(calls('POST')[0][1].body).toEqual({ domain: 'New.Example' })
-    expect(push).toHaveBeenCalledWith('/domain-safety/onboarding/new.example')
+    expect(calls('POST')[0][1].body).toEqual({ domain: 'Other.Example' })
+    expect(push).toHaveBeenCalledWith({ path: '/domain-safety/onboarding/other.example' })
   })
 
   it('says why a domain cannot be started and hides the form from a reader', async () => {
     await open(Onboardings)
     failure = new ApiError(400, 'VALIDATION', 'not a domain name')
-    await wrapper.find('input').setValue('nope')
+    await press('Add domain')
+    await wrapper.get('#onboarding-domain').setValue('nope')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').text()).toContain('not a domain name')
